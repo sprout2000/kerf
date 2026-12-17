@@ -1,0 +1,91 @@
+import AVFoundation
+import CoreVideo
+import Foundation
+
+enum TestSupportError: Error {
+    case writerFailed(Error?)
+    case noPixelBuffer
+}
+
+/// Creates small H.264 test videos on disk.
+enum TestVideo {
+    /// Writes a 64×64 H.264 QuickTime movie with a keyframe at least every
+    /// `keyframeInterval` frames and returns its URL in the temporary directory.
+    static func make(seconds: Double = 2,
+                     fps: Int32 = 30,
+                     keyframeInterval: Int = 15) async throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kerf-test-\(UUID().uuidString)")
+            .appendingPathExtension("mov")
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: 64,
+            AVVideoHeightKey: 64,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoMaxKeyFrameIntervalKey: keyframeInterval,
+                AVVideoExpectedSourceFrameRateKey: Int(fps),
+                AVVideoAllowFrameReorderingKey: false,
+            ] as [String: Any],
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: 64,
+                kCVPixelBufferHeightKey as String: 64,
+            ])
+        writer.add(input)
+        guard writer.startWriting() else { throw TestSupportError.writerFailed(writer.error) }
+        writer.startSession(atSourceTime: .zero)
+
+        let frameCount = Int(seconds * Double(fps))
+        for frame in 0..<frameCount {
+            while !input.isReadyForMoreMediaData {
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
+            guard let pool = adaptor.pixelBufferPool else { throw TestSupportError.noPixelBuffer }
+            var pixelBuffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixelBuffer)
+            guard let pixelBuffer else { throw TestSupportError.noPixelBuffer }
+
+            // A different gray level per frame so frames are distinguishable.
+            CVPixelBufferLockBaseAddress(pixelBuffer, [])
+            if let base = CVPixelBufferGetBaseAddress(pixelBuffer) {
+                memset(base, Int32((frame * 4) % 256), CVPixelBufferGetDataSize(pixelBuffer))
+            }
+            CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
+
+            adaptor.append(pixelBuffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: fps))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw TestSupportError.writerFailed(writer.error) }
+        return url
+    }
+
+    static func duration(of url: URL) async throws -> Double {
+        try await AVURLAsset(url: url).load(.duration).seconds
+    }
+
+    static func videoCodec(of url: URL) async throws -> FourCharCode? {
+        guard let track = try await AVURLAsset(url: url).loadTracks(withMediaType: .video).first,
+              let format = try await track.load(.formatDescriptions).first
+        else { return nil }
+        return CMFormatDescriptionGetMediaSubType(format)
+    }
+
+    static func makeTemporaryFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kerf-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+}
+
+func isApproximately(_ a: Double, _ b: Double, tolerance: Double = 0.01) -> Bool {
+    abs(a - b) <= tolerance
+}

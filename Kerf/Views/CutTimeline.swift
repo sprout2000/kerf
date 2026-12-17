@@ -1,0 +1,139 @@
+import SwiftUI
+
+/// Whole-file timeline: keyframe ticks, segments, and the playhead.
+/// Click/drag to scrub, drag the handles of the selected segment to trim it.
+struct CutTimeline: View {
+    @EnvironmentObject private var model: EditorModel
+    @State private var drag: DragKind?
+
+    private enum DragKind {
+        case scrub
+        case start(Segment.ID)
+        case end(Segment.ID)
+    }
+
+    private let inset: CGFloat = 10
+    private let handleHitWidth: CGFloat = 7
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let duration = model.duration
+            let segments = model.segments
+            let selectedID = model.selectedSegmentID
+            let keyframes = model.keyframes
+            let current = model.currentTime
+
+            Canvas { ctx, size in
+                guard duration > 0 else { return }
+                let usable = size.width - inset * 2
+                func x(_ t: Double) -> CGFloat { inset + CGFloat(t / duration) * usable }
+
+                // Track background
+                let band = CGRect(x: inset, y: 14, width: usable, height: size.height - 18)
+                ctx.fill(Path(roundedRect: band, cornerRadius: 6), with: .color(Color.primary.opacity(0.08)))
+
+                // Keyframe ticks
+                var ticks = Path()
+                var lastX: CGFloat = -10
+                for k in keyframes {
+                    let kx = x(k)
+                    if kx - lastX < 1.5 { continue }
+                    lastX = kx
+                    ticks.move(to: CGPoint(x: kx, y: 3))
+                    ticks.addLine(to: CGPoint(x: kx, y: 11))
+                }
+                ctx.stroke(ticks, with: .color(Color.secondary.opacity(0.7)), lineWidth: 1)
+
+                // Segments (selected one drawn last so it stays on top)
+                let ordered = segments.filter { $0.id != selectedID } + segments.filter { $0.id == selectedID }
+                for segment in ordered {
+                    let isSelected = segment.id == selectedID
+                    let rect = CGRect(x: x(segment.start), y: band.minY + 4,
+                                      width: max(2, x(segment.end) - x(segment.start)),
+                                      height: band.height - 8)
+                    let path = Path(roundedRect: rect, cornerRadius: 4)
+                    let opacity = segment.isEnabled ? (isSelected ? 0.7 : 0.42) : 0.14
+                    ctx.fill(path, with: .color(segment.color.opacity(opacity)))
+                    if isSelected {
+                        ctx.stroke(path, with: .color(Color.primary.opacity(0.9)), lineWidth: 1.5)
+                        for hx in [rect.minX, rect.maxX] {
+                            let handle = CGRect(x: hx - 2.5, y: rect.midY - 10, width: 5, height: 20)
+                            ctx.fill(Path(roundedRect: handle, cornerRadius: 2.5), with: .color(Color.primary))
+                        }
+                    }
+                }
+
+                // Playhead
+                let px = x(current)
+                var line = Path()
+                line.move(to: CGPoint(x: px, y: 0))
+                line.addLine(to: CGPoint(x: px, y: size.height))
+                ctx.stroke(line, with: .color(.red), lineWidth: 2)
+                var triangle = Path()
+                triangle.move(to: CGPoint(x: px - 6, y: 0))
+                triangle.addLine(to: CGPoint(x: px + 6, y: 0))
+                triangle.addLine(to: CGPoint(x: px, y: 7))
+                triangle.closeSubpath()
+                ctx.fill(triangle, with: .color(.red))
+            }
+            .contentShape(Rectangle())
+            .gesture(dragGesture(width: width))
+        }
+        .frame(height: 66)
+        .help("Click or drag to seek. Drag the handles of the selected segment to trim it.")
+    }
+
+    private func time(at x: CGFloat, width: CGFloat) -> Double {
+        let usable = max(1, width - inset * 2)
+        let fraction = min(max(0, Double((x - inset) / usable)), 1)
+        return fraction * model.duration
+    }
+
+    private func position(of t: Double, width: CGFloat) -> CGFloat {
+        inset + CGFloat(t / max(model.duration, 0.000_1)) * (width - inset * 2)
+    }
+
+    private func beginDrag(at point: CGPoint, width: CGFloat) -> DragKind {
+        if let segment = model.selectedSegment {
+            let startX = position(of: segment.start, width: width)
+            let endX = position(of: segment.end, width: width)
+            let dStart = abs(point.x - startX)
+            let dEnd = abs(point.x - endX)
+            if min(dStart, dEnd) <= handleHitWidth {
+                return dStart <= dEnd ? .start(segment.id) : .end(segment.id)
+            }
+        }
+        return .scrub
+    }
+
+    private func dragGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if drag == nil {
+                    drag = beginDrag(at: value.startLocation, width: width)
+                }
+                guard let kind = drag else { return }
+                let t = time(at: value.location.x, width: width)
+                switch kind {
+                case .scrub:
+                    model.scrub(to: t)
+                case .start(let id):
+                    model.moveEdge(of: id, start: t)
+                    model.scrub(to: model.segment(id)?.start ?? t)
+                case .end(let id):
+                    model.moveEdge(of: id, end: t)
+                    model.scrub(to: model.segment(id)?.end ?? t)
+                }
+            }
+            .onEnded { value in
+                if case .scrub = drag, abs(value.translation.width) < 3 {
+                    model.selectSegment(at: time(at: value.location.x, width: width))
+                } else if drag != nil {
+                    model.finishEdgeDrag()
+                }
+                drag = nil
+                model.endScrub()
+            }
+    }
+}

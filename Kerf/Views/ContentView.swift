@@ -1,0 +1,121 @@
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject private var model: EditorModel
+    @State private var isDropTargeted = false
+
+    var body: some View {
+        Group {
+            if model.url == nil {
+                WelcomeView()
+            } else {
+                EditorView()
+            }
+        }
+        .frame(minWidth: 920, minHeight: 600)
+        .navigationTitle(model.url?.lastPathComponent ?? "Kerf")
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first else { return false }
+            model.open(url)
+            return true
+        } isTargeted: { isDropTargeted = $0 }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if model.isExporting {
+                ExportProgressView()
+            }
+        }
+        .sheet(isPresented: $model.isExportSheetPresented) {
+            ExportSheet()
+        }
+        .alert("Something went wrong",
+               isPresented: Binding(get: { model.errorMessage != nil },
+                                    set: { if !$0 { model.errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.errorMessage ?? "")
+        }
+        .alert("Export finished",
+               isPresented: Binding(get: { !model.exportedURLs.isEmpty },
+                                    set: { if !$0 { model.exportedURLs = [] } })) {
+            Button("Show in Finder") { model.revealExported() }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.exportedURLs.count == 1
+                 ? model.exportedURLs[0].lastPathComponent
+                 : String(localized: "\(model.exportedURLs.count) files were created."))
+        }
+    }
+}
+
+struct WelcomeView: View {
+    @EnvironmentObject private var model: EditorModel
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "scissors")
+                .font(.system(size: 56, weight: .light))
+                .foregroundStyle(.secondary)
+            Text("Drop a video here")
+                .font(.title2.weight(.semibold))
+            Text("Cut and trim videos without re-encoding.\nMOV, MP4 and M4V files that macOS can play are supported.")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            Button("Open Video…") { model.presentOpenPanel() }
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.background)
+    }
+}
+
+struct EditorView: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                PlayerView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.black)
+                Divider()
+                CutTimeline()
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
+                ControlBar()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+            }
+            Divider()
+            SegmentListView()
+                .frame(width: 300)
+        }
+    }
+}
+
+struct ExportProgressView: View {
+    @EnvironmentObject private var model: EditorModel
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.35).ignoresSafeArea()
+            VStack(spacing: 14) {
+                Text(model.exportStatus)
+                    .font(.headline)
+                ProgressView(value: model.exportProgress)
+                    .frame(width: 280)
+                Button("Cancel") { model.cancelExport() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(24)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+}

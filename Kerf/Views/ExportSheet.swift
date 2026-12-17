@@ -1,0 +1,109 @@
+import AppKit
+import SwiftUI
+
+struct ExportSheet: View {
+    @EnvironmentObject private var model: EditorModel
+    @Environment(\.dismiss) private var dismiss
+
+    @AppStorage("exportMode") private var mode: ExportMode = .separate
+    @AppStorage("exportContainer") private var container: ContainerFormat = .source
+    @AppStorage("exportCutMode") private var cutMode: CutMode = .keyframe
+    @State private var folder: URL?
+
+    private var outputFolder: URL? {
+        folder ?? model.url?.deletingLastPathComponent()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Export")
+                .font(.title2.weight(.semibold))
+                .padding([.horizontal, .top], 20)
+
+            Form {
+                Section {
+                    Picker("Output", selection: $mode) {
+                        Text("Separate file for each segment").tag(ExportMode.separate)
+                        Text("Merge segments into one file").tag(ExportMode.merge)
+                    }
+                    .pickerStyle(.radioGroup)
+
+                    Picker("Format", selection: $container) {
+                        Text("Same as source").tag(ContainerFormat.source)
+                        Text("QuickTime (.mov)").tag(ContainerFormat.mov)
+                        Text("MPEG-4 (.mp4)").tag(ContainerFormat.mp4)
+                    }
+                }
+
+                Section {
+                    Picker("Cut", selection: $cutMode) {
+                        Text("Keyframe cut").tag(CutMode.keyframe)
+                        Text("Precise cut").tag(CutMode.precise)
+                    }
+                    .pickerStyle(.radioGroup)
+                } footer: {
+                    Text(cutModeDescription)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Section {
+                    LabeledContent("Save to") {
+                        HStack {
+                            Text(outputFolder?.path(percentEncoded: false) ?? "")
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .foregroundStyle(.secondary)
+                            Button("Choose…", action: chooseFolder)
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                Text("Segments: \(model.enabledSegments.count) · Streams are copied without re-encoding")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Export") {
+                    guard let outputFolder else { return }
+                    model.export(with: ExportOptions(mode: mode, container: container,
+                                                     cutMode: cutMode, folder: outputFolder))
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(outputFolder == nil || !model.canExport)
+            }
+            .padding(20)
+        }
+        .frame(width: 520)
+    }
+
+    private var cutModeDescription: String {
+        switch cutMode {
+        case .keyframe:
+            var text = String(localized: "Each segment starts at the nearest keyframe before the cut start. Plays everywhere, but may begin slightly earlier than marked.")
+            if model.isScanningKeyframes {
+                text += " " + String(localized: "Keyframes are still being scanned; segments will start exactly where marked until the scan finishes.")
+            }
+            return text
+        case .precise:
+            return String(localized: "Each segment starts exactly where marked. Frames before the cut are kept in the file but hidden with an edit list, which some players and editors ignore.")
+        }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = String(localized: "Choose")
+        panel.directoryURL = outputFolder
+        if panel.runModal() == .OK, let url = panel.url {
+            folder = url
+        }
+    }
+}

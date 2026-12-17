@@ -1,0 +1,144 @@
+import AVFoundation
+
+enum ExportMode: String, CaseIterable, Identifiable {
+    case separate, merge
+    var id: String { rawValue }
+}
+
+enum ContainerFormat: String, CaseIterable, Identifiable {
+    case source, mov, mp4
+    var id: String { rawValue }
+}
+
+enum CutMode: String, CaseIterable, Identifiable {
+    /// Start of each segment snaps back to the previous keyframe. Most compatible.
+    case keyframe
+    /// Exact start; frames before it are hidden with an edit list.
+    case precise
+    var id: String { rawValue }
+}
+
+struct ExportOptions {
+    var mode: ExportMode
+    var container: ContainerFormat
+    var cutMode: CutMode
+    var folder: URL
+}
+
+enum ExportError: LocalizedError {
+    case sessionUnavailable
+    case unsupportedFileType(AVFileType)
+    case failed
+    case nothingToExport
+
+    var errorDescription: String? {
+        switch self {
+        case .sessionUnavailable:
+            return String(localized: "This video can't be exported without re-encoding.")
+        case .unsupportedFileType(let type):
+            let format = type == .mp4 ? "MP4" : type.rawValue
+            return String(localized: "The streams in this video can't be written to \(format) without re-encoding. Try MOV instead.")
+        case .failed:
+            return String(localized: "The export failed.")
+        case .nothingToExport:
+            return String(localized: "There are no enabled segments to export.")
+        }
+    }
+}
+
+/// Lossless (stream-copy) export built on AVAssetExportSession's passthrough preset.
+enum Exporter {
+    static func fileType(for container: ContainerFormat, source: URL) -> (AVFileType, String) {
+        switch container {
+        case .mov: return (.mov, "mov")
+        case .mp4: return (.mp4, "mp4")
+        case .source:
+            switch source.pathExtension.lowercased() {
+            case "mp4": return (.mp4, "mp4")
+            case "m4v": return (.m4v, "m4v")
+            default: return (.mov, "mov")
+            }
+        }
+    }
+
+    static func uniqueURL(in folder: URL, baseName: String, ext: String) -> URL {
+        let fm = FileManager.default
+        var url = folder.appendingPathComponent(baseName).appendingPathExtension(ext)
+        var n = 2
+        while fm.fileExists(atPath: url.path) {
+            url = folder.appendingPathComponent("\(baseName) \(n)").appendingPathExtension(ext)
+            n += 1
+        }
+        return url
+    }
+
+    /// Builds a composition that plays the given ranges back to back.
+    static func makeComposition(asset: AVAsset, ranges: [CMTimeRange]) async throws -> AVMutableComposition {
+        let composition = AVMutableComposition()
+        let tracks = try await asset.load(.tracks)
+
+        var pairs: [(source: AVAssetTrack, target: AVMutableCompositionTrack, range: CMTimeRange)] = []
+        for track in tracks where track.mediaType == .video || track.mediaType == .audio {
+            let (transform, trackRange, language) = try await track.load(.preferredTransform, .timeRange, .languageCode)
+            guard let target = composition.addMutableTrack(withMediaType: track.mediaType,
+                                                           preferredTrackID: kCMPersistentTrackID_Invalid)
+            else { continue }
+            target.preferredTransform = transform
+            if let language { target.languageCode = language }
+            pairs.append((track, target, trackRange))
+        }
+
+        var cursor = CMTime.zero
+        for range in ranges {
+            for pair in pairs {
+                let overlap = CMTimeRangeGetIntersection(range, otherRange: pair.range)
+                guard overlap.duration > .zero else { continue }
+                try pair.target.insertTimeRange(overlap, of: pair.source, at: cursor + (overlap.start - range.start))
+            }
+            cursor = cursor + range.duration
+        }
+        return composition
+    }
+
+    static func export(asset: AVAsset,
+                       timeRange: CMTimeRange?,
+                       to url: URL,
+                       fileType: AVFileType,
+                       progress: @escaping @Sendable (Double) -> Void) async throws {
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
+            throw ExportError.sessionUnavailable
+        }
+        guard session.supportedFileTypes.contains(fileType) else {
+            throw ExportError.unsupportedFileType(fileType)
+        }
+        session.outputURL = url
+        session.outputFileType = fileType
+        session.shouldOptimizeForNetworkUse = false
+        if let timeRange { session.timeRange = timeRange }
+
+        let poller = Task.detached {
+            while !Task.isCancelled {
+                progress(Double(session.progress))
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        defer { poller.cancel() }
+
+        await withTaskCancellationHandler {
+            await session.export()
+        } onCancel: {
+            session.cancelExport()
+        }
+
+        switch session.status {
+        case .completed:
+            progress(1)
+        case .cancelled:
+            try? FileManager.default.removeItem(at: url)
+            throw CancellationError()
+        default:
+            try? FileManager.default.removeItem(at: url)
+            throw session.error ?? ExportError.failed
+        }
+    }
+}
