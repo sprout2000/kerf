@@ -1,0 +1,36 @@
+import SwiftUI
+
+/// A range of the source video that will be kept on export.
+struct Segment: Identifiable, Equatable {
+    let id = UUID()
+    var start: Double
+    var end: Double
+    var isEnabled = true
+    var colorIndex: Int
+
+    var duration: Double { max(0, end - start) }
+
+    func contains(_ time: Double) -> Bool { time >= start && time <= end }
+
+    static let palette: [Color] = [.blue, .green, .orange, .purple, .pink, .teal, .yellow, .indigo]
+    var color: Color { Segment.palette[colorIndex % Segment.palette.count] }
+}
+
+enum TimeFormat {
+    /// `HH:MM:SS.mmm`
+    static func string(_ seconds: Double) -> String {
+        guard seconds.isFinite else { return "--:--:--.---" }
+        let totalMillis = Int((max(0, seconds) * 1000).rounded())
+        let ms = totalMillis % 1000
+        let totalSeconds = totalMillis / 1000
+        let h = totalSeconds / 3600
+        let m = (totalSeconds % 3600) / 60
+        let s = totalSeconds % 60
+        return String(format: "%02d:%02d:%02d.%03d", h, m, s, ms)
+    }
+
+    /// File-name friendly variant: `HH.MM.SS.mmm`
+    static func fileStamp(_ seconds: Double) -> String {
+        string(seconds).replacingOccurrences(of: ":", with: ".")
+    }
+}

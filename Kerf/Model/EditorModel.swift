@@ -1,0 +1,477 @@
+import AVFoundation
+import AppKit
+import UniformTypeIdentifiers
+
+enum EditorError: LocalizedError {
+    case unsupported(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupported(let name):
+            return String(localized: "“\(name)” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V).")
+        }
+    }
+}
+
+@MainActor
+final class EditorModel: ObservableObject {
+    // MARK: Media
+    let player = AVPlayer()
+    private(set) var asset: AVURLAsset?
+    @Published private(set) var url: URL?
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var frameRate: Double = 30
+    @Published private(set) var mediaSummary: String = ""
+    @Published private(set) var keyframes: [Double] = []
+    @Published private(set) var isScanningKeyframes = false
+
+    // MARK: Playback
+    @Published private(set) var currentTime: Double = 0
+    @Published private(set) var isPlaying = false
+    private var isScrubbing = false
+
+    // MARK: Segments
+    @Published var segments: [Segment] = []
+    @Published var selectedSegmentID: Segment.ID?
+    private var nextColorIndex = 0
+
+    /// Called when an action can't be performed. Tests replace it to stay silent.
+    var beep: () -> Void = { NSSound.beep() }
+
+    // MARK: UI state
+    @Published var isExportSheetPresented = false
+    @Published var errorMessage: String?
+    @Published private(set) var isExporting = false
+    @Published private(set) var exportProgress: Double = 0
+    @Published private(set) var exportStatus: String = ""
+    @Published var exportedURLs: [URL] = []
+
+    private var timeObserver: Any?
+    private var statusObservation: NSKeyValueObservation?
+    private var keyframeTask: Task<Void, Never>?
+    private var exportTask: Task<Void, Never>?
+
+    init() {
+        player.actionAtItemEnd = .pause
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self, !self.isScrubbing else { return }
+                let seconds = time.seconds
+                if seconds.isFinite { self.currentTime = seconds }
+            }
+        }
+        statusObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
+            let playing = player.timeControlStatus != .paused
+            Task { @MainActor in self?.isPlaying = playing }
+        }
+    }
+
+    // MARK: - Derived
+
+    var hasVideo: Bool { asset != nil }
+    var enabledSegments: [Segment] {
+        segments.filter { $0.isEnabled && $0.duration > 0 }.sorted { $0.start < $1.start }
+    }
+    var canExport: Bool { hasVideo && !enabledSegments.isEmpty && !isExporting }
+    var selectedIndex: Int? { segments.firstIndex { $0.id == selectedSegmentID } }
+    var selectedSegment: Segment? { selectedIndex.map { segments[$0] } }
+    func segment(_ id: Segment.ID) -> Segment? { segments.first { $0.id == id } }
+    private var minimumSegmentLength: Double { 1.0 / max(frameRate, 1) }
+
+    // MARK: - Opening
+
+    func presentOpenPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            open(url)
+        }
+    }
+
+    func open(_ url: URL) {
+        Task { await load(url) }
+    }
+
+    func load(_ url: URL) async {
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        do {
+            let (isPlayable, cmDuration, tracks) = try await asset.load(.isPlayable, .duration, .tracks)
+            let seconds = cmDuration.seconds
+            guard isPlayable, seconds.isFinite, seconds > 0 else {
+                throw EditorError.unsupported(url.lastPathComponent)
+            }
+
+            let videoTrack = try await asset.loadTracks(withMediaType: .video).first
+            var fps = 30.0
+            if let videoTrack {
+                let (nominal, minFrame) = try await videoTrack.load(.nominalFrameRate, .minFrameDuration)
+                if minFrame.isValid, minFrame.seconds > 0 {
+                    fps = 1 / minFrame.seconds
+                } else if nominal > 0 {
+                    fps = Double(nominal)
+                }
+            }
+            let summary = await Self.describe(tracks: tracks, fps: fps)
+
+            keyframeTask?.cancel()
+            exportTask?.cancel()
+            player.pause()
+
+            self.asset = asset
+            self.url = url
+            self.duration = seconds
+            self.frameRate = fps
+            self.mediaSummary = summary
+            self.keyframes = []
+            self.currentTime = 0
+            self.nextColorIndex = 0
+            self.segments = []
+            addSegment(start: 0, end: seconds)
+
+            player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+
+            if let videoTrack {
+                scanKeyframes(asset: asset, track: videoTrack)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func scanKeyframes(asset: AVAsset, track: AVAssetTrack) {
+        isScanningKeyframes = true
+        keyframeTask = Task {
+            do {
+                let found = try await KeyframeScanner.scan(asset: asset, track: track)
+                guard !Task.isCancelled, asset === self.asset else { return }
+                keyframes = found
+            } catch {
+                // Keyframe info is optional; editing still works without it.
+            }
+            if asset === self.asset { isScanningKeyframes = false }
+        }
+    }
+
+    private static func describe(tracks: [AVAssetTrack], fps: Double) async -> String {
+        var parts: [String] = []
+        for track in tracks {
+            guard let loaded = try? await track.load(.formatDescriptions, .naturalSize, .preferredTransform),
+                  let format = loaded.0.first
+            else { continue }
+            let (size, transform) = (loaded.1, loaded.2)
+            let codec = codecName(CMFormatDescriptionGetMediaSubType(format))
+            switch track.mediaType {
+            case .video:
+                let rect = CGRect(origin: .zero, size: size).applying(transform)
+                parts.append("\(codec) \(Int(abs(rect.width)))×\(Int(abs(rect.height))) \(String(format: "%.3g", fps)) fps")
+            case .audio:
+                parts.append(codec)
+            default:
+                break
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private static func codecName(_ code: FourCharCode) -> String {
+        switch code {
+        case kCMVideoCodecType_H264: return "H.264"
+        case kCMVideoCodecType_HEVC, kCMVideoCodecType_HEVCWithAlpha: return "HEVC"
+        case kCMVideoCodecType_AppleProRes422, kCMVideoCodecType_AppleProRes422HQ,
+             kCMVideoCodecType_AppleProRes422LT, kCMVideoCodecType_AppleProRes422Proxy,
+             kCMVideoCodecType_AppleProRes4444, kCMVideoCodecType_AppleProRes4444XQ: return "ProRes"
+        case kAudioFormatMPEG4AAC: return "AAC"
+        case kAudioFormatLinearPCM: return "PCM"
+        case kAudioFormatAppleLossless: return "ALAC"
+        case kAudioFormatAC3: return "AC-3"
+        case kAudioFormatEnhancedAC3: return "E-AC-3"
+        default:
+            let bytes = [24, 16, 8, 0].map { UInt8((code >> $0) & 0xFF) }
+            return (String(bytes: bytes, encoding: .ascii) ?? "?").trimmingCharacters(in: .whitespaces)
+        }
+    }
+
+    // MARK: - Playback
+
+    func togglePlay() {
+        guard hasVideo else { return }
+        if player.timeControlStatus == .paused {
+            if currentTime >= duration - 0.01 { seek(to: 0) }
+            player.play()
+        } else {
+            player.pause()
+        }
+    }
+
+    func seek(to time: Double) {
+        guard hasVideo else { return }
+        let clamped = min(max(0, time), duration)
+        currentTime = clamped
+        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 90_000),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    func seek(by delta: Double) {
+        player.pause()
+        seek(to: currentTime + delta)
+    }
+
+    func scrub(to time: Double) {
+        isScrubbing = true
+        player.pause()
+        seek(to: time)
+    }
+
+    func endScrub() {
+        isScrubbing = false
+    }
+
+    func stepFrame(_ count: Int) {
+        guard hasVideo else { return }
+        player.pause()
+        let index = (currentTime * frameRate).rounded()
+        seek(to: (index + Double(count)) / frameRate)
+    }
+
+    func jumpToKeyframe(forward: Bool) {
+        guard hasVideo else { return }
+        player.pause()
+        let epsilon = 0.0005
+        let target = forward
+            ? keyframes.first { $0 > currentTime + epsilon }
+            : keyframes.last { $0 < currentTime - epsilon }
+        if let target { seek(to: target) } else { beep() }
+    }
+
+    func jumpToSelectedEdge(start: Bool) {
+        guard let segment = selectedSegment else { return }
+        player.pause()
+        seek(to: start ? segment.start : segment.end)
+    }
+
+    // MARK: - Segments
+
+    @discardableResult
+    private func addSegment(start: Double, end: Double) -> Segment {
+        let segment = Segment(start: start, end: end, colorIndex: nextColorIndex)
+        nextColorIndex += 1
+        segments.append(segment)
+        segments.sort { $0.start < $1.start }
+        selectedSegmentID = segment.id
+        return segment
+    }
+
+    func addSegment() {
+        guard hasVideo else { return }
+        let start = currentTime
+        guard start < duration - minimumSegmentLength else { beep(); return }
+        let nextStart = segments.map(\.start).filter { $0 > start + minimumSegmentLength }.min()
+        addSegment(start: start, end: nextStart ?? duration)
+    }
+
+    func setStart() {
+        guard hasVideo else { return }
+        guard let i = selectedIndex else { addSegment(); return }
+        let t = currentTime
+        guard t < segments[i].end - minimumSegmentLength else { beep(); return }
+        segments[i].start = t
+    }
+
+    func setEnd() {
+        guard hasVideo else { return }
+        guard let i = selectedIndex else { beep(); return }
+        let t = currentTime
+        guard t > segments[i].start + minimumSegmentLength else { beep(); return }
+        segments[i].end = t
+    }
+
+    func splitSelectedSegment() {
+        guard let i = selectedIndex else { beep(); return }
+        let t = currentTime
+        let original = segments[i]
+        guard t > original.start + minimumSegmentLength, t < original.end - minimumSegmentLength else {
+            beep(); return
+        }
+        segments[i].end = t
+        let second = addSegment(start: t, end: original.end)
+        if let j = segments.firstIndex(where: { $0.id == second.id }) {
+            segments[j].isEnabled = original.isEnabled
+        }
+    }
+
+    func deleteSelectedSegment() {
+        guard let i = selectedIndex else { beep(); return }
+        segments.remove(at: i)
+        if segments.isEmpty {
+            selectedSegmentID = nil
+        } else {
+            selectedSegmentID = segments[min(i, segments.count - 1)].id
+        }
+    }
+
+    func selectSegment(_ id: Segment.ID?, seek shouldSeek: Bool) {
+        selectedSegmentID = id
+        if shouldSeek, let id, let segment = segment(id) {
+            player.pause()
+            seek(to: segment.start)
+        }
+    }
+
+    /// Selects the shortest segment that contains `time` (used for clicks on the timeline).
+    func selectSegment(at time: Double) {
+        let hit = segments.filter { $0.contains(time) }.min { $0.duration < $1.duration }
+        if let hit { selectedSegmentID = hit.id }
+    }
+
+    func moveEdge(of id: Segment.ID, start: Double? = nil, end: Double? = nil) {
+        guard let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        if let start {
+            segments[i].start = min(max(0, start), segments[i].end - minimumSegmentLength)
+        }
+        if let end {
+            segments[i].end = max(min(duration, end), segments[i].start + minimumSegmentLength)
+        }
+    }
+
+    func finishEdgeDrag() {
+        let selected = selectedSegmentID
+        segments.sort { $0.start < $1.start }
+        selectedSegmentID = selected
+    }
+
+    // MARK: - Keyboard
+
+    /// Returns true when the key was consumed.
+    func handleKey(_ event: NSEvent) -> Bool {
+        guard hasVideo, !isExporting else { return false }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if mods.contains(.command) || mods.contains(.control) || mods.contains(.option) { return false }
+        let shift = mods.contains(.shift)
+
+        switch event.keyCode {
+        case 49: togglePlay(); return true                               // Space
+        case 123: shift ? seek(by: -1) : stepFrame(-1); return true       // ←
+        case 124: shift ? seek(by: 1) : stepFrame(1); return true         // →
+        case 126: jumpToKeyframe(forward: false); return true             // ↑
+        case 125: jumpToKeyframe(forward: true); return true              // ↓
+        case 115: seek(to: 0); return true                                // Home
+        case 119: seek(to: duration); return true                         // End
+        case 51, 117: deleteSelectedSegment(); return true                // Delete, Forward Delete
+        default: break
+        }
+
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "i": setStart(); return true
+        case "o": setEnd(); return true
+        case "n", "+": addSegment(); return true
+        case "s": splitSelectedSegment(); return true
+        case "[": jumpToSelectedEdge(start: true); return true
+        case "]": jumpToSelectedEdge(start: false); return true
+        default: return false
+        }
+    }
+
+    // MARK: - Snapshot
+
+    func saveSnapshot() {
+        guard let asset, let url else { return }
+        player.pause()
+        let time = player.currentTime()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png, .jpeg]
+        panel.directoryURL = url.deletingLastPathComponent()
+        panel.nameFieldStringValue = "\(url.deletingPathExtension().lastPathComponent)-\(TimeFormat.fileStamp(time.seconds)).png"
+        guard panel.runModal() == .OK, let output = panel.url else { return }
+
+        Task {
+            do {
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.requestedTimeToleranceBefore = .zero
+                generator.requestedTimeToleranceAfter = .zero
+                let (image, _) = try await generator.image(at: time)
+                let rep = NSBitmapImageRep(cgImage: image)
+                let isPNG = output.pathExtension.lowercased() == "png"
+                guard let data = rep.representation(using: isPNG ? .png : .jpeg,
+                                                    properties: isPNG ? [:] : [.compressionFactor: 0.95])
+                else { throw CocoaError(.fileWriteUnknown) }
+                try data.write(to: output, options: .atomic)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Export
+
+    func exportRange(for segment: Segment, cutMode: CutMode) -> CMTimeRange {
+        var start = segment.start
+        if cutMode == .keyframe, let keyframe = keyframes.last(where: { $0 <= segment.start + 0.0005 }) {
+            start = keyframe
+        }
+        return CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 90_000),
+                           end: CMTime(seconds: segment.end, preferredTimescale: 90_000))
+    }
+
+    func export(with options: ExportOptions) {
+        guard let asset, let url else { return }
+        let selected = enabledSegments
+        guard !selected.isEmpty else {
+            errorMessage = ExportError.nothingToExport.localizedDescription
+            return
+        }
+        player.pause()
+        isExportSheetPresented = false
+
+        let (fileType, ext) = Exporter.fileType(for: options.container, source: url)
+        let baseName = url.deletingPathExtension().lastPathComponent
+        let ranges = selected.map { exportRange(for: $0, cutMode: options.cutMode) }
+
+        exportTask = Task {
+            isExporting = true
+            exportProgress = 0
+            defer { isExporting = false }
+            var outputs: [URL] = []
+            do {
+                switch options.mode {
+                case .separate:
+                    for (i, range) in ranges.enumerated() {
+                        exportStatus = String(localized: "Exporting segment \(i + 1) of \(ranges.count)…")
+                        let name = "\(baseName)-\(TimeFormat.fileStamp(selected[i].start))-\(TimeFormat.fileStamp(selected[i].end))"
+                        let output = Exporter.uniqueURL(in: options.folder, baseName: name, ext: ext)
+                        let count = Double(ranges.count)
+                        try await Exporter.export(asset: asset, timeRange: range, to: output, fileType: fileType) { p in
+                            Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
+                        }
+                        outputs.append(output)
+                    }
+                case .merge:
+                    exportStatus = ranges.count == 1
+                        ? String(localized: "Exporting…")
+                        : String(localized: "Merging \(ranges.count) segments…")
+                    let composition = try await Exporter.makeComposition(asset: asset, ranges: ranges)
+                    let output = Exporter.uniqueURL(in: options.folder, baseName: "\(baseName)-cut", ext: ext)
+                    try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: fileType) { p in
+                        Task { @MainActor in self.exportProgress = p }
+                    }
+                    outputs.append(output)
+                }
+                exportedURLs = outputs
+            } catch is CancellationError {
+                if !outputs.isEmpty { exportedURLs = outputs }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func cancelExport() {
+        exportTask?.cancel()
+    }
+
+    func revealExported() {
+        NSWorkspace.shared.activateFileViewerSelecting(exportedURLs)
+    }
+}

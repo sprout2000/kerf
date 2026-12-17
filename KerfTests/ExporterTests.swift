@@ -1,0 +1,128 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import Kerf
+
+struct ExporterFileTypeTests {
+    @Test(arguments: [
+        ("clip.mov", AVFileType.mov, "mov"),
+        ("clip.MP4", AVFileType.mp4, "mp4"),
+        ("clip.m4v", AVFileType.m4v, "m4v"),
+        ("clip.mkv", AVFileType.mov, "mov"),
+    ])
+    func sameAsSourceFollowsExtension(name: String, type: AVFileType, ext: String) {
+        let result = Exporter.fileType(for: .source, source: URL(fileURLWithPath: "/tmp/\(name)"))
+        #expect(result.0 == type)
+        #expect(result.1 == ext)
+    }
+
+    @Test func explicitContainersIgnoreSourceExtension() {
+        let source = URL(fileURLWithPath: "/tmp/clip.m4v")
+        #expect(Exporter.fileType(for: .mov, source: source).0 == .mov)
+        #expect(Exporter.fileType(for: .mp4, source: source).0 == .mp4)
+    }
+
+    @Test func unsupportedFileTypeErrorNamesTheFormat() {
+        let message = ExportError.unsupportedFileType(.mp4).errorDescription ?? ""
+        #expect(message.contains("MP4"))
+    }
+}
+
+struct ExporterUniqueURLTests {
+    @Test func returnsPlainNameWhenFree() throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let url = Exporter.uniqueURL(in: folder, baseName: "clip", ext: "mov")
+        #expect(url.lastPathComponent == "clip.mov")
+    }
+
+    @Test func appendsNumberWhenNameIsTaken() throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        FileManager.default.createFile(atPath: folder.appendingPathComponent("clip.mov").path, contents: Data())
+        FileManager.default.createFile(atPath: folder.appendingPathComponent("clip 2.mov").path, contents: Data())
+
+        let url = Exporter.uniqueURL(in: folder, baseName: "clip", ext: "mov")
+        #expect(url.lastPathComponent == "clip 3.mov")
+    }
+}
+
+/// End-to-end tests that write a real video and export it without re-encoding.
+final class ExporterExportTests {
+    let source: URL
+    let folder: URL
+
+    init() async throws {
+        source = try await TestVideo.make(seconds: 2)
+        folder = try TestVideo.makeTemporaryFolder()
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: source)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func range(_ start: Double, _ end: Double) -> CMTimeRange {
+        CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
+                    end: CMTime(seconds: end, preferredTimescale: 600))
+    }
+
+    @Test func exportsSingleRangeWithoutReencoding() async throws {
+        let output = folder.appendingPathComponent("single.mov")
+        try await Exporter.export(asset: AVURLAsset(url: source), timeRange: range(0.5, 1.5),
+                                  to: output, fileType: .mov) { _ in }
+
+        #expect(FileManager.default.fileExists(atPath: output.path))
+        #expect(isApproximately(try await TestVideo.duration(of: output), 1.0, tolerance: 0.1))
+        #expect(try await TestVideo.videoCodec(of: output) == kCMVideoCodecType_H264)
+    }
+
+    @Test func exportsToMP4() async throws {
+        let output = folder.appendingPathComponent("single.mp4")
+        try await Exporter.export(asset: AVURLAsset(url: source), timeRange: range(0, 1),
+                                  to: output, fileType: .mp4) { _ in }
+        #expect(isApproximately(try await TestVideo.duration(of: output), 1.0, tolerance: 0.1))
+    }
+
+    @Test func reportsProgressUpToCompletion() async throws {
+        let output = folder.appendingPathComponent("progress.mov")
+        let recorder = ProgressRecorder()
+        try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil,
+                                  to: output, fileType: .mov) { recorder.record($0) }
+        #expect(recorder.last == 1)
+    }
+
+    @Test func compositionPlaysRangesBackToBack() async throws {
+        let asset = AVURLAsset(url: source)
+        let composition = try await Exporter.makeComposition(asset: asset,
+                                                             ranges: [range(0, 0.5), range(1, 1.5)])
+        #expect(isApproximately(composition.duration.seconds, 1.0, tolerance: 0.05))
+        #expect(composition.tracks(withMediaType: .video).count == 1)
+    }
+
+    @Test func mergedExportHasCombinedDuration() async throws {
+        let asset = AVURLAsset(url: source)
+        let composition = try await Exporter.makeComposition(asset: asset,
+                                                             ranges: [range(0, 0.5), range(1, 1.5)])
+        let output = folder.appendingPathComponent("merged.mov")
+        try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
+        #expect(isApproximately(try await TestVideo.duration(of: output), 1.0, tolerance: 0.1))
+    }
+}
+
+/// Thread-safe sink for progress callbacks.
+final class ProgressRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Double] = []
+
+    func record(_ value: Double) {
+        lock.lock(); values.append(value); lock.unlock()
+    }
+
+    var last: Double? {
+        lock.lock(); defer { lock.unlock() }
+        return values.last
+    }
+}
