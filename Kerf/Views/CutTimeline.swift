@@ -6,6 +6,9 @@ struct CutTimeline: View {
     @EnvironmentObject private var model: EditorModel
     /// Resets on its own when the gesture ends or is cancelled.
     @GestureState private var drag: DragKind?
+    /// Whether the current gesture began as a scrub. Kept past the gesture state's reset,
+    /// so `onEnded` can tell a click from a tiny handle drag.
+    @State private var dragBeganAsScrub = false
 
     private enum DragKind {
         case scrub
@@ -122,7 +125,11 @@ struct CutTimeline: View {
     private func dragGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .updating($drag) { value, drag, _ in
-                if drag == nil { drag = beginDrag(at: value.startLocation, width: width) }
+                if drag == nil {
+                    let kind = beginDrag(at: value.startLocation, width: width)
+                    drag = kind
+                    if case .scrub = kind { dragBeganAsScrub = true } else { dragBeganAsScrub = false }
+                }
                 guard let kind = drag else { return }
                 let t = time(at: value.location.x, width: width)
                 switch kind {
@@ -138,10 +145,7 @@ struct CutTimeline: View {
             }
             .onEnded { value in
                 // A click (not a drag) away from the handles selects the segment under it.
-                // The drag state is already reset here, so redo the hit test; nothing moved
-                // during a click, so it gives the same answer as when the gesture began.
-                if abs(value.translation.width) < 3,
-                   case .scrub = beginDrag(at: value.startLocation, width: width) {
+                if abs(value.translation.width) < 3, dragBeganAsScrub {
                     model.selectSegment(at: time(at: value.location.x, width: width))
                 }
                 finishDrag()
