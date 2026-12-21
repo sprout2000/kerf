@@ -105,6 +105,8 @@ enum Exporter {
                        to url: URL,
                        fileType: AVFileType,
                        progress: @escaping @Sendable (Double) -> Void) async throws {
+        // A session cancelled before it starts may not end as `.cancelled`.
+        try Task.checkCancellation()
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
             throw ExportError.sessionUnavailable
         }
@@ -138,6 +140,7 @@ enum Exporter {
             throw CancellationError()
         default:
             try? FileManager.default.removeItem(at: url)
+            if Task.isCancelled { throw CancellationError() }
             throw session.error ?? ExportError.failed
         }
     }
