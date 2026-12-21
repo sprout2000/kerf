@@ -78,6 +78,30 @@ enum TestVideo {
         return CMFormatDescriptionGetMediaSubType(format)
     }
 
+    /// The decoded gray level (0–255) of the frame shown at `time`. Each test-video frame
+    /// has its own gray, so comparing levels tells which source frame is displayed.
+    /// Compare against the source's decoded frames: encoding shifts the written values.
+    static func grayLevel(of url: URL, at time: CMTime = .zero) async throws -> Int {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let (image, _) = try await generator.image(at: time)
+
+        var pixel: [UInt8] = [0, 0, 0, 0]
+        let drawn = pixel.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: 1, height: 1,
+                                          bitsPerComponent: 8, bytesPerRow: 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+            else { return false }
+            context.interpolationQuality = .none
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return true
+        }
+        guard drawn else { throw TestSupportError.noPixelBuffer }
+        return Int(pixel[0])
+    }
+
     static func makeTemporaryFolder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("kerf-test-\(UUID().uuidString)", isDirectory: true)

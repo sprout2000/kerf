@@ -239,6 +239,44 @@ final class EditorModelTests {
         #expect(isApproximately(preciseRange.end.seconds, 1.9, tolerance: 0.001))
     }
 
+    @Test func preciseCutStartsExactlyAtTheSegmentStart() async throws {
+        try await waitForKeyframes()
+        let keyframes = model.keyframes
+        try #require(keyframes.count >= 3)
+        let second = keyframes[1]
+        // Three frames past a keyframe, so a keyframe cut and a precise cut start differently.
+        let start = second + 3 * frame
+        let segment = Segment(start: start, end: keyframes[2] + 3 * frame, colorIndex: 0)
+
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let asset = AVURLAsset(url: source)
+
+        let precise = folder.appendingPathComponent("precise.mov")
+        try await Exporter.export(asset: asset, timeRange: model.exportRange(for: segment, cutMode: .precise),
+                                  to: precise, fileType: .mov) { _ in }
+        let keyframe = folder.appendingPathComponent("keyframe.mov")
+        try await Exporter.export(asset: asset, timeRange: model.exportRange(for: segment, cutMode: .keyframe),
+                                  to: keyframe, fileType: .mov) { _ in }
+
+        // Duration: precise is the segment length; keyframe includes the pre-roll from the keyframe.
+        #expect(isApproximately(try await TestVideo.duration(of: precise), segment.duration, tolerance: frame))
+        #expect(isApproximately(try await TestVideo.duration(of: keyframe), segment.end - second, tolerance: frame))
+
+        // First displayed frame: precise shows the frame at the segment start, keyframe the keyframe.
+        // Compared with the source's own frames, since H.264 color conversion shifts the raw gray values.
+        let sourceAtStart = try await TestVideo.grayLevel(of: source, at: CMTime(seconds: start, preferredTimescale: 600))
+        let sourceAtKeyframe = try await TestVideo.grayLevel(of: source, at: CMTime(seconds: second, preferredTimescale: 600))
+        try #require(abs(sourceAtStart - sourceAtKeyframe) > 6, "Test frames must be distinguishable")
+        let preciseFirst = try await TestVideo.grayLevel(of: precise)
+        let keyframeFirst = try await TestVideo.grayLevel(of: keyframe)
+        #expect(abs(preciseFirst - sourceAtStart) <= 2, "precise first frame \(preciseFirst), expected \(sourceAtStart)")
+        #expect(abs(keyframeFirst - sourceAtKeyframe) <= 2, "keyframe first frame \(keyframeFirst), expected \(sourceAtKeyframe)")
+
+        // Still a stream copy, not a re-encode.
+        #expect(try await TestVideo.videoCodec(of: precise) == kCMVideoCodecType_H264)
+    }
+
     // MARK: Keyboard
 
     @Test func keyboardShortcutsEditSegments() throws {
