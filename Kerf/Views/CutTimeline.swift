@@ -4,12 +4,15 @@ import SwiftUI
 /// Click/drag to scrub, drag the handles of the selected segment to trim it.
 struct CutTimeline: View {
     @EnvironmentObject private var model: EditorModel
-    @State private var drag: DragKind?
+    /// Resets on its own when the gesture ends or is cancelled.
+    @GestureState private var drag: DragKind?
 
     private enum DragKind {
         case scrub
-        case start(Segment.ID)
-        case end(Segment.ID)
+        /// `offset` is the edge's time minus the time under the pointer when the drag began,
+        /// so grabbing a handle slightly off-centre doesn't move the edge.
+        case start(Segment.ID, offset: Double)
+        case end(Segment.ID, offset: Double)
     }
 
     private let inset: CGFloat = 10
@@ -79,6 +82,10 @@ struct CutTimeline: View {
             }
             .contentShape(Rectangle())
             .gesture(dragGesture(width: width))
+            // `onEnded` isn't called when a gesture is cancelled; clean up here too.
+            .onChange(of: drag == nil) { _, ended in
+                if ended { finishDrag() }
+            }
         }
         .frame(height: 66)
         .help("Click or drag to seek. Drag the handles of the selected segment to trim it.")
@@ -101,7 +108,10 @@ struct CutTimeline: View {
             let dStart = abs(point.x - startX)
             let dEnd = abs(point.x - endX)
             if min(dStart, dEnd) <= handleHitWidth {
-                return dStart <= dEnd ? .start(segment.id) : .end(segment.id)
+                let t = time(at: point.x, width: width)
+                return dStart <= dEnd
+                    ? .start(segment.id, offset: segment.start - t)
+                    : .end(segment.id, offset: segment.end - t)
             }
         }
         return .scrub
@@ -109,31 +119,33 @@ struct CutTimeline: View {
 
     private func dragGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                if drag == nil {
-                    drag = beginDrag(at: value.startLocation, width: width)
-                }
-                guard let kind = drag else { return }
+            .updating($drag) { value, drag, _ in
+                let kind = drag ?? beginDrag(at: value.startLocation, width: width)
+                drag = kind
                 let t = time(at: value.location.x, width: width)
                 switch kind {
                 case .scrub:
                     model.scrub(to: t)
-                case .start(let id):
-                    model.moveEdge(of: id, start: t)
+                case .start(let id, let offset):
+                    model.moveEdge(of: id, start: t + offset)
                     model.scrub(to: model.segment(id)?.start ?? t)
-                case .end(let id):
-                    model.moveEdge(of: id, end: t)
+                case .end(let id, let offset):
+                    model.moveEdge(of: id, end: t + offset)
                     model.scrub(to: model.segment(id)?.end ?? t)
                 }
             }
             .onEnded { value in
-                if case .scrub = drag, abs(value.translation.width) < 3 {
+                // A click (not a drag) away from the handles selects the segment under it.
+                if abs(value.translation.width) < 3,
+                   case .scrub = beginDrag(at: value.startLocation, width: width) {
                     model.selectSegment(at: time(at: value.location.x, width: width))
-                } else if drag != nil {
-                    model.finishEdgeDrag()
                 }
-                drag = nil
-                model.endScrub()
+                finishDrag()
             }
+    }
+
+    private func finishDrag() {
+        model.finishEdgeDrag()
+        model.endScrub()
     }
 }

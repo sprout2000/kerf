@@ -49,6 +49,8 @@ final class EditorModel: ObservableObject {
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
     private var keyframeTask: Task<Void, Never>?
+    /// Bumped by each `load`, so a slower, older load can't overwrite a newer one.
+    private var loadGeneration = 0
     private var exportTask: Task<Void, Never>?
 
     init() {
@@ -95,6 +97,8 @@ final class EditorModel: ObservableObject {
     }
 
     func load(_ url: URL) async {
+        loadGeneration += 1
+        let generation = loadGeneration
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         do {
             let (isPlayable, cmDuration, tracks) = try await asset.load(.isPlayable, .duration, .tracks)
@@ -107,13 +111,16 @@ final class EditorModel: ObservableObject {
             var fps = 30.0
             if let videoTrack {
                 let (nominal, minFrame) = try await videoTrack.load(.nominalFrameRate, .minFrameDuration)
-                if minFrame.isValid, minFrame.seconds > 0 {
-                    fps = 1 / minFrame.seconds
-                } else if nominal > 0 {
+                // Nominal first: on variable-frame-rate video the shortest frame
+                // interval can be much shorter than the typical one.
+                if nominal > 0 {
                     fps = Double(nominal)
+                } else if minFrame.isValid, minFrame.seconds > 0 {
+                    fps = 1 / minFrame.seconds
                 }
             }
             let summary = await Self.describe(tracks: tracks, fps: fps)
+            guard generation == loadGeneration else { return }
 
             keyframeTask?.cancel()
             exportTask?.cancel()
@@ -125,6 +132,7 @@ final class EditorModel: ObservableObject {
             self.frameRate = fps
             self.mediaSummary = summary
             self.keyframes = []
+            self.isScanningKeyframes = false
             self.currentTime = 0
             self.nextColorIndex = 0
             self.segments = []
@@ -136,6 +144,7 @@ final class EditorModel: ObservableObject {
                 scanKeyframes(asset: asset, track: videoTrack)
             }
         } catch {
+            guard generation == loadGeneration else { return }
             errorMessage = error.localizedDescription
         }
     }
