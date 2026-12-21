@@ -110,6 +110,17 @@ final class ExporterExportTests {
         try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
         #expect(isApproximately(try await TestVideo.duration(of: output), 1.0, tolerance: 0.1))
     }
+
+    @Test func exportInAnAlreadyCancelledTaskThrowsCancellation() async throws {
+        let output = folder.appendingPathComponent("cancelled.mov")
+        let asset = AVURLAsset(url: source)
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await Exporter.export(asset: asset, timeRange: nil, to: output, fileType: .mov) { _ in }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+    }
 }
 
 /// Thread-safe sink for progress callbacks.
