@@ -137,7 +137,8 @@ enum Exporter {
             progress(1)
         default:
             try? FileManager.default.removeItem(at: url)
-            if session.status == .cancelled { throw CancellationError() }
+            // A session cancelled around its start may end as `.failed`, not `.cancelled`.
+            if session.status == .cancelled || Task.isCancelled { throw CancellationError() }
             throw session.error ?? ExportError.failed
         }
     }
