@@ -82,7 +82,9 @@ struct CutTimeline: View {
             }
             .contentShape(Rectangle())
             .gesture(dragGesture(width: width))
-            // `onEnded` isn't called when a gesture is cancelled; clean up here too.
+            // `onEnded` isn't called when a gesture is cancelled, so clean up when the state
+            // resets too. `onEnded` still cleans up itself: a quick click can set and reset
+            // the state before the view updates, and then this never fires.
             .onChange(of: drag == nil) { _, ended in
                 if ended { finishDrag() }
             }
@@ -120,8 +122,8 @@ struct CutTimeline: View {
     private func dragGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .updating($drag) { value, drag, _ in
-                let kind = drag ?? beginDrag(at: value.startLocation, width: width)
-                drag = kind
+                if drag == nil { drag = beginDrag(at: value.startLocation, width: width) }
+                guard let kind = drag else { return }
                 let t = time(at: value.location.x, width: width)
                 switch kind {
                 case .scrub:
@@ -136,6 +138,8 @@ struct CutTimeline: View {
             }
             .onEnded { value in
                 // A click (not a drag) away from the handles selects the segment under it.
+                // The drag state is already reset here, so redo the hit test; nothing moved
+                // during a click, so it gives the same answer as when the gesture began.
                 if abs(value.translation.width) < 3,
                    case .scrub = beginDrag(at: value.startLocation, width: width) {
                     model.selectSegment(at: time(at: value.location.x, width: width))
