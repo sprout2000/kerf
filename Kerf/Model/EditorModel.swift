@@ -345,6 +345,8 @@ final class EditorModel: ObservableObject {
     }
 
     func finishEdgeDrag() {
+        // Skip when already in order: sorting in place publishes a change even if nothing moved.
+        guard zip(segments, segments.dropFirst()).contains(where: { $0.start > $1.start }) else { return }
         let selected = selectedSegmentID
         segments.sort { $0.start < $1.start }
         selectedSegmentID = selected
@@ -468,7 +470,8 @@ final class EditorModel: ObservableObject {
                     outputs.append(output)
                 }
                 exportedURLs = outputs
-            } catch is CancellationError {
+            } catch where error is CancellationError || Task.isCancelled {
+                // A cancelled step may throw its own error rather than CancellationError.
                 if !outputs.isEmpty { exportedURLs = outputs }
             } catch {
                 errorMessage = error.localizedDescription
