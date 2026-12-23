@@ -277,6 +277,70 @@ final class EditorModelTests {
         #expect(try await TestVideo.videoCodec(of: precise) == kCMVideoCodecType_H264)
     }
 
+    // MARK: Merge ranges
+
+    @Test func mergedKeyframeCutsDoNotRepeatFrames() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count >= 2)
+        let cut = model.keyframes[1] + 0.2
+        let segments = [Segment(start: 0, end: cut, colorIndex: 0),
+                        Segment(start: cut, end: model.duration, colorIndex: 1)]
+
+        let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+        #expect(ranges.count == 1)
+        #expect(ranges.first?.start == .zero)
+        #expect(isApproximately(ranges.first?.end.seconds ?? -1, model.duration, tolerance: 0.001))
+
+        #expect(model.mergeRanges(for: segments, cutMode: .precise).count == 2)
+    }
+
+    @Test func mergeKeepsSeparateAndDeliberatelyOverlappingSegments() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count >= 4)
+        let last = try #require(model.keyframes.last)
+        let separate = [Segment(start: 0, end: 0.3, colorIndex: 0),
+                        Segment(start: last, end: model.duration, colorIndex: 1)]
+        #expect(model.mergeRanges(for: separate, cutMode: .keyframe).count == 2)
+
+        let overlapping = [Segment(start: 0, end: 1.5, colorIndex: 0),
+                           Segment(start: 1.0, end: model.duration, colorIndex: 1)]
+        #expect(model.mergeRanges(for: overlapping, cutMode: .keyframe).count == 2)
+    }
+
+    // MARK: Fractional frame rates
+
+    @Test func fractionalFrameRatesUseExactTimes() async throws {
+        let frameDuration = CMTime(value: 1001, timescale: 24_000)
+        let url = try await TestVideo.make(seconds: 3, keyframeInterval: 15, frameDuration: frameDuration)
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        await model.load(url)
+        try await waitForKeyframes()
+
+        // Stepping lands exactly on each frame, never just before it.
+        for frame in 0..<60 {
+            #expect(model.mediaTime(Double(frame) / model.frameRate)
+                    == CMTimeMultiply(frameDuration, multiplier: Int32(frame)))
+        }
+
+        // A keyframe cut starts on the keyframe, with no hidden frames before it.
+        try #require(model.keyframes.count >= 3)
+        for i in 1..<model.keyframes.count {
+            let segment = Segment(start: model.keyframes[i], end: model.duration, colorIndex: 0)
+            let range = model.exportRange(for: segment, cutMode: .keyframe)
+            #expect(range.start == model.keyframeTimes[i])
+
+            let output = folder.appendingPathComponent("\(i).mov")
+            try await Exporter.export(asset: AVURLAsset(url: url), timeRange: range, to: output, fileType: .mov) { _ in }
+            let track = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .video).first)
+            let edit = try #require(try await track.load(.segments).first)
+            #expect(edit.timeMapping.source.start == .zero, "hidden pre-roll: \(edit.timeMapping.source.start.seconds)")
+        }
+    }
+
     // MARK: Keyboard
 
     @Test func keyboardShortcutsEditSegments() throws {
