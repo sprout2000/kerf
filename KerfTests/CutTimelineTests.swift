@@ -14,4 +14,31 @@ struct CutTimelineTests {
         #expect(CutTimeline.handle(at: CGPoint(x: 496, y: 40), startX: 10, endX: 500) == .end)
         #expect(CutTimeline.handle(at: CGPoint(x: 250, y: 40), startX: 10, endX: 500) == nil)
     }
+
+    private func clicked(_ x: CGFloat, _ spans: [(id: String, startX: CGFloat, endX: CGFloat)],
+                         onHandle: Bool = false) -> String? {
+        CutTimeline.clickedSegment(at: x, in: spans, onHandle: onHandle)
+    }
+
+    @Test func shortSegmentsCanBeClicked() {
+        // Far narrower than a pixel, inside a longer segment.
+        let spans = [(id: "long", startX: CGFloat(10), endX: CGFloat(500)), (id: "short", startX: 200, endX: 200.1)]
+        #expect(clicked(203, spans) == "short")
+        #expect(clicked(197, spans) == "short")
+        #expect(clicked(210, spans) == "long")
+        #expect(clicked(505, spans) == nil)
+    }
+
+    @Test func theNearestOfSeveralShortSegmentsIsClicked() {
+        let spans = [(id: "a", startX: CGFloat(100), endX: CGFloat(102)), (id: "b", startX: 105, endX: 107)]
+        #expect(clicked(102, spans) == "a")
+        #expect(clicked(105, spans) == "b")
+    }
+
+    @Test func aHandleOnlyYieldsToAShortSegment() {
+        let selected = (id: "selected", startX: CGFloat(10), endX: CGFloat(200))
+        #expect(clicked(203, [selected, (id: "short", startX: 200, endX: 206)], onHandle: true) == "short")
+        #expect(clicked(203, [selected, (id: "long", startX: 200, endX: 400)], onHandle: true) == nil)
+        #expect(clicked(203, [selected, (id: "long", startX: 200, endX: 400)]) == "long")
+    }
 }
