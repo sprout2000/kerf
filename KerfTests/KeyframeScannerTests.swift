@@ -5,24 +5,22 @@ import Testing
 
 final class KeyframeScannerTests {
     let source: URL
+    let folder: URL
 
     init() async throws {
-        source = try await TestVideo.make(seconds: 2, fps: 30, keyframeInterval: 15)
+        source = try await TestVideo.make(seconds: 2, keyframeInterval: 15)
+        folder = try TestVideo.makeTemporaryFolder()
     }
 
     deinit {
         try? FileManager.default.removeItem(at: source)
+        try? FileManager.default.removeItem(at: folder)
     }
 
     private func scan(_ url: URL? = nil) async throws -> [Double] {
         let asset = AVURLAsset(url: url ?? source)
         let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
         return try await KeyframeScanner.scan(asset: asset, track: track).map(\.seconds)
-    }
-
-    private func range(_ start: Double, _ end: Double) -> CMTimeRange {
-        CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
-                    end: CMTime(seconds: end, preferredTimescale: 600))
     }
 
     private func expect(_ keyframes: [Double], toMatch expected: [Double]) {
@@ -34,8 +32,7 @@ final class KeyframeScannerTests {
 
     /// A precise cut hides the frames before its start with an edit list.
     @Test func keyframesFollowTheEditListOfAPreciseCut() async throws {
-        let output = FileManager.default.temporaryDirectory.appendingPathComponent("kerf-test-\(UUID()).mov")
-        defer { try? FileManager.default.removeItem(at: output) }
+        let output = folder.appendingPathComponent("cut.mov")
         try await Exporter.export(asset: AVURLAsset(url: source), timeRange: range(0.7, 1.9),
                                   to: output, fileType: .mov) { _ in }
 
@@ -47,8 +44,7 @@ final class KeyframeScannerTests {
     @Test func keyframesFollowAnEditListWithSeveralEdits() async throws {
         let composition = try await Exporter.makeComposition(asset: AVURLAsset(url: source),
                                                              ranges: [range(0.2, 0.7), range(1.2, 1.9)])
-        let output = FileManager.default.temporaryDirectory.appendingPathComponent("kerf-test-\(UUID()).mov")
-        defer { try? FileManager.default.removeItem(at: output) }
+        let output = folder.appendingPathComponent("cut.mov")
         try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
 
         let all = try await scan()

@@ -125,15 +125,12 @@ final class EditorModel: ObservableObject {
                 }
                 // Nominal first: on variable-frame-rate video the shortest frame
                 // interval can be much shorter than the typical one.
-                if nominal > 0 {
-                    fps = Double(nominal)
-                    // `nominalFrameRate` is a Float; at a constant rate the frame duration is
-                    // exact (24000/1001), so frame times don't drift in long videos.
-                    if minFrame.isValid, minFrame.seconds > 0, abs(fps * minFrame.seconds - 1) < 1e-5 {
-                        fps = 1 / minFrame.seconds
-                    }
-                } else if minFrame.isValid, minFrame.seconds > 0 {
-                    fps = 1 / minFrame.seconds
+                if nominal > 0 { fps = Double(nominal) }
+                // `nominalFrameRate` is a Float; at a constant rate the frame duration is
+                // exact (24000/1001), so frame times don't drift in long videos.
+                let minSeconds = minFrame.seconds
+                if minSeconds > 0, nominal <= 0 || abs(fps * minSeconds - 1) < 1e-5 {
+                    fps = 1 / minSeconds
                 }
             }
             let summary = await Self.describe(tracks: tracks, fps: fps)
@@ -444,8 +441,8 @@ final class EditorModel: ObservableObject {
 
     func exportRange(for segment: Segment, cutMode: CutMode) -> CMTimeRange {
         var start = mediaTime(segment.start)
-        if cutMode == .keyframe, let i = keyframes.lastIndex(where: { $0 <= segment.start + 0.0005 }) {
-            start = keyframeTimes[i]
+        if cutMode == .keyframe, let keyframe = keyframeTimes.last(where: { $0.seconds <= segment.start + 0.0005 }) {
+            start = keyframe
         }
         return CMTimeRange(start: start, end: mediaTime(segment.end))
     }
@@ -460,7 +457,7 @@ final class EditorModel: ObservableObject {
             let range = exportRange(for: segment, cutMode: cutMode)
             if cutMode == .keyframe, let last = ranges.last, range.start <= last.end,
                mediaTime(segments[i - 1].end) <= mediaTime(segment.start) {
-                ranges[ranges.count - 1] = CMTimeRange(start: last.start, end: CMTimeMaximum(last.end, range.end))
+                ranges[ranges.count - 1] = last.union(range)
             } else {
                 ranges.append(range)
             }

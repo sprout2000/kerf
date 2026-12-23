@@ -26,16 +26,12 @@ enum KeyframeScanner {
                 }
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
 
-                var isSync = true
-                var isHidden = false
-                if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[String: Any]],
-                   let first = attachments.first {
-                    isSync = !(first[kCMSampleAttachmentKey_NotSync as String] as? Bool ?? false)
-                    // Only decoded to reach later frames; an edit list hides it.
-                    isHidden = first[kCMSampleAttachmentKey_DoNotDisplay as String] as? Bool ?? false
-                }
+                let attachments = sample.sampleAttachments.first
+                let isSync = !(attachments?[.notSync] as? Bool ?? false)
+                // Only decoded to reach later frames; an edit list hides it.
+                let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
                 if isSync, !isHidden {
-                    let t = CMSampleBufferGetOutputPresentationTimeStamp(sample)
+                    let t = sample.outputPresentationTimeStamp
                     if t.isNumeric { times.append(t) }
                 }
             }

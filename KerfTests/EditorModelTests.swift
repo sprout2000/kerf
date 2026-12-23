@@ -11,7 +11,7 @@ final class EditorModelTests {
     private var beepCount = 0
 
     init() async throws {
-        source = try await TestVideo.make(seconds: 2, fps: 30, keyframeInterval: 15)
+        source = try await TestVideo.make(seconds: 2, keyframeInterval: 15)
         model.beep = { [unowned self] in self.beepCount += 1 }
         await model.load(source)
     }
