@@ -1,0 +1,72 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import Kerf
+
+/// Steps through whole videos and compares each stop with the frames a reader shows.
+@MainActor
+final class FrameStepperTests {
+    let source: URL
+    let folder: URL
+
+    /// Frame lengths vary from 1/60 to 1/10 s, and frames are stored out of order.
+    init() async throws {
+        var times: [Int64] = [0]
+        for i in 0..<59 { times.append(times[i] + [10, 20, 60, 20, 35][i % 5]) }
+        source = try await TestVideo.make(seconds: Double(times[59] + 35) / 600, frameTimes: times)
+        folder = try TestVideo.makeTemporaryFolder()
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: source)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func shownFrames(of url: URL) async throws -> [Double] {
+        let asset = AVURLAsset(url: url)
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        reader.add(output)
+        try #require(reader.startReading())
+        var times: [Double] = []
+        while let sample = output.copyNextSampleBuffer() {
+            let isHidden = sample.sampleAttachments.first?[.doNotDisplay] as? Bool ?? false
+            if CMSampleBufferGetNumSamples(sample) > 0, !isHidden {
+                times.append(sample.outputPresentationTimeStamp.seconds)
+            }
+        }
+        return times.sorted()
+    }
+
+    private func expectSteppingVisitsEveryFrame(of url: URL) async throws {
+        let frames = try await shownFrames(of: url)
+        try #require(frames.count > 20)
+        let model = EditorModel()
+        model.beep = {}
+        await model.load(url)
+        let stops = frames + [model.duration]
+
+        var forward = [model.currentTime]
+        for _ in frames { model.stepFrame(1); forward.append(model.currentTime) }
+        var backward = [model.currentTime]
+        for _ in frames { model.stepFrame(-1); backward.append(model.currentTime) }
+
+        #expect(zip(forward, stops).allSatisfy { isApproximately($0, $1, tolerance: 0.0001) },
+                "\(forward), expected \(stops)")
+        #expect(zip(backward.reversed(), stops).allSatisfy { isApproximately($0, $1, tolerance: 0.0001) },
+                "\(Array(backward.reversed())), expected \(stops)")
+    }
+
+    @Test func variableFrameRate() async throws {
+        try await expectSteppingVisitsEveryFrame(of: source)
+    }
+
+    /// The second edit starts in the middle of a frame.
+    @Test func severalEdits() async throws {
+        let output = folder.appendingPathComponent("cut.mov")
+        try await Exporter.exportMerged(asset: AVURLAsset(url: source), ranges: [range(0.7, 1.5), range(0.2, 0.9)],
+                                        to: output, fileType: .mov) { _ in }
+        try await expectSteppingVisitsEveryFrame(of: output)
+    }
+}
