@@ -175,6 +175,22 @@ final class EditorModelTests {
         #expect(!model.canExport)
     }
 
+    @Test func settingTheStartKeepsTheListInOrder() {
+        model.seek(to: 1.0)
+        model.splitSelectedSegment()
+        let (first, second) = (model.segments[0].id, model.segments[1].id)
+        model.selectSegment(first, seek: false)
+        model.seek(to: 0.5)
+        model.setStart()
+        #expect(model.segments.map(\.id) == [first, second])
+
+        model.selectSegment(second, seek: false)
+        model.seek(to: 0.2)
+        model.setStart()
+        #expect(model.segments.map(\.id) == [second, first])
+        #expect(model.selectedSegmentID == second)
+    }
+
     @Test func movingEdgesIsClampedToTheVideoAndMinimumLength() {
         let id = model.segments[0].id
 
