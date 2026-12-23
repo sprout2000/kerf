@@ -34,6 +34,7 @@ final class EditorModel: ObservableObject {
     private var assetDuration = CMTime.zero
     /// A multiple of the video track's timescale, so frame times convert without rounding.
     private var timescale: CMTimeScale = 90_000
+    private var frameStepper: FrameStepper?
 
     // MARK: Playback
     @Published private(set) var currentTime: Double = 0
@@ -145,6 +146,8 @@ final class EditorModel: ObservableObject {
             if minSeconds > 0, nominal <= 0 || abs(fps * minSeconds - 1) < 1e-5 {
                 fps = 1 / minSeconds
             }
+            let frameStepper = FrameStepper(track: videoTrack, segments: try await videoTrack.load(.segments),
+                                            duration: cmDuration, frameRate: fps, timescale: timescale)
             let summary = await Self.describe(tracks: tracks, fps: fps)
             guard generation == loadGeneration else { return }
 
@@ -156,6 +159,7 @@ final class EditorModel: ObservableObject {
             self.duration = seconds
             self.assetDuration = cmDuration
             self.timescale = timescale
+            self.frameStepper = frameStepper
             self.frameRate = fps
             self.mediaSummary = summary
             self.keyframeTimes = []
@@ -268,8 +272,12 @@ final class EditorModel: ObservableObject {
     func seek(to time: Double) {
         guard hasVideo else { return }
         let clamped = min(max(0, time), duration)
-        currentTime = clamped
-        player.seek(to: mediaTime(clamped), toleranceBefore: .zero, toleranceAfter: .zero)
+        seek(to: mediaTime(clamped), seconds: clamped)
+    }
+
+    private func seek(to time: CMTime, seconds: Double) {
+        currentTime = seconds
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     func seek(by delta: Double) {
@@ -288,10 +296,11 @@ final class EditorModel: ObservableObject {
     }
 
     func stepFrame(_ count: Int) {
-        guard hasVideo else { return }
+        guard let frameStepper else { return }
         player.pause()
-        let index = (currentTime * frameRate).rounded()
-        seek(to: (index + Double(count)) / frameRate)
+        // Seeks to the exact time: edit lists can shift frames off the grid of `mediaTime`.
+        let time = frameStepper.time(from: mediaTime(currentTime), by: count)
+        seek(to: time, seconds: time.seconds)
     }
 
     func jumpToKeyframe(forward: Bool) {
