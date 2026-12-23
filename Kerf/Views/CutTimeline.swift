@@ -9,17 +9,22 @@ struct CutTimeline: View {
     /// Whether the current gesture began as a scrub. Kept past the gesture state's reset,
     /// so `onEnded` can tell a click from a tiny handle drag.
     @State private var dragBeganAsScrub = false
+    /// A short segment beside the grabbed handle, to select if the gesture ends as a click.
+    @State private var clickTarget: Segment.ID?
 
     private enum DragKind {
         case scrub
         /// `offset` is the edge's time minus the time under the pointer when the drag began,
         /// so grabbing a handle slightly off-centre doesn't move the edge.
-        case start(Segment.ID, offset: Double)
-        case end(Segment.ID, offset: Double)
+        case edge(Edge, of: Segment.ID, offset: Double)
     }
 
     private let inset: CGFloat = 10
     private static let handleHitWidth: CGFloat = 7
+    /// Moving less than this is a click.
+    private static let clickDistance: CGFloat = 3
+    /// Segments are at least this wide to clicks, however short they are.
+    private static let minimumClickWidth: CGFloat = 8
     /// Top of the segment band. The ruler above it holds the keyframe ticks and playhead grip.
     private static let bandTop: CGFloat = 14
 
@@ -99,10 +104,13 @@ struct CutTimeline: View {
         .help("Click or drag to seek. Drag the handles of the selected segment to trim it.")
     }
 
+    /// Goes past the ends of the video, so that an edge grabbed off-centre can still reach them.
+    private func unclampedTime(at x: CGFloat, width: CGFloat) -> Double {
+        Double((x - inset) / max(1, width - inset * 2)) * model.duration
+    }
+
     private func time(at x: CGFloat, width: CGFloat) -> Double {
-        let usable = max(1, width - inset * 2)
-        let fraction = min(max(0, Double((x - inset) / usable)), 1)
-        return fraction * model.duration
+        min(max(0, unclampedTime(at: x, width: width)), model.duration)
     }
 
     private func position(of t: Double, width: CGFloat) -> CGFloat {
@@ -121,18 +129,39 @@ struct CutTimeline: View {
         return dStart <= dEnd ? .start : .end
     }
 
-    private func beginDrag(at point: CGPoint, width: CGFloat) -> DragKind {
-        if let segment = model.selectedSegment {
-            let t = time(at: point.x, width: width)
-            switch Self.handle(at: point,
-                               startX: position(of: segment.start, width: width),
-                               endX: position(of: segment.end, width: width)) {
-            case .start: return .start(segment.id, offset: segment.start - t)
-            case .end: return .end(segment.id, offset: segment.end - t)
-            case nil: break
-            }
+    /// The segment a click at `x` means, given where each one is drawn. Short segments come
+    /// first, as they may be covered by a longer one; then the narrowest.
+    ///
+    /// On a handle of the selected segment, only another short segment counts: a longer one
+    /// can be clicked elsewhere.
+    static func clickedSegment<ID>(at x: CGFloat, in spans: [(id: ID, startX: CGFloat, endX: CGFloat)],
+                                   onHandle: Bool) -> ID? {
+        let short = spans.filter { $0.endX - $0.startX < handleHitWidth * 2 }
+            .map { (id: $0.id, distance: abs(x - ($0.startX + $0.endX) / 2),
+                    reach: max($0.endX - $0.startX, minimumClickWidth) / 2) }
+            .filter { $0.distance <= $0.reach }
+            .min { $0.distance < $1.distance }
+        if let short { return short.id }
+        guard !onHandle else { return nil }
+        return spans.filter { $0.startX <= x && x <= $0.endX }
+            .min { $0.endX - $0.startX < $1.endX - $1.startX }?.id
+    }
+
+    private func clickedSegment(at x: CGFloat, width: CGFloat, onHandle: Bool) -> Segment.ID? {
+        let spans = model.segments.map {
+            (id: $0.id, startX: position(of: $0.start, width: width), endX: position(of: $0.end, width: width))
         }
-        return .scrub
+        return Self.clickedSegment(at: x, in: spans, onHandle: onHandle)
+    }
+
+    private func beginDrag(at point: CGPoint, width: CGFloat) -> DragKind {
+        guard let segment = model.selectedSegment,
+              let edge = Self.handle(at: point,
+                                     startX: position(of: segment.start, width: width),
+                                     endX: position(of: segment.end, width: width))
+        else { return .scrub }
+        let edgeTime = edge == .start ? segment.start : segment.end
+        return .edge(edge, of: segment.id, offset: edgeTime - unclampedTime(at: point.x, width: width))
     }
 
     private func dragGesture(width: CGFloat) -> some Gesture {
@@ -141,26 +170,47 @@ struct CutTimeline: View {
                 if drag == nil {
                     let kind = beginDrag(at: value.startLocation, width: width)
                     drag = kind
-                    if case .scrub = kind { dragBeganAsScrub = true } else { dragBeganAsScrub = false }
+                    if case .edge(_, let id, _) = kind {
+                        dragBeganAsScrub = false
+                        let clicked = clickedSegment(at: value.startLocation.x, width: width, onHandle: true)
+                        clickTarget = clicked == id ? nil : clicked
+                    } else {
+                        dragBeganAsScrub = true
+                        clickTarget = nil
+                    }
                 }
                 guard let kind = drag else { return }
-                let t = time(at: value.location.x, width: width)
                 switch kind {
                 case .scrub:
-                    model.scrub(to: t)
-                case .start(let id, let offset):
-                    model.moveEdge(of: id, start: t + offset)
-                    model.scrub(to: model.segment(id)?.start ?? t)
-                case .end(let id, let offset):
-                    model.moveEdge(of: id, end: t + offset)
-                    model.scrub(to: model.segment(id)?.end ?? t)
+                    model.scrub(to: time(at: value.location.x, width: width))
+                case .edge(let edge, let id, let offset):
+                    // Leave the edge alone while this may still be a click on a short segment.
+                    if clickTarget != nil {
+                        if abs(value.translation.width) < Self.clickDistance { return }
+                        clickTarget = nil
+                    }
+                    let t = unclampedTime(at: value.location.x, width: width) + offset
+                    switch edge {
+                    case .start: model.moveEdge(of: id, start: t)
+                    case .end: model.moveEdge(of: id, end: t)
+                    }
+                    if let segment = model.segment(id) {
+                        model.scrub(to: edge == .start ? segment.start : segment.end)
+                    }
                 }
             }
             .onEnded { value in
-                // A click (not a drag) away from the handles selects the segment under it.
-                if abs(value.translation.width) < 3, dragBeganAsScrub {
-                    model.selectSegment(at: time(at: value.location.x, width: width))
+                // A click (not a drag) selects the segment under it.
+                if abs(value.translation.width) < Self.clickDistance {
+                    let x = value.location.x
+                    if let clickTarget {
+                        model.selectSegment(clickTarget, seek: false)
+                        model.scrub(to: time(at: x, width: width))
+                    } else if dragBeganAsScrub, let clicked = clickedSegment(at: x, width: width, onHandle: false) {
+                        model.selectSegment(clicked, seek: false)
+                    }
                 }
+                clickTarget = nil
                 finishDrag()
             }
     }
