@@ -110,6 +110,15 @@ enum TestVideo {
         try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
     }
 
+    /// Writes one second of silence.
+    static func writeSilence(to url: URL) throws {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44_100)
+        else { throw TestSupportError.writerFailed(nil) }
+        buffer.frameLength = 44_100
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+    }
+
     static func duration(of url: URL) async throws -> Double {
         try await AVURLAsset(url: url).load(.duration).seconds
     }

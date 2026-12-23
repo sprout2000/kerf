@@ -53,6 +53,8 @@ final class EditorModel: ObservableObject {
     // MARK: UI state
     @Published var isExportSheetPresented = false
     @Published var errorMessage: String?
+    /// Files saved before an export failed, offered along with `errorMessage`.
+    @Published var exportedBeforeError: [URL] = []
     @Published private(set) var isExporting = false
     @Published private(set) var exportProgress: Double = 0
     @Published private(set) var exportStatus: String = ""
@@ -123,24 +125,25 @@ final class EditorModel: ObservableObject {
                 throw EditorError.unsupported(url.lastPathComponent)
             }
 
-            let videoTrack = try await Self.displayedVideoTrack(of: asset)
+            // Audio files are playable too, but have nothing to cut here.
+            guard let videoTrack = try await Self.displayedVideoTrack(of: asset) else {
+                throw EditorError.unsupported(url.lastPathComponent)
+            }
             var fps = 30.0
             var timescale: CMTimeScale = 90_000
-            if let videoTrack {
-                let (nominal, minFrame, trackScale) = try await videoTrack.load(
-                    .nominalFrameRate, .minFrameDuration, .naturalTimeScale)
-                if trackScale > 0 {
-                    timescale = trackScale * max(1, 90_000 / trackScale)
-                }
-                // Nominal first: on variable-frame-rate video the shortest frame
-                // interval can be much shorter than the typical one.
-                if nominal > 0 { fps = Double(nominal) }
-                // `nominalFrameRate` is a Float; at a constant rate the frame duration is
-                // exact (24000/1001), so frame times don't drift in long videos.
-                let minSeconds = minFrame.seconds
-                if minSeconds > 0, nominal <= 0 || abs(fps * minSeconds - 1) < 1e-5 {
-                    fps = 1 / minSeconds
-                }
+            let (nominal, minFrame, trackScale) = try await videoTrack.load(
+                .nominalFrameRate, .minFrameDuration, .naturalTimeScale)
+            if trackScale > 0 {
+                timescale = trackScale * max(1, 90_000 / trackScale)
+            }
+            // Nominal first: on variable-frame-rate video the shortest frame
+            // interval can be much shorter than the typical one.
+            if nominal > 0 { fps = Double(nominal) }
+            // `nominalFrameRate` is a Float; at a constant rate the frame duration is
+            // exact (24000/1001), so frame times don't drift in long videos.
+            let minSeconds = minFrame.seconds
+            if minSeconds > 0, nominal <= 0 || abs(fps * minSeconds - 1) < 1e-5 {
+                fps = 1 / minSeconds
             }
             let summary = await Self.describe(tracks: tracks, fps: fps)
             guard generation == loadGeneration else { return }
@@ -164,9 +167,7 @@ final class EditorModel: ObservableObject {
 
             player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
 
-            if let videoTrack {
-                scanKeyframes(asset: asset, track: videoTrack)
-            }
+            scanKeyframes(asset: asset, track: videoTrack)
         } catch {
             guard generation == loadGeneration else { return }
             errorMessage = error.localizedDescription
@@ -542,7 +543,12 @@ final class EditorModel: ObservableObject {
                 // A cancelled step may throw its own error rather than CancellationError.
                 if !outputs.isEmpty { exportedURLs = outputs }
             } catch {
-                errorMessage = error.localizedDescription
+                exportedBeforeError = outputs
+                var message = error.localizedDescription
+                if !outputs.isEmpty {
+                    message += "\n\n" + String(localized: "Segments exported before the error: \(outputs.count) of \(ranges.count)")
+                }
+                errorMessage = message
             }
         }
     }
@@ -557,7 +563,7 @@ final class EditorModel: ObservableObject {
         await exportTask?.value
     }
 
-    func revealExported() {
-        NSWorkspace.shared.activateFileViewerSelecting(exportedURLs)
+    func reveal(_ urls: [URL]) {
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
     }
 }
