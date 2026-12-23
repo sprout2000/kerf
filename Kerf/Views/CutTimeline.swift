@@ -166,7 +166,7 @@ struct CutTimeline: View {
     }
 
     private func finishDrag() {
-        model.finishEdgeDrag()
+        model.sortSegments()
         model.endScrub()
     }
 }
