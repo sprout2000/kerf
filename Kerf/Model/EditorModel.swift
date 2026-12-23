@@ -388,12 +388,6 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Selects the shortest segment that contains `time` (used for clicks on the timeline).
-    func selectSegment(at time: Double) {
-        let hit = segments.filter { $0.contains(time) }.min { $0.duration < $1.duration }
-        if let hit { selectedSegmentID = hit.id }
-    }
-
     func moveEdge(of id: Segment.ID, start: Double? = nil, end: Double? = nil) {
         guard let i = segments.firstIndex(where: { $0.id == id }) else { return }
         if let start {
