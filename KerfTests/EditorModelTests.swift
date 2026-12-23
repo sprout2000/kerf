@@ -205,6 +205,29 @@ final class EditorModelTests {
         #expect(isApproximately(model.currentTime, 2 * frame, tolerance: 0.0001))
     }
 
+    @Test func steppingFromTheMiddleOfAFrameDoesNotSkipOne() {
+        model.seek(to: 10.7 * frame)
+        model.stepFrame(1)
+        #expect(isApproximately(model.currentTime, 11 * frame, tolerance: 0.0001))
+        model.seek(to: 10.3 * frame)
+        model.stepFrame(-1)
+        #expect(isApproximately(model.currentTime, 9 * frame, tolerance: 0.0001))
+    }
+
+    @Test func steppingStopsAtBothEnds() {
+        model.seek(to: 0)
+        model.stepFrame(-1)
+        #expect(model.currentTime == 0)
+
+        model.seek(to: model.duration - frame)
+        model.stepFrame(1)
+        #expect(model.currentTime == model.duration)
+        model.stepFrame(1)
+        #expect(model.currentTime == model.duration)
+        model.stepFrame(-1)
+        #expect(isApproximately(model.currentTime, model.duration - frame, tolerance: 0.0001))
+    }
+
     @Test func jumpsBetweenKeyframes() async throws {
         try await waitForKeyframes()
         let keyframes = model.keyframes
