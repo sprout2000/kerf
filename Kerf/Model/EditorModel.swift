@@ -345,6 +345,7 @@ final class EditorModel: ObservableObject {
         let t = currentTime
         guard t < segments[i].end - minimumSegmentLength else { beep(); return }
         segments[i].start = t
+        sortSegments()
     }
 
     func setEnd() {
@@ -403,12 +404,12 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    func finishEdgeDrag() {
+    /// Puts the list back in order after a start moved. While an edge is dragged this waits
+    /// for the end of the drag, so rows don't jump around.
+    func sortSegments() {
         // Skip when already in order: sorting in place publishes a change even if nothing moved.
         guard zip(segments, segments.dropFirst()).contains(where: { $0.start > $1.start }) else { return }
-        let selected = selectedSegmentID
         segments.sort { $0.start < $1.start }
-        selectedSegmentID = selected
     }
 
     // MARK: - Keyboard
