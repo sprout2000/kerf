@@ -232,7 +232,19 @@ final class EditorModel: ObservableObject {
 
     /// The time on the video track's own time grid. `CMTime(seconds:preferredTimescale:)`
     /// truncates, which can land just before a frame and select the previous one.
+    ///
+    /// Edit lists can shift keyframes off that grid, so a time that means a keyframe
+    /// returns the keyframe's exact time.
     func mediaTime(_ seconds: Double) -> CMTime {
+        let tick = 1 / Double(timescale)
+        // Binary search: this runs on every scrub, and all-intra video has only keyframes.
+        var low = 0, high = keyframes.count
+        while low < high {
+            let mid = (low + high) / 2
+            if keyframes[mid] < seconds - tick { low = mid + 1 } else { high = mid }
+        }
+        if low < keyframes.count, keyframes[low] <= seconds + tick { return keyframeTimes[low] }
+
         let time = CMTime(value: CMTimeValue((seconds * Double(timescale)).rounded()), timescale: timescale)
         return CMTimeMinimum(time, assetDuration)
     }
@@ -494,10 +506,10 @@ final class EditorModel: ObservableObject {
                         let name = "\(baseName)-\(TimeFormat.fileStamp(selected[i].start))-\(TimeFormat.fileStamp(selected[i].end))"
                         let output = Exporter.uniqueURL(in: options.folder, baseName: name, ext: ext)
                         let count = Double(ranges.count)
-                        try await Exporter.export(asset: asset, timeRange: range, to: output, fileType: fileType) { p in
+                        let saved = try await Exporter.export(asset: asset, timeRange: range, to: output, fileType: fileType) { p in
                             Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
                         }
-                        outputs.append(output)
+                        outputs.append(saved)
                     }
                 case .merge:
                     exportStatus = selected.count == 1
@@ -505,10 +517,10 @@ final class EditorModel: ObservableObject {
                         : String(localized: "Merging \(selected.count) segments…")
                     let composition = try await Exporter.makeComposition(asset: asset, ranges: ranges)
                     let output = Exporter.uniqueURL(in: options.folder, baseName: "\(baseName)-cut", ext: ext)
-                    try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: fileType) { p in
+                    let saved = try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: fileType) { p in
                         Task { @MainActor in self.exportProgress = p }
                     }
-                    outputs.append(output)
+                    outputs.append(saved)
                 }
                 exportedURLs = outputs
             } catch where error is CancellationError || Task.isCancelled {
