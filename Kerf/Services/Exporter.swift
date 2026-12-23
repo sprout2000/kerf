@@ -113,7 +113,15 @@ enum Exporter {
         guard session.supportedFileTypes.contains(fileType) else {
             throw ExportError.unsupportedFileType(fileType)
         }
-        session.outputURL = url
+        // Write to a private folder on the same volume and move the finished file into place.
+        // A cancelled session can still create its file late, and `url` may have been taken by
+        // another app in the meantime; neither may leave or delete anything at `url`.
+        let fm = FileManager.default
+        let workFolder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                    appropriateFor: url, create: true)
+        defer { try? fm.removeItem(at: workFolder) }
+        let workURL = workFolder.appendingPathComponent(url.lastPathComponent)
+        session.outputURL = workURL
         session.outputFileType = fileType
         session.shouldOptimizeForNetworkUse = false
         if let timeRange { session.timeRange = timeRange }
@@ -126,20 +134,54 @@ enum Exporter {
         }
         defer { poller.cancel() }
 
-        await withTaskCancellationHandler {
-            await session.export()
+        let run = ExportRun(session)
+        let started = await withTaskCancellationHandler {
+            await run.start()
         } onCancel: {
-            session.cancelExport()
+            run.cancel()
         }
+        guard started else { throw CancellationError() }
 
         switch session.status {
         case .completed:
+            try fm.moveItem(at: workURL, to: url)
             progress(1)
         default:
-            try? FileManager.default.removeItem(at: url)
             // A session cancelled around its start may end as `.failed`, not `.cancelled`.
             if session.status == .cancelled || Task.isCancelled { throw CancellationError() }
             throw session.error ?? ExportError.failed
         }
+    }
+}
+
+/// Starts and cancels an export session without letting the two overlap. Starting a session
+/// after `cancelExport()` raises an Objective-C exception, which Swift can't catch.
+private final class ExportRun: @unchecked Sendable {
+    private let session: AVAssetExportSession
+    private let lock = NSLock()
+    private var isStarted = false
+    private var isCancelled = false
+
+    init(_ session: AVAssetExportSession) { self.session = session }
+
+    /// Runs the session to its end. Returns false if it was cancelled before it could start.
+    func start() async -> Bool {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            defer { lock.unlock() }
+            guard !isCancelled else {
+                continuation.resume(returning: false)
+                return
+            }
+            isStarted = true
+            session.exportAsynchronously { continuation.resume(returning: true) }
+        }
+    }
+
+    func cancel() {
+        lock.lock()
+        defer { lock.unlock() }
+        isCancelled = true
+        if isStarted { session.cancelExport() }
     }
 }

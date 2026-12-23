@@ -121,6 +121,35 @@ final class ExporterExportTests {
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(!FileManager.default.fileExists(atPath: output.path))
     }
+
+    @Test func aFileAlreadyAtTheDestinationIsKept() async throws {
+        let output = folder.appendingPathComponent("taken.mov")
+        try Data("someone else's".utf8).write(to: output)
+        await #expect(throws: (any Error).self) {
+            try await Exporter.export(asset: AVURLAsset(url: self.source), timeRange: nil,
+                                      to: output, fileType: .mov) { _ in }
+        }
+        #expect(try Data(contentsOf: output) == Data("someone else's".utf8))
+    }
+
+    /// Cancelling between creating and starting the session used to crash the app.
+    @Test func cancellingAroundTheStartNeverCrashesOrLeavesAFile() async throws {
+        let asset = AVURLAsset(url: source)
+        for i in 0..<40 {
+            let output = folder.appendingPathComponent("race-\(i).mov")
+            let task = Task {
+                try await Exporter.export(asset: asset, timeRange: nil, to: output, fileType: .mov) { _ in }
+            }
+            if i > 0 { try await Task.sleep(nanoseconds: UInt64(i) * 100_000) }
+            task.cancel()
+            do {
+                try await task.value   // It may finish before the cancellation arrives.
+            } catch {
+                #expect(error is CancellationError)
+                #expect(!FileManager.default.fileExists(atPath: output.path))
+            }
+        }
+    }
 }
 
 /// Thread-safe sink for progress callbacks.

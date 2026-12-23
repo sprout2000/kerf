@@ -22,8 +22,15 @@ final class EditorModel: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var frameRate: Double = 30
     @Published private(set) var mediaSummary: String = ""
-    @Published private(set) var keyframes: [Double] = []
+    /// Exact keyframe times, in order. `keyframes` has the same times in seconds.
+    @Published private(set) var keyframeTimes: [CMTime] = [] {
+        didSet { keyframes = keyframeTimes.map(\.seconds) }
+    }
+    private(set) var keyframes: [Double] = []
     @Published private(set) var isScanningKeyframes = false
+    private var assetDuration = CMTime.zero
+    /// A multiple of the video track's timescale, so frame times convert without rounding.
+    private var timescale: CMTimeScale = 90_000
 
     // MARK: Playback
     @Published private(set) var currentTime: Double = 0
@@ -109,12 +116,22 @@ final class EditorModel: ObservableObject {
 
             let videoTrack = try await asset.loadTracks(withMediaType: .video).first
             var fps = 30.0
+            var timescale: CMTimeScale = 90_000
             if let videoTrack {
-                let (nominal, minFrame) = try await videoTrack.load(.nominalFrameRate, .minFrameDuration)
+                let (nominal, minFrame, trackScale) = try await videoTrack.load(
+                    .nominalFrameRate, .minFrameDuration, .naturalTimeScale)
+                if trackScale > 0 {
+                    timescale = trackScale * max(1, 90_000 / trackScale)
+                }
                 // Nominal first: on variable-frame-rate video the shortest frame
                 // interval can be much shorter than the typical one.
                 if nominal > 0 {
                     fps = Double(nominal)
+                    // `nominalFrameRate` is a Float; at a constant rate the frame duration is
+                    // exact (24000/1001), so frame times don't drift in long videos.
+                    if minFrame.isValid, minFrame.seconds > 0, abs(fps * minFrame.seconds - 1) < 1e-5 {
+                        fps = 1 / minFrame.seconds
+                    }
                 } else if minFrame.isValid, minFrame.seconds > 0 {
                     fps = 1 / minFrame.seconds
                 }
@@ -129,9 +146,11 @@ final class EditorModel: ObservableObject {
             self.asset = asset
             self.url = url
             self.duration = seconds
+            self.assetDuration = cmDuration
+            self.timescale = timescale
             self.frameRate = fps
             self.mediaSummary = summary
-            self.keyframes = []
+            self.keyframeTimes = []
             self.isScanningKeyframes = false
             self.currentTime = 0
             self.nextColorIndex = 0
@@ -155,7 +174,7 @@ final class EditorModel: ObservableObject {
             do {
                 let found = try await KeyframeScanner.scan(asset: asset, track: track)
                 guard !Task.isCancelled, asset === self.asset else { return }
-                keyframes = found
+                keyframeTimes = found
             } catch {
                 // Keyframe info is optional; editing still works without it.
             }
@@ -214,12 +233,18 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// The time on the video track's own time grid. `CMTime(seconds:preferredTimescale:)`
+    /// truncates, which can land just before a frame and select the previous one.
+    func mediaTime(_ seconds: Double) -> CMTime {
+        let time = CMTime(value: CMTimeValue((seconds * Double(timescale)).rounded()), timescale: timescale)
+        return CMTimeMinimum(time, assetDuration)
+    }
+
     func seek(to time: Double) {
         guard hasVideo else { return }
         let clamped = min(max(0, time), duration)
         currentTime = clamped
-        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 90_000),
-                    toleranceBefore: .zero, toleranceAfter: .zero)
+        player.seek(to: mediaTime(clamped), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     func seek(by delta: Double) {
@@ -418,12 +443,29 @@ final class EditorModel: ObservableObject {
     // MARK: - Export
 
     func exportRange(for segment: Segment, cutMode: CutMode) -> CMTimeRange {
-        var start = segment.start
-        if cutMode == .keyframe, let keyframe = keyframes.last(where: { $0 <= segment.start + 0.0005 }) {
-            start = keyframe
+        var start = mediaTime(segment.start)
+        if cutMode == .keyframe, let i = keyframes.lastIndex(where: { $0 <= segment.start + 0.0005 }) {
+            start = keyframeTimes[i]
         }
-        return CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 90_000),
-                           end: CMTime(seconds: segment.end, preferredTimescale: 90_000))
+        return CMTimeRange(start: start, end: mediaTime(segment.end))
+    }
+
+    /// The ranges to join for a merged export of `segments`, which must be sorted by start.
+    ///
+    /// A keyframe cut can move a start back into the previous range. Those ranges are joined so
+    /// that nothing plays twice. Segments the user made overlap still play in full, one by one.
+    func mergeRanges(for segments: [Segment], cutMode: CutMode) -> [CMTimeRange] {
+        var ranges: [CMTimeRange] = []
+        for (i, segment) in segments.enumerated() {
+            let range = exportRange(for: segment, cutMode: cutMode)
+            if cutMode == .keyframe, let last = ranges.last, range.start <= last.end,
+               mediaTime(segments[i - 1].end) <= mediaTime(segment.start) {
+                ranges[ranges.count - 1] = CMTimeRange(start: last.start, end: CMTimeMaximum(last.end, range.end))
+            } else {
+                ranges.append(range)
+            }
+        }
+        return ranges
     }
 
     func export(with options: ExportOptions) {
@@ -438,7 +480,9 @@ final class EditorModel: ObservableObject {
 
         let (fileType, ext) = Exporter.fileType(for: options.container, source: url)
         let baseName = url.deletingPathExtension().lastPathComponent
-        let ranges = selected.map { exportRange(for: $0, cutMode: options.cutMode) }
+        let ranges = options.mode == .merge
+            ? mergeRanges(for: selected, cutMode: options.cutMode)
+            : selected.map { exportRange(for: $0, cutMode: options.cutMode) }
 
         exportTask = Task {
             isExporting = true
@@ -459,9 +503,9 @@ final class EditorModel: ObservableObject {
                         outputs.append(output)
                     }
                 case .merge:
-                    exportStatus = ranges.count == 1
+                    exportStatus = selected.count == 1
                         ? String(localized: "Exporting…")
-                        : String(localized: "Merging \(ranges.count) segments…")
+                        : String(localized: "Merging \(selected.count) segments…")
                     let composition = try await Exporter.makeComposition(asset: asset, ranges: ranges)
                     let output = Exporter.uniqueURL(in: options.folder, baseName: "\(baseName)-cut", ext: ext)
                     try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: fileType) { p in

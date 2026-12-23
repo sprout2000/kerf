@@ -11,9 +11,11 @@ enum TestSupportError: Error {
 enum TestVideo {
     /// Writes a 64×64 H.264 QuickTime movie with a keyframe at least every
     /// `keyframeInterval` frames and returns its URL in the temporary directory.
+    /// `frameDuration` overrides `fps` for rates like 24000/1001.
     static func make(seconds: Double = 2,
                      fps: Int32 = 30,
-                     keyframeInterval: Int = 15) async throws -> URL {
+                     keyframeInterval: Int = 15,
+                     frameDuration: CMTime? = nil) async throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("kerf-test-\(UUID().uuidString)")
             .appendingPathExtension("mov")
@@ -31,6 +33,8 @@ enum TestVideo {
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
+        let frameDuration = frameDuration ?? CMTime(value: 1, timescale: fps)
+        input.mediaTimeScale = frameDuration.timescale
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: input,
             sourcePixelBufferAttributes: [
@@ -42,7 +46,7 @@ enum TestVideo {
         guard writer.startWriting() else { throw TestSupportError.writerFailed(writer.error) }
         writer.startSession(atSourceTime: .zero)
 
-        let frameCount = Int(seconds * Double(fps))
+        let frameCount = Int(seconds / frameDuration.seconds)
         for frame in 0..<frameCount {
             while !input.isReadyForMoreMediaData {
                 try await Task.sleep(nanoseconds: 1_000_000)
@@ -59,7 +63,7 @@ enum TestVideo {
             }
             CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
 
-            adaptor.append(pixelBuffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: fps))
+            adaptor.append(pixelBuffer, withPresentationTime: CMTimeMultiply(frameDuration, multiplier: Int32(frame)))
         }
         input.markAsFinished()
         await writer.finishWriting()
