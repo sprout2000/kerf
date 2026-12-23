@@ -12,8 +12,8 @@ enum TestVideo {
     /// Writes a 64×64 H.264 QuickTime movie with a keyframe at least every
     /// `keyframeInterval` frames and returns its URL in the temporary directory.
     static func make(seconds: Double = 2,
-                     fps: Int32 = 30,
-                     keyframeInterval: Int = 15) async throws -> URL {
+                     keyframeInterval: Int = 15,
+                     frameDuration: CMTime = CMTime(value: 1, timescale: 30)) async throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("kerf-test-\(UUID().uuidString)")
             .appendingPathExtension("mov")
@@ -25,12 +25,13 @@ enum TestVideo {
             AVVideoHeightKey: 64,
             AVVideoCompressionPropertiesKey: [
                 AVVideoMaxKeyFrameIntervalKey: keyframeInterval,
-                AVVideoExpectedSourceFrameRateKey: Int(fps),
+                AVVideoExpectedSourceFrameRateKey: Int((1 / frameDuration.seconds).rounded()),
                 AVVideoAllowFrameReorderingKey: false,
             ] as [String: Any],
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
+        input.mediaTimeScale = frameDuration.timescale
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: input,
             sourcePixelBufferAttributes: [
@@ -42,7 +43,7 @@ enum TestVideo {
         guard writer.startWriting() else { throw TestSupportError.writerFailed(writer.error) }
         writer.startSession(atSourceTime: .zero)
 
-        let frameCount = Int(seconds * Double(fps))
+        let frameCount = Int(seconds / frameDuration.seconds)
         for frame in 0..<frameCount {
             while !input.isReadyForMoreMediaData {
                 try await Task.sleep(nanoseconds: 1_000_000)
@@ -59,7 +60,7 @@ enum TestVideo {
             }
             CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
 
-            adaptor.append(pixelBuffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: fps))
+            adaptor.append(pixelBuffer, withPresentationTime: CMTimeMultiply(frameDuration, multiplier: Int32(frame)))
         }
         input.markAsFinished()
         await writer.finishWriting()
@@ -112,4 +113,9 @@ enum TestVideo {
 
 func isApproximately(_ a: Double, _ b: Double, tolerance: Double = 0.01) -> Bool {
     abs(a - b) <= tolerance
+}
+
+func range(_ start: Double, _ end: Double) -> CMTimeRange {
+    CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
+                end: CMTime(seconds: end, preferredTimescale: 600))
 }

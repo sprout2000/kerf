@@ -2,9 +2,12 @@ import AVFoundation
 
 /// Finds the presentation times of all sync samples (keyframes) in a video track
 /// by reading the compressed samples without decoding them.
+///
+/// Times are on the asset's timeline, with edit lists applied, and are kept as `CMTime`:
+/// rounding one to just before its keyframe would pull the previous GOP into an export.
 enum KeyframeScanner {
     /// Nonisolated async, so it runs off the main actor and is cancelled with its caller.
-    static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> [Double] {
+    static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> [CMTime] {
         do {
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
@@ -15,7 +18,7 @@ enum KeyframeScanner {
                 throw reader.error ?? CocoaError(.fileReadUnknown)
             }
 
-            var times: [Double] = []
+            var times: [CMTime] = []
             while let sample = output.copyNextSampleBuffer() {
                 if Task.isCancelled {
                     reader.cancelReading()
@@ -23,15 +26,13 @@ enum KeyframeScanner {
                 }
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
 
-                var isSync = true
-                if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[String: Any]],
-                   let first = attachments.first,
-                   let notSync = first[kCMSampleAttachmentKey_NotSync as String] as? Bool {
-                    isSync = !notSync
-                }
-                if isSync {
-                    let t = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-                    if t.isFinite { times.append(t) }
+                let attachments = sample.sampleAttachments.first
+                let isSync = !(attachments?[.notSync] as? Bool ?? false)
+                // Only decoded to reach later frames; an edit list hides it.
+                let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
+                if isSync, !isHidden {
+                    let t = sample.outputPresentationTimeStamp
+                    if t.isNumeric { times.append(t) }
                 }
             }
             if reader.status == .failed, let error = reader.error { throw error }

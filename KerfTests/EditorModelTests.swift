@@ -11,7 +11,7 @@ final class EditorModelTests {
     private var beepCount = 0
 
     init() async throws {
-        source = try await TestVideo.make(seconds: 2, fps: 30, keyframeInterval: 15)
+        source = try await TestVideo.make(seconds: 2, keyframeInterval: 15)
         model.beep = { [unowned self] in self.beepCount += 1 }
         await model.load(source)
     }
@@ -275,6 +275,94 @@ final class EditorModelTests {
 
         // Still a stream copy, not a re-encode.
         #expect(try await TestVideo.videoCodec(of: precise) == kCMVideoCodecType_H264)
+    }
+
+    // MARK: Merge ranges
+
+    @Test func mergedKeyframeCutsDoNotRepeatFrames() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count >= 2)
+        let cut = model.keyframes[1] + 0.2
+        let segments = [Segment(start: 0, end: cut, colorIndex: 0),
+                        Segment(start: cut, end: model.duration, colorIndex: 1)]
+
+        let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+        #expect(ranges.count == 1)
+        #expect(ranges.first?.start == .zero)
+        #expect(isApproximately(ranges.first?.end.seconds ?? -1, model.duration, tolerance: 0.001))
+
+        #expect(model.mergeRanges(for: segments, cutMode: .precise).count == 2)
+    }
+
+    @Test func mergeKeepsSeparateAndDeliberatelyOverlappingSegments() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count >= 4)
+        let last = try #require(model.keyframes.last)
+        let separate = [Segment(start: 0, end: 0.3, colorIndex: 0),
+                        Segment(start: last, end: model.duration, colorIndex: 1)]
+        #expect(model.mergeRanges(for: separate, cutMode: .keyframe).count == 2)
+
+        let overlapping = [Segment(start: 0, end: 1.5, colorIndex: 0),
+                           Segment(start: 1.0, end: model.duration, colorIndex: 1)]
+        #expect(model.mergeRanges(for: overlapping, cutMode: .keyframe).count == 2)
+    }
+
+    // MARK: Fractional frame rates
+
+    @Test func fractionalFrameRatesUseExactTimes() async throws {
+        let frameDuration = CMTime(value: 1001, timescale: 24_000)
+        let url = try await TestVideo.make(seconds: 3, keyframeInterval: 15, frameDuration: frameDuration)
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        await model.load(url)
+        try await waitForKeyframes()
+
+        // Stepping lands exactly on each frame, never just before it.
+        for frame in 0..<60 {
+            #expect(model.mediaTime(Double(frame) / model.frameRate)
+                    == CMTimeMultiply(frameDuration, multiplier: Int32(frame)))
+        }
+
+        // A keyframe cut starts on the keyframe, with no hidden frames before it.
+        try #require(model.keyframes.count >= 3)
+        for i in 1..<model.keyframes.count {
+            let segment = Segment(start: model.keyframes[i], end: model.duration, colorIndex: 0)
+            let range = model.exportRange(for: segment, cutMode: .keyframe)
+            #expect(range.start == model.keyframeTimes[i])
+
+            let output = folder.appendingPathComponent("\(i).mov")
+            try await Exporter.export(asset: AVURLAsset(url: url), timeRange: range, to: output, fileType: .mov) { _ in }
+            let track = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .video).first)
+            let edit = try #require(try await track.load(.segments).first)
+            #expect(edit.timeMapping.source.start == .zero, "hidden pre-roll: \(edit.timeMapping.source.start.seconds)")
+        }
+    }
+
+    /// An edit list can delay the video by a time that isn't on the track's own time grid.
+    @Test func keyframesOffTheTrackTimeGridKeepTheirExactTime() async throws {
+        let url = try await TestVideo.make(seconds: 2, keyframeInterval: 15,
+                                           frameDuration: CMTime(value: 512, timescale: 12_800))
+        defer { try? FileManager.default.removeItem(at: url) }
+        // Rewrite the header in place. An exported composition would align the delay to the track.
+        let delay = CMTime(value: 40, timescale: 600)
+        let movie = AVMutableMovie(url: url)
+        let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        track.insertEmptyTimeRange(CMTimeRange(start: .zero, duration: delay))
+        try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
+
+        await model.load(url)
+        try await waitForKeyframes()
+        try #require(model.keyframeTimes.count >= 3)
+        try #require(model.keyframeTimes[0] == delay)
+
+        for (seconds, exact) in zip(model.keyframes, model.keyframeTimes) {
+            #expect(model.mediaTime(seconds) == exact)
+            let segment = Segment(start: seconds, end: model.duration, colorIndex: 0)
+            #expect(model.exportRange(for: segment, cutMode: .precise).start == exact)
+        }
     }
 
     // MARK: Keyboard

@@ -19,7 +19,9 @@ struct CutTimeline: View {
     }
 
     private let inset: CGFloat = 10
-    private let handleHitWidth: CGFloat = 7
+    private static let handleHitWidth: CGFloat = 7
+    /// Top of the segment band. The ruler above it holds the keyframe ticks and playhead grip.
+    private static let bandTop: CGFloat = 14
 
     var body: some View {
         GeometryReader { geo in
@@ -36,7 +38,8 @@ struct CutTimeline: View {
                 func x(_ t: Double) -> CGFloat { inset + CGFloat(t / duration) * usable }
 
                 // Track background
-                let band = CGRect(x: inset, y: 14, width: usable, height: size.height - 18)
+                let band = CGRect(x: inset, y: Self.bandTop, width: usable,
+                                  height: size.height - Self.bandTop - 4)
                 ctx.fill(Path(roundedRect: band, cornerRadius: 6), with: .color(Color.primary.opacity(0.08)))
 
                 // Keyframe ticks
@@ -106,17 +109,27 @@ struct CutTimeline: View {
         inset + CGFloat(t / max(model.duration, 0.000_1)) * (width - inset * 2)
     }
 
+    enum Edge { case start, end }
+
+    /// The edge whose handle is under `point`, if any. The ruler never hits a handle, so the
+    /// playhead can be dragged off a segment edge without trimming the segment.
+    static func handle(at point: CGPoint, startX: CGFloat, endX: CGFloat) -> Edge? {
+        guard point.y >= bandTop else { return nil }
+        let dStart = abs(point.x - startX)
+        let dEnd = abs(point.x - endX)
+        guard min(dStart, dEnd) <= handleHitWidth else { return nil }
+        return dStart <= dEnd ? .start : .end
+    }
+
     private func beginDrag(at point: CGPoint, width: CGFloat) -> DragKind {
         if let segment = model.selectedSegment {
-            let startX = position(of: segment.start, width: width)
-            let endX = position(of: segment.end, width: width)
-            let dStart = abs(point.x - startX)
-            let dEnd = abs(point.x - endX)
-            if min(dStart, dEnd) <= handleHitWidth {
-                let t = time(at: point.x, width: width)
-                return dStart <= dEnd
-                    ? .start(segment.id, offset: segment.start - t)
-                    : .end(segment.id, offset: segment.end - t)
+            let t = time(at: point.x, width: width)
+            switch Self.handle(at: point,
+                               startX: position(of: segment.start, width: width),
+                               endX: position(of: segment.end, width: width)) {
+            case .start: return .start(segment.id, offset: segment.start - t)
+            case .end: return .end(segment.id, offset: segment.end - t)
+            case nil: break
             }
         }
         return .scrub
