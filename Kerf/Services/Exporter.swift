@@ -135,12 +135,11 @@ enum Exporter {
         defer { poller.cancel() }
 
         let run = ExportRun(session)
-        let started = await withTaskCancellationHandler {
+        await withTaskCancellationHandler {
             await run.start()
         } onCancel: {
             run.cancel()
         }
-        guard started else { throw CancellationError() }
 
         switch session.status {
         case .completed:
@@ -164,17 +163,17 @@ private final class ExportRun: @unchecked Sendable {
 
     init(_ session: AVAssetExportSession) { self.session = session }
 
-    /// Runs the session to its end. Returns false if it was cancelled before it could start.
-    func start() async -> Bool {
+    /// Runs the session to its end, or returns at once if it was already cancelled.
+    func start() async {
         await withCheckedContinuation { continuation in
             lock.lock()
             defer { lock.unlock() }
             guard !isCancelled else {
-                continuation.resume(returning: false)
+                continuation.resume()
                 return
             }
             isStarted = true
-            session.exportAsynchronously { continuation.resume(returning: true) }
+            session.exportAsynchronously { continuation.resume() }
         }
     }
 

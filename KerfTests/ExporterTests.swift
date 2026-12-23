@@ -64,11 +64,6 @@ final class ExporterExportTests {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    private func range(_ start: Double, _ end: Double) -> CMTimeRange {
-        CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
-                    end: CMTime(seconds: end, preferredTimescale: 600))
-    }
-
     @Test func exportsSingleRangeWithoutReencoding() async throws {
         let output = folder.appendingPathComponent("single.mov")
         try await Exporter.export(asset: AVURLAsset(url: source), timeRange: range(0.5, 1.5),
