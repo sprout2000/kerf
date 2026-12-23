@@ -72,20 +72,36 @@ enum Exporter {
         return url
     }
 
-    /// Builds a composition that plays the given ranges back to back.
+    /// Builds a composition that plays the given ranges back to back, with every track of the
+    /// source: subtitles and timecode too, and alternate audio stays disabled.
+    ///
+    /// A composition has no metadata of its own; pass the source's to `export`.
     static func makeComposition(asset: AVAsset, ranges: [CMTimeRange]) async throws -> AVMutableComposition {
         let composition = AVMutableComposition()
         let tracks = try await asset.load(.tracks)
 
         var pairs: [(source: AVAssetTrack, target: AVMutableCompositionTrack, range: CMTimeRange)] = []
-        for track in tracks where track.mediaType == .video || track.mediaType == .audio {
-            let (transform, trackRange, language) = try await track.load(.preferredTransform, .timeRange, .languageCode)
+        for track in tracks {
+            let (transform, trackRange, isEnabled) = try await track.load(.preferredTransform, .timeRange, .isEnabled)
+            let (language, languageTag) = try await track.load(.languageCode, .extendedLanguageTag)
             guard let target = composition.addMutableTrack(withMediaType: track.mediaType,
                                                            preferredTrackID: kCMPersistentTrackID_Invalid)
             else { continue }
             target.preferredTransform = transform
+            target.isEnabled = isEnabled
             if let language { target.languageCode = language }
+            if let languageTag { target.extendedLanguageTag = languageTag }
             pairs.append((track, target, trackRange))
+        }
+        // Associations tie a timecode or subtitle track to the track it belongs to.
+        for pair in pairs {
+            for type in try await pair.source.load(.availableTrackAssociationTypes) {
+                for associated in try await pair.source.loadAssociatedTracks(ofType: type) {
+                    if let other = pairs.first(where: { $0.source.trackID == associated.trackID }) {
+                        pair.target.addTrackAssociation(to: other.target, type: type)
+                    }
+                }
+            }
         }
 
         var cursor = CMTime.zero
@@ -101,10 +117,12 @@ enum Exporter {
     }
 
     /// Exports to `url`, or to a free name beside it if `url` is taken by the time the export
-    /// finishes. Returns where the file was saved.
+    /// finishes. Returns where the file was saved. The asset's own metadata is kept unless
+    /// `metadata` replaces it.
     @discardableResult
     static func export(asset: AVAsset,
                        timeRange: CMTimeRange?,
+                       metadata: [AVMetadataItem]? = nil,
                        to url: URL,
                        fileType: AVFileType,
                        progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
@@ -128,6 +146,7 @@ enum Exporter {
         session.outputFileType = fileType
         session.shouldOptimizeForNetworkUse = false
         if let timeRange { session.timeRange = timeRange }
+        if let metadata { session.metadata = metadata }
 
         let poller = Task.detached {
             while !Task.isCancelled {
