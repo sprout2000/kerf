@@ -28,6 +28,9 @@ final class EditorModel: ObservableObject {
     }
     private(set) var keyframes: [Double] = []
     @Published private(set) var isScanningKeyframes = false
+    /// Every video has keyframes, so finding none means the scan failed. Keyframe cuts then
+    /// start exactly where marked.
+    var areKeyframesUnavailable: Bool { !isScanningKeyframes && keyframes.isEmpty }
     private var assetDuration = CMTime.zero
     /// A multiple of the video track's timescale, so frame times convert without rounding.
     private var timescale: CMTimeScale = 90_000
@@ -44,6 +47,8 @@ final class EditorModel: ObservableObject {
 
     /// Called when an action can't be performed. Tests replace it to stay silent.
     var beep: () -> Void = { NSSound.beep() }
+    /// Tests replace it to make the scan fail.
+    var scanForKeyframes: (AVAsset, AVAssetTrack) async throws -> [CMTime] = KeyframeScanner.scan
 
     // MARK: UI state
     @Published var isExportSheetPresented = false
@@ -118,7 +123,7 @@ final class EditorModel: ObservableObject {
                 throw EditorError.unsupported(url.lastPathComponent)
             }
 
-            let videoTrack = try await asset.loadTracks(withMediaType: .video).first
+            let videoTrack = try await Self.displayedVideoTrack(of: asset)
             var fps = 30.0
             var timescale: CMTimeScale = 90_000
             if let videoTrack {
@@ -168,15 +173,22 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// The first enabled video track. A disabled one, such as chapter images, may come before it.
+    private static func displayedVideoTrack(of asset: AVAsset) async throws -> AVAssetTrack? {
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        for track in tracks where try await track.load(.isEnabled) { return track }
+        return tracks.first
+    }
+
     private func scanKeyframes(asset: AVAsset, track: AVAssetTrack) {
         isScanningKeyframes = true
         keyframeTask = Task {
             do {
-                let found = try await KeyframeScanner.scan(asset: asset, track: track)
+                let found = try await scanForKeyframes(asset, track)
                 guard !Task.isCancelled, asset === self.asset else { return }
                 keyframeTimes = found
             } catch {
-                // Keyframe info is optional; editing still works without it.
+                // Editing still works without keyframes; see `areKeyframesUnavailable`.
             }
             if asset === self.asset { isScanningKeyframes = false }
         }
