@@ -13,7 +13,8 @@ enum TestVideo {
     /// `keyframeInterval` frames and returns its URL in the temporary directory.
     static func make(seconds: Double = 2,
                      keyframeInterval: Int = 15,
-                     frameDuration: CMTime = CMTime(value: 1, timescale: 30)) async throws -> URL {
+                     frameDuration: CMTime = CMTime(value: 1, timescale: 30),
+                     withTimecode: Bool = false) async throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("kerf-test-\(UUID().uuidString)")
             .appendingPathExtension("mov")
@@ -40,8 +41,19 @@ enum TestVideo {
                 kCVPixelBufferHeightKey as String: 64,
             ])
         writer.add(input)
+        let timecode = withTimecode ? try timecodeSample(seconds: seconds) : nil
+        let timecodeInput = AVAssetWriterInput(mediaType: .timecode, outputSettings: nil,
+                                               sourceFormatHint: timecode?.formatDescription)
+        if timecode != nil {
+            writer.add(timecodeInput)
+            input.addTrackAssociation(withTrackOf: timecodeInput, type: AVAssetTrack.AssociationType.timecode.rawValue)
+        }
         guard writer.startWriting() else { throw TestSupportError.writerFailed(writer.error) }
         writer.startSession(atSourceTime: .zero)
+        if let timecode {
+            timecodeInput.append(timecode)
+            timecodeInput.markAsFinished()
+        }
 
         let frameCount = Int(seconds / frameDuration.seconds)
         for frame in 0..<frameCount {
@@ -66,6 +78,39 @@ enum TestVideo {
         await writer.finishWriting()
         guard writer.status == .completed else { throw TestSupportError.writerFailed(writer.error) }
         return url
+    }
+
+    /// One timecode sample starting at 01:00:00:00 that covers the whole video.
+    private static func timecodeSample(seconds: Double) throws -> CMSampleBuffer {
+        var format: CMTimeCodeFormatDescription?
+        CMTimeCodeFormatDescriptionCreate(allocator: nil, timeCodeFormatType: kCMTimeCodeFormatType_TimeCode32,
+                                          frameDuration: CMTime(value: 1, timescale: 30), frameQuanta: 30,
+                                          flags: kCMTimeCodeFlag_24HourMax, extensions: nil,
+                                          formatDescriptionOut: &format)
+        let block = try CMBlockBuffer(length: 4, flags: .assureMemoryNow)
+        try withUnsafeBytes(of: Int32(108_000).bigEndian) { try block.replaceDataBytes(with: $0) }
+        let timing = CMSampleTimingInfo(duration: CMTime(seconds: seconds, preferredTimescale: 600),
+                                        presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        return try CMSampleBuffer(dataBuffer: block, formatDescription: format, numSamples: 1,
+                                  sampleTimings: [timing], sampleSizes: [4])
+    }
+
+    /// Adds metadata and a disabled alternate track, as cameras and editors may.
+    static func addExtras(to url: URL, creationDate: String) async throws {
+        let movie = AVMutableMovie(url: url)
+        let item = AVMutableMetadataItem()
+        item.identifier = .quickTimeMetadataCreationDate
+        item.dataType = kCMMetadataBaseDataType_UTF8 as String
+        item.value = creationDate as NSString
+        movie.metadata = [item]
+
+        guard let video = try await movie.loadTracks(withMediaType: .video).first,
+              let alternate = movie.addMutableTrack(withMediaType: .video, copySettingsFrom: video)
+        else { throw TestSupportError.writerFailed(nil) }
+        try alternate.insertTimeRange(try await video.load(.timeRange), of: video, at: .zero, copySampleData: false)
+        alternate.isEnabled = false
+        alternate.languageCode = "jpn"
+        try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
     }
 
     static func duration(of url: URL) async throws -> Double {

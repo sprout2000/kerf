@@ -365,6 +365,52 @@ final class EditorModelTests {
         }
     }
 
+    // MARK: Interrupting an export
+
+    private func startExport(to folder: URL) {
+        model.export(with: ExportOptions(mode: .merge, container: .mov, cutMode: .precise, folder: folder))
+    }
+
+    @Test func openingAnotherVideoIsRefusedWhileExporting() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        startExport(to: folder)
+        #expect(model.isExporting)
+        #expect(!model.open(source))
+        #expect(beepCount == 1)
+
+        await model.stopExport()
+        #expect(model.open(source))
+    }
+
+    @Test func stoppingAnExportWaitsForItsCleanUp() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        startExport(to: folder)
+        await model.stopExport()
+        #expect(!model.isExporting)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func quittingAsksOnlyWhileExporting() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let delegate = AppDelegate()
+        delegate.model.beep = {}
+        var asked = 0
+        delegate.confirmQuitWhileExporting = { asked += 1; return false }
+        await delegate.model.load(source)
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
+        #expect(asked == 0)
+
+        delegate.model.export(with: ExportOptions(mode: .merge, container: .mov, cutMode: .precise, folder: folder))
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateCancel)
+        #expect(asked == 1)
+        #expect(delegate.model.isExporting)
+        await delegate.model.stopExport()
+    }
+
     // MARK: Keyboard
 
     @Test func keyboardShortcutsEditSegments() throws {

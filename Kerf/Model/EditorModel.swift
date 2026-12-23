@@ -99,8 +99,12 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    func open(_ url: URL) {
+    /// Loading a video cancels a running export, so it's refused until the export ends.
+    @discardableResult
+    func open(_ url: URL) -> Bool {
+        guard !isExporting else { beep(); return false }
         Task { await load(url) }
+        return true
     }
 
     func load(_ url: URL) async {
@@ -493,9 +497,9 @@ final class EditorModel: ObservableObject {
             ? mergeRanges(for: selected, cutMode: options.cutMode)
             : selected.map { exportRange(for: $0, cutMode: options.cutMode) }
 
+        isExporting = true
+        exportProgress = 0
         exportTask = Task {
-            isExporting = true
-            exportProgress = 0
             defer { isExporting = false }
             var outputs: [URL] = []
             do {
@@ -517,7 +521,8 @@ final class EditorModel: ObservableObject {
                         : String(localized: "Merging \(selected.count) segments…")
                     let composition = try await Exporter.makeComposition(asset: asset, ranges: ranges)
                     let output = Exporter.uniqueURL(in: options.folder, baseName: "\(baseName)-cut", ext: ext)
-                    let saved = try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: fileType) { p in
+                    let saved = try await Exporter.export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
+                                                          to: output, fileType: fileType) { p in
                         Task { @MainActor in self.exportProgress = p }
                     }
                     outputs.append(saved)
@@ -534,6 +539,12 @@ final class EditorModel: ObservableObject {
 
     func cancelExport() {
         exportTask?.cancel()
+    }
+
+    /// Cancels the export and waits until its unfinished file is cleaned up.
+    func stopExport() async {
+        cancelExport()
+        await exportTask?.value
     }
 
     func revealExported() {

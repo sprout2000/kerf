@@ -106,6 +106,34 @@ final class ExporterExportTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), 1.0, tolerance: 0.1))
     }
 
+    @Test func mergedExportKeepsEveryTrackAndTheMetadata() async throws {
+        let rich = try await TestVideo.make(seconds: 2, withTimecode: true)
+        defer { try? FileManager.default.removeItem(at: rich) }
+        let date = "2020-01-02T03:04:05+0900"
+        try await TestVideo.addExtras(to: rich, creationDate: date)
+
+        let asset = AVURLAsset(url: rich)
+        let composition = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 0.5), range(1, 1.5)])
+        let output = folder.appendingPathComponent("rich.mov")
+        try await Exporter.export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
+                                  to: output, fileType: .mov) { _ in }
+
+        let merged = AVURLAsset(url: output)
+        let videos = try await merged.loadTracks(withMediaType: .video)
+        try #require(videos.count == 2)
+        #expect(try await videos[0].load(.isEnabled))
+        #expect(try await !videos[1].load(.isEnabled))
+        #expect(try await videos[1].load(.languageCode) == "jpn")
+
+        let timecode = try #require(try await merged.loadTracks(withMediaType: .timecode).first)
+        #expect(try await videos[0].loadAssociatedTracks(ofType: .timecode).map(\.trackID) == [timecode.trackID])
+        #expect(isApproximately(try await timecode.load(.timeRange).duration.seconds, 1, tolerance: 0.1))
+
+        let dates = AVMetadataItem.metadataItems(from: try await merged.load(.metadata),
+                                                 filteredByIdentifier: .quickTimeMetadataCreationDate)
+        #expect(try await dates.first?.load(.stringValue) == date)
+    }
+
     @Test func exportInAnAlreadyCancelledTaskThrowsCancellation() async throws {
         let output = folder.appendingPathComponent("cancelled.mov")
         let asset = AVURLAsset(url: source)
