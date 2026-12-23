@@ -11,9 +11,11 @@ enum TestSupportError: Error {
 enum TestVideo {
     /// Writes a 64×64 H.264 QuickTime movie with a keyframe at least every
     /// `keyframeInterval` frames and returns its URL in the temporary directory.
+    /// `frameTimes` gives each frame its own start, in units of 1/600 s, instead of a fixed rate.
     static func make(seconds: Double = 2,
                      keyframeInterval: Int = 15,
                      frameDuration: CMTime = CMTime(value: 1, timescale: 30),
+                     frameTimes: [Int64]? = nil,
                      withTimecode: Bool = false) async throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("kerf-test-\(UUID().uuidString)")
@@ -27,12 +29,12 @@ enum TestVideo {
             AVVideoCompressionPropertiesKey: [
                 AVVideoMaxKeyFrameIntervalKey: keyframeInterval,
                 AVVideoExpectedSourceFrameRateKey: Int((1 / frameDuration.seconds).rounded()),
-                AVVideoAllowFrameReorderingKey: false,
+                AVVideoAllowFrameReorderingKey: frameTimes != nil,
             ] as [String: Any],
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
-        input.mediaTimeScale = frameDuration.timescale
+        input.mediaTimeScale = frameTimes == nil ? frameDuration.timescale : 600
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: input,
             sourcePixelBufferAttributes: [
@@ -53,7 +55,7 @@ enum TestVideo {
             timecode.input.markAsFinished()
         }
 
-        let frameCount = Int(seconds / frameDuration.seconds)
+        let frameCount = frameTimes?.count ?? Int(seconds / frameDuration.seconds)
         for frame in 0..<frameCount {
             while !input.isReadyForMoreMediaData {
                 try await Task.sleep(nanoseconds: 1_000_000)
@@ -70,9 +72,12 @@ enum TestVideo {
             }
             CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
 
-            adaptor.append(pixelBuffer, withPresentationTime: CMTimeMultiply(frameDuration, multiplier: Int32(frame)))
+            let time = frameTimes.map { CMTime(value: $0[frame], timescale: 600) }
+                ?? CMTimeMultiply(frameDuration, multiplier: Int32(frame))
+            adaptor.append(pixelBuffer, withPresentationTime: time)
         }
         input.markAsFinished()
+        if frameTimes != nil { writer.endSession(atSourceTime: CMTime(seconds: seconds, preferredTimescale: 600)) }
         await writer.finishWriting()
         guard writer.status == .completed else { throw TestSupportError.writerFailed(writer.error) }
         return url
