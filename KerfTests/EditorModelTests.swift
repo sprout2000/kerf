@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Combine
 import Foundation
 import Testing
 @testable import Kerf
@@ -365,6 +366,17 @@ final class EditorModelTests {
         }
     }
 
+    @Test func audioFilesAreRefusedAndTheOpenVideoStays() async throws {
+        let audio = FileManager.default.temporaryDirectory.appendingPathComponent("kerf-audio-\(UUID()).wav")
+        defer { try? FileManager.default.removeItem(at: audio) }
+        try TestVideo.writeSilence(to: audio)
+        try #require(try await AVURLAsset(url: audio).load(.isPlayable))
+
+        await model.load(audio)
+        #expect(model.errorMessage?.contains(audio.lastPathComponent) == true)
+        #expect(model.url == source)
+    }
+
     // MARK: Finding keyframes
 
     @Test func aFailedKeyframeScanIsReported() async throws {
@@ -460,6 +472,37 @@ final class EditorModelTests {
         #expect(!model.isExporting)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
         #expect(model.errorMessage == nil)
+    }
+
+    @Test func aFailedExportOffersTheFilesSavedBeforeIt() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        func setPermissions(_ mode: Int) {
+            try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+        }
+        defer {
+            setPermissions(0o700)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        // The status changes once per segment, just before its export starts.
+        var started = 0
+        let observation = model.$exportStatus.dropFirst().sink { _ in
+            started += 1
+            if started == 2 { setPermissions(0o500) }
+        }
+        defer { observation.cancel() }
+        model.export(with: ExportOptions(mode: .separate, container: .mov, cutMode: .precise, folder: folder))
+        for _ in 0..<250 where model.isExporting {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+
+        #expect(started == 2)
+        #expect(model.errorMessage != nil)
+        #expect(model.exportedURLs.isEmpty)
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(files.count == 1)
+        #expect(model.exportedBeforeError.map(\.lastPathComponent) == files)
     }
 
     @Test func quittingAsksOnlyWhileExporting() async throws {

@@ -36,7 +36,17 @@ struct ContentView: View {
         }
         .alert("Something went wrong",
                isPresented: Binding(get: { model.errorMessage != nil },
-                                    set: { if !$0 { model.errorMessage = nil } })) {
+                                    set: {
+                                        if !$0 {
+                                            model.errorMessage = nil
+                                            model.exportedBeforeError = []
+                                        }
+                                    })) {
+            // Captured, as dismissing the alert clears the list.
+            let saved = model.exportedBeforeError
+            if !saved.isEmpty {
+                Button("Show in Finder") { model.reveal(saved) }
+            }
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.errorMessage ?? "")
@@ -44,7 +54,8 @@ struct ContentView: View {
         .alert("Export finished",
                isPresented: Binding(get: { !model.exportedURLs.isEmpty },
                                     set: { if !$0 { model.exportedURLs = [] } })) {
-            Button("Show in Finder") { model.revealExported() }
+            let saved = model.exportedURLs
+            Button("Show in Finder") { model.reveal(saved) }
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.exportedURLs.count == 1

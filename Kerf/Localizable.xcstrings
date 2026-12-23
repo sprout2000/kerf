@@ -3287,6 +3287,46 @@
         }
       }
     },
+    "Segments exported before the error: %lld of %lld" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vor dem Fehler exportierte Segmente: %1$lld von %2$lld"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segmentos exportados antes del error: %1$lld de %2$lld"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segments exportés avant l’erreur : %1$lld sur %2$lld"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エラーの前に書き出したセグメント：%2$lld 個中 %1$lld 個"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segmentos exportados antes do erro: %1$lld de %2$lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出错前已导出的片段：%1$lld/%2$lld"
+          }
+        }
+      }
+    },
     "Segments: %lld · Streams are copied without re-encoding" : {
       "localizations" : {
         "de" : {
