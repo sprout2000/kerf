@@ -106,6 +106,45 @@ final class ExporterExportTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), 1.0, tolerance: 0.1))
     }
 
+    @Test func mergedExportKeepsEveryTrackAndTheMetadata() async throws {
+        let rich = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: rich) }
+        let date = "2020-01-02T03:04:05+0900"
+        try await TestVideo.addExtras(to: rich, creationDate: date)
+
+        let asset = AVURLAsset(url: rich)
+        let output = folder.appendingPathComponent("rich.mov")
+        try await Exporter.exportMerged(asset: asset, ranges: [range(0, 0.5), range(1, 1.5)],
+                                        to: output, fileType: .mov) { _ in }
+
+        let merged = AVURLAsset(url: output)
+        let videos = try await merged.loadTracks(withMediaType: .video)
+        try #require(videos.count == 2)
+        #expect(try await videos[0].load(.isEnabled))
+        #expect(try await !videos[1].load(.isEnabled))
+        #expect(try await videos[1].load(.languageCode) == "jpn")
+
+        let dates = AVMetadataItem.metadataItems(from: try await merged.load(.metadata),
+                                                 filteredByIdentifier: .quickTimeMetadataCreationDate)
+        #expect(try await dates.first?.load(.stringValue) == date)
+    }
+
+    /// Timecode would be wrong after a gap, so it's only kept without one.
+    @Test(arguments: [(1.0, true), (1.2, false)])
+    func mergedExportKeepsTimecodeOnlyWithoutGaps(secondStart: Double, keepsTimecode: Bool) async throws {
+        let rich = try await TestVideo.make(seconds: 2, withTimecode: true)
+        defer { try? FileManager.default.removeItem(at: rich) }
+        let output = folder.appendingPathComponent("timecode.mov")
+        try await Exporter.exportMerged(asset: AVURLAsset(url: rich), ranges: [range(0.5, 1), range(secondStart, 1.5)],
+                                        to: output, fileType: .mov) { _ in }
+
+        let merged = AVURLAsset(url: output)
+        let video = try #require(try await merged.loadTracks(withMediaType: .video).first)
+        let timecodes = try await merged.loadTracks(withMediaType: .timecode)
+        #expect(timecodes.count == (keepsTimecode ? 1 : 0))
+        #expect(try await video.loadAssociatedTracks(ofType: .timecode).map(\.trackID) == timecodes.map(\.trackID))
+    }
+
     @Test func exportInAnAlreadyCancelledTaskThrowsCancellation() async throws {
         let output = folder.appendingPathComponent("cancelled.mov")
         let asset = AVURLAsset(url: source)
