@@ -1767,6 +1767,46 @@
         }
       }
     },
+    "Keyframes unavailable" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlüsselbilder nicht verfügbar"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotogramas clave no disponibles"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Images clés indisponibles"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーフレームを取得できません"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quadros-chave indisponíveis"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关键帧不可用"
+          }
+        }
+      }
+    },
     "Merge segments into one file" : {
       "localizations" : {
         "de" : {
@@ -3843,6 +3883,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "导出失败。"
+          }
+        }
+      }
+    },
+    "The keyframes of this video couldn't be read, so segments will start exactly where marked, as in a precise cut." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Schlüsselbilder dieses Videos konnten nicht gelesen werden. Segmente beginnen daher wie beim genauen Schnitt exakt an der markierten Stelle."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se han podido leer los fotogramas clave de este vídeo, así que los segmentos empezarán exactamente donde se marcaron, como en un corte preciso."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les images clés de cette vidéo n’ont pas pu être lues ; les segments commenceront donc exactement à l’endroit marqué, comme avec une coupe précise."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この動画のキーフレームを読み取れなかったため、正確なカットと同じように、指定した位置からそのまま始まります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler os quadros-chave deste vídeo; por isso, os segmentos começarão exatamente onde foram marcados, como em um corte preciso."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取此视频的关键帧，因此片段将像精确剪切一样从标记位置精确开始。"
           }
         }
       }
