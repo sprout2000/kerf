@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = EditorModel()
     private var keyMonitor: Any?
     private var exportObservation: AnyCancellable?
+    /// Windows that can't be closed until the export ends.
+    private var heldWindows: [NSWindow] = []
 
     /// Asks whether to stop the running export and quit. Tests replace it.
     var confirmQuitWhileExporting: () -> Bool = {
@@ -42,14 +44,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Closing the window quits the app. Keep it open during an export, so the progress and
         // Cancel stay in reach; quitting asks first.
-        exportObservation = model.$isExporting.sink { isExporting in
-            for window in NSApp.windows where window.canBecomeMain {
-                if isExporting {
-                    window.styleMask.remove(.closable)
-                } else {
-                    window.styleMask.insert(.closable)
-                }
-            }
+        exportObservation = model.$isExporting.sink { [weak self] isExporting in
+            guard let self else { return }
+            // Remember them: a window minimized or hidden meanwhile can't become main.
+            heldWindows.forEach { $0.styleMask.insert(.closable) }
+            heldWindows = isExporting ? NSApp.windows.filter(\.canBecomeMain) : []
+            heldWindows.forEach { $0.styleMask.remove(.closable) }
         }
     }
 
