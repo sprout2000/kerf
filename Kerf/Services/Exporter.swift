@@ -74,8 +74,6 @@ enum Exporter {
 
     /// Builds a composition that plays the given ranges back to back, with every track of the
     /// source: subtitles and timecode too, and alternate audio stays disabled.
-    ///
-    /// A composition has no metadata of its own; pass the source's to `export`.
     static func makeComposition(asset: AVAsset, ranges: [CMTimeRange]) async throws -> AVMutableComposition {
         let composition = AVMutableComposition()
         let tracks = try await asset.load(.tracks)
@@ -114,6 +112,19 @@ enum Exporter {
             cursor = cursor + range.duration
         }
         return composition
+    }
+
+    /// Exports the given ranges back to back as one file; see `export`.
+    @discardableResult
+    static func exportMerged(asset: AVAsset,
+                             ranges: [CMTimeRange],
+                             to url: URL,
+                             fileType: AVFileType,
+                             progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        let composition = try await makeComposition(asset: asset, ranges: ranges)
+        // A composition has no metadata of its own.
+        return try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
+                                to: url, fileType: fileType, progress: progress)
     }
 
     /// Exports to `url`, or to a free name beside it if `url` is taken by the time the export

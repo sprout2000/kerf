@@ -113,10 +113,9 @@ final class ExporterExportTests {
         try await TestVideo.addExtras(to: rich, creationDate: date)
 
         let asset = AVURLAsset(url: rich)
-        let composition = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 0.5), range(1, 1.5)])
         let output = folder.appendingPathComponent("rich.mov")
-        try await Exporter.export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
-                                  to: output, fileType: .mov) { _ in }
+        try await Exporter.exportMerged(asset: asset, ranges: [range(0, 0.5), range(1, 1.5)],
+                                        to: output, fileType: .mov) { _ in }
 
         let merged = AVURLAsset(url: output)
         let videos = try await merged.loadTracks(withMediaType: .video)

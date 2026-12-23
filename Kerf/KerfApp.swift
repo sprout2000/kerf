@@ -42,8 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Closing the window quits the app. Keep it open during an export, so the progress and
         // Cancel stay in reach; quitting asks first.
-        exportObservation = model.$isExporting.removeDuplicates().dropFirst().sink { isExporting in
-            for window in NSApp.windows where !(window is NSPanel) && window.canBecomeMain {
+        exportObservation = model.$isExporting.sink { isExporting in
+            for window in NSApp.windows where window.canBecomeMain {
                 if isExporting {
                     window.styleMask.remove(.closable)
                 } else {
