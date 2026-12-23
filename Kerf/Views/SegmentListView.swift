@@ -94,6 +94,8 @@ struct SegmentListView: View {
                 Group {
                     if model.isScanningKeyframes {
                         Text("Scanning keyframes…")
+                    } else if model.areKeyframesUnavailable {
+                        Text("Keyframes unavailable")
                     } else {
                         Text("\(model.keyframes.count) keyframes")
                     }

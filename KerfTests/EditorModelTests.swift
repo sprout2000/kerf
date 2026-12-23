@@ -365,6 +365,55 @@ final class EditorModelTests {
         }
     }
 
+    // MARK: Finding keyframes
+
+    @Test func aFailedKeyframeScanIsReported() async throws {
+        try await waitForKeyframes()
+        #expect(!model.areKeyframesUnavailable)
+
+        model.scanForKeyframes = { _, _ in throw CocoaError(.fileReadCorruptFile) }
+        await model.load(source)
+        #expect(!model.areKeyframesUnavailable, "Still scanning")
+        try await waitForKeyframes()
+        #expect(model.areKeyframesUnavailable)
+        #expect(model.errorMessage == nil)
+    }
+
+    /// The disabled first track has a different frame rate and keyframes.
+    @Test func keyframesComeFromTheEnabledVideoTrack() async throws {
+        let hidden = try await TestVideo.make(seconds: 2, keyframeInterval: 5, frameDuration: CMTime(value: 1, timescale: 10))
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer {
+            try? FileManager.default.removeItem(at: hidden)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try await waitForKeyframes()
+        let expected = model.keyframes
+
+        let composition = AVMutableComposition()
+        // Tracks don't keep their asset alive, and the export still needs both.
+        let assets = [AVURLAsset(url: hidden), AVURLAsset(url: source)]
+        for (asset, isEnabled) in zip(assets, [false, true]) {
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            let target = try #require(composition.addMutableTrack(withMediaType: .video,
+                                                                  preferredTrackID: kCMPersistentTrackID_Invalid))
+            try target.insertTimeRange(try await track.load(.timeRange), of: track, at: .zero)
+            target.isEnabled = isEnabled
+        }
+        let output = folder.appendingPathComponent("two-tracks.mov")
+        try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
+        withExtendedLifetime(assets) {}
+        let exported = AVURLAsset(url: output)
+        let first = try #require(try await exported.loadTracks(withMediaType: .video).first)
+        try #require(try await !first.load(.isEnabled))
+
+        await model.load(output)
+        try await waitForKeyframes()
+        #expect(isApproximately(model.frameRate, 30, tolerance: 0.5))
+        #expect(model.keyframes.count == expected.count)
+        #expect(zip(model.keyframes, expected).allSatisfy { isApproximately($0, $1, tolerance: 0.002) })
+    }
+
     // MARK: Interrupting an export
 
     private func startExport(of model: EditorModel, to folder: URL) {

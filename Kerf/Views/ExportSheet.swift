@@ -88,6 +88,8 @@ struct ExportSheet: View {
             var text = String(localized: "Each segment starts at the nearest keyframe before the cut start. Plays everywhere, but may begin slightly earlier than marked.")
             if model.isScanningKeyframes {
                 text += " " + String(localized: "Keyframes are still being scanned; segments will start exactly where marked until the scan finishes.")
+            } else if model.areKeyframesUnavailable {
+                text += " " + String(localized: "The keyframes of this video couldn't be read, so segments will start exactly where marked, as in a precise cut.")
             }
             return text
         case .precise:
