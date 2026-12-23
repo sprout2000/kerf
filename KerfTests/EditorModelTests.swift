@@ -367,14 +367,14 @@ final class EditorModelTests {
 
     // MARK: Interrupting an export
 
-    private func startExport(to folder: URL) {
+    private func startExport(of model: EditorModel, to folder: URL) {
         model.export(with: ExportOptions(mode: .merge, container: .mov, cutMode: .precise, folder: folder))
     }
 
     @Test func openingAnotherVideoIsRefusedWhileExporting() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        startExport(to: folder)
+        startExport(of: model, to: folder)
         #expect(model.isExporting)
         #expect(!model.open(source))
         #expect(beepCount == 1)
@@ -383,10 +383,30 @@ final class EditorModelTests {
         #expect(model.open(source))
     }
 
+    /// The open passed its check before the export began, but its load finishes during it.
+    @Test func aPendingLoadDoesNotInterruptAnExport() async throws {
+        let other = try await TestVideo.make(seconds: 1)
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer {
+            try? FileManager.default.removeItem(at: other)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let loading = Task { await model.load(other) }
+        await Task.yield()
+        startExport(of: model, to: folder)
+        await loading.value
+        #expect(model.url == source)
+
+        for _ in 0..<250 where model.isExporting {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(model.exportedURLs.count == 1)
+    }
+
     @Test func stoppingAnExportWaitsForItsCleanUp() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        startExport(to: folder)
+        startExport(of: model, to: folder)
         await model.stopExport()
         #expect(!model.isExporting)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
@@ -397,14 +417,13 @@ final class EditorModelTests {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let delegate = AppDelegate()
-        delegate.model.beep = {}
         var asked = 0
         delegate.confirmQuitWhileExporting = { asked += 1; return false }
         await delegate.model.load(source)
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
         #expect(asked == 0)
 
-        delegate.model.export(with: ExportOptions(mode: .merge, container: .mov, cutMode: .precise, folder: folder))
+        startExport(of: delegate.model, to: folder)
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateCancel)
         #expect(asked == 1)
         #expect(delegate.model.isExporting)

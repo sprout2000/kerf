@@ -56,7 +56,7 @@ final class EditorModel: ObservableObject {
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
     private var keyframeTask: Task<Void, Never>?
-    /// Bumped by each `load`, so a slower, older load can't overwrite a newer one.
+    /// Bumped by each `load` and export, so a slower, older load can't replace the video.
     private var loadGeneration = 0
     private var exportTask: Task<Void, Never>?
 
@@ -99,7 +99,7 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Loading a video cancels a running export, so it's refused until the export ends.
+    /// Refused while exporting: the export's progress covers the window.
     @discardableResult
     func open(_ url: URL) -> Bool {
         guard !isExporting else { beep(); return false }
@@ -141,7 +141,6 @@ final class EditorModel: ObservableObject {
             guard generation == loadGeneration else { return }
 
             keyframeTask?.cancel()
-            exportTask?.cancel()
             player.pause()
 
             self.asset = asset
@@ -497,6 +496,7 @@ final class EditorModel: ObservableObject {
             ? mergeRanges(for: selected, cutMode: options.cutMode)
             : selected.map { exportRange(for: $0, cutMode: options.cutMode) }
 
+        loadGeneration += 1
         isExporting = true
         exportProgress = 0
         exportTask = Task {
@@ -519,10 +519,8 @@ final class EditorModel: ObservableObject {
                     exportStatus = selected.count == 1
                         ? String(localized: "Exporting…")
                         : String(localized: "Merging \(selected.count) segments…")
-                    let composition = try await Exporter.makeComposition(asset: asset, ranges: ranges)
                     let output = Exporter.uniqueURL(in: options.folder, baseName: "\(baseName)-cut", ext: ext)
-                    let saved = try await Exporter.export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
-                                                          to: output, fileType: fileType) { p in
+                    let saved = try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: fileType) { p in
                         Task { @MainActor in self.exportProgress = p }
                     }
                     outputs.append(saved)

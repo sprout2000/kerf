@@ -41,18 +41,16 @@ enum TestVideo {
                 kCVPixelBufferHeightKey as String: 64,
             ])
         writer.add(input)
-        let timecode = withTimecode ? try timecodeSample(seconds: seconds) : nil
-        let timecodeInput = AVAssetWriterInput(mediaType: .timecode, outputSettings: nil,
-                                               sourceFormatHint: timecode?.formatDescription)
-        if timecode != nil {
-            writer.add(timecodeInput)
-            input.addTrackAssociation(withTrackOf: timecodeInput, type: AVAssetTrack.AssociationType.timecode.rawValue)
+        let timecode = withTimecode ? try timecodeTrack(seconds: seconds) : nil
+        if let timecode {
+            writer.add(timecode.input)
+            input.addTrackAssociation(withTrackOf: timecode.input, type: AVAssetTrack.AssociationType.timecode.rawValue)
         }
         guard writer.startWriting() else { throw TestSupportError.writerFailed(writer.error) }
         writer.startSession(atSourceTime: .zero)
         if let timecode {
-            timecodeInput.append(timecode)
-            timecodeInput.markAsFinished()
+            timecode.input.append(timecode.sample)
+            timecode.input.markAsFinished()
         }
 
         let frameCount = Int(seconds / frameDuration.seconds)
@@ -80,19 +78,18 @@ enum TestVideo {
         return url
     }
 
-    /// One timecode sample starting at 01:00:00:00 that covers the whole video.
-    private static func timecodeSample(seconds: Double) throws -> CMSampleBuffer {
-        var format: CMTimeCodeFormatDescription?
-        CMTimeCodeFormatDescriptionCreate(allocator: nil, timeCodeFormatType: kCMTimeCodeFormatType_TimeCode32,
-                                          frameDuration: CMTime(value: 1, timescale: 30), frameQuanta: 30,
-                                          flags: kCMTimeCodeFlag_24HourMax, extensions: nil,
-                                          formatDescriptionOut: &format)
+    /// A timecode track with one sample, starting at 01:00:00:00, that covers the whole video.
+    private static func timecodeTrack(seconds: Double) throws -> (input: AVAssetWriterInput, sample: CMSampleBuffer) {
+        let format = try CMTimeCodeFormatDescription(timeCodeFormatType: .timeCode32,
+                                                     frameDuration: CMTime(value: 1, timescale: 30),
+                                                     frameQuanta: 30, flags: .twentyFourHourMax)
         let block = try CMBlockBuffer(length: 4, flags: .assureMemoryNow)
         try withUnsafeBytes(of: Int32(108_000).bigEndian) { try block.replaceDataBytes(with: $0) }
         let timing = CMSampleTimingInfo(duration: CMTime(seconds: seconds, preferredTimescale: 600),
                                         presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
-        return try CMSampleBuffer(dataBuffer: block, formatDescription: format, numSamples: 1,
-                                  sampleTimings: [timing], sampleSizes: [4])
+        let sample = try CMSampleBuffer(dataBuffer: block, formatDescription: format, numSamples: 1,
+                                        sampleTimings: [timing], sampleSizes: [4])
+        return (AVAssetWriterInput(mediaType: .timecode, outputSettings: nil, sourceFormatHint: format), sample)
     }
 
     /// Adds metadata and a disabled alternate track, as cameras and editors may.
