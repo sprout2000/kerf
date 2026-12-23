@@ -117,13 +117,14 @@ final class ExporterExportTests {
         #expect(!FileManager.default.fileExists(atPath: output.path))
     }
 
-    @Test func aFileAlreadyAtTheDestinationIsKept() async throws {
+    /// Another app may take the name while the export runs.
+    @Test func aTakenDestinationIsKeptAndTheExportGetsAnotherName() async throws {
         let output = folder.appendingPathComponent("taken.mov")
         try Data("someone else's".utf8).write(to: output)
-        await #expect(throws: (any Error).self) {
-            try await Exporter.export(asset: AVURLAsset(url: self.source), timeRange: nil,
-                                      to: output, fileType: .mov) { _ in }
-        }
+        let saved = try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil,
+                                              to: output, fileType: .mov) { _ in }
+        #expect(saved.lastPathComponent == "taken 2.mov")
+        #expect(isApproximately(try await TestVideo.duration(of: saved), 2, tolerance: 0.1))
         #expect(try Data(contentsOf: output) == Data("someone else's".utf8))
     }
 

@@ -341,6 +341,30 @@ final class EditorModelTests {
         }
     }
 
+    /// An edit list can delay the video by a time that isn't on the track's own time grid.
+    @Test func keyframesOffTheTrackTimeGridKeepTheirExactTime() async throws {
+        let url = try await TestVideo.make(seconds: 2, keyframeInterval: 15,
+                                           frameDuration: CMTime(value: 512, timescale: 12_800))
+        defer { try? FileManager.default.removeItem(at: url) }
+        // Rewrite the header in place. An exported composition would align the delay to the track.
+        let delay = CMTime(value: 40, timescale: 600)
+        let movie = AVMutableMovie(url: url)
+        let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        track.insertEmptyTimeRange(CMTimeRange(start: .zero, duration: delay))
+        try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
+
+        await model.load(url)
+        try await waitForKeyframes()
+        try #require(model.keyframeTimes.count >= 3)
+        try #require(model.keyframeTimes[0] == delay)
+
+        for (seconds, exact) in zip(model.keyframes, model.keyframeTimes) {
+            #expect(model.mediaTime(seconds) == exact)
+            let segment = Segment(start: seconds, end: model.duration, colorIndex: 0)
+            #expect(model.exportRange(for: segment, cutMode: .precise).start == exact)
+        }
+    }
+
     // MARK: Keyboard
 
     @Test func keyboardShortcutsEditSegments() throws {

@@ -100,11 +100,14 @@ enum Exporter {
         return composition
     }
 
+    /// Exports to `url`, or to a free name beside it if `url` is taken by the time the export
+    /// finishes. Returns where the file was saved.
+    @discardableResult
     static func export(asset: AVAsset,
                        timeRange: CMTimeRange?,
                        to url: URL,
                        fileType: AVFileType,
-                       progress: @escaping @Sendable (Double) -> Void) async throws {
+                       progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         // Don't start a session for a task that's already cancelled.
         try Task.checkCancellation()
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
@@ -143,12 +146,28 @@ enum Exporter {
 
         switch session.status {
         case .completed:
-            try fm.moveItem(at: workURL, to: url)
+            let saved = try moveIntoPlace(workURL, url)
             progress(1)
+            return saved
         default:
             // A session cancelled around its start may end as `.failed`, not `.cancelled`.
             if session.status == .cancelled || Task.isCancelled { throw CancellationError() }
             throw session.error ?? ExportError.failed
+        }
+    }
+
+    /// Moves a finished export to `url` without overwriting, taking another name if needed.
+    private static func moveIntoPlace(_ file: URL, _ url: URL) throws -> URL {
+        var destination = url
+        while true {
+            do {
+                try FileManager.default.moveItem(at: file, to: destination)
+                return destination
+            } catch CocoaError.fileWriteFileExists {
+                destination = uniqueURL(in: url.deletingLastPathComponent(),
+                                        baseName: url.deletingPathExtension().lastPathComponent,
+                                        ext: url.pathExtension)
+            }
         }
     }
 }
