@@ -57,6 +57,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var quitLimit = Duration.seconds(5)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let workFolders = WorkFolders()
+        let leftovers = workFolders.leftovers()
+        // Their volumes may not respond.
+        DispatchQueue(label: "WorkFolders", qos: .utility).async { leftovers.forEach(workFolders.remove) }
+
         // Single-key shortcuts (Space, I, O, arrows …) are handled here so that
         // they work no matter which view currently has focus.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in

@@ -282,8 +282,9 @@ enum Exporter {
         // Write to a private folder on the same volume and move the finished file into place.
         // A cancelled session can still create its file late, and `url` may have been taken by
         // another app in the meantime; neither may leave or delete anything at `url`.
-        let workFolder = try makeWorkFolder(for: url)
-        defer { try? FileManager.default.removeItem(at: workFolder) }
+        let workFolders = WorkFolders()
+        let workFolder = try workFolders.make(for: url)
+        defer { workFolders.remove(workFolder) }
         let workURL = workFolder.appendingPathComponent(url.lastPathComponent)
         session.outputURL = workURL
         session.outputFileType = fileType
@@ -348,15 +349,6 @@ enum Exporter {
             throw CocoaError(error.code, userInfo: [NSFilePathErrorKey: url.path, NSUnderlyingErrorKey: error])
         }
         try? FileManager.default.removeItem(at: probe)
-    }
-
-    /// Creates a temporary folder on the volume `url` is on. The system doesn't follow a
-    /// symbolic link to another volume by itself.
-    static func makeWorkFolder(for url: URL) throws -> URL {
-        let folder = url.deletingLastPathComponent().resolvingSymlinksInPath()
-        return try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                           appropriateFor: folder.appendingPathComponent(url.lastPathComponent),
-                                           create: true)
     }
 
     /// Moves a finished export to `url` without overwriting, taking another name if needed.
