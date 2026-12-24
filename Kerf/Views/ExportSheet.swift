@@ -8,11 +8,6 @@ struct ExportSheet: View {
     @AppStorage("exportMode") private var mode: ExportMode = .separate
     @AppStorage("exportContainer") private var container: ContainerFormat = .source
     @AppStorage("exportCutMode") private var cutMode: CutMode = .keyframe
-    @State private var folder: URL?
-
-    private var outputFolder: URL? {
-        folder ?? model.url?.deletingLastPathComponent()
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -59,7 +54,7 @@ struct ExportSheet: View {
                 Section {
                     LabeledContent("Save to") {
                         HStack {
-                            Text(outputFolder?.path(percentEncoded: false) ?? "")
+                            Text(model.exportFolder?.path(percentEncoded: false) ?? "")
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .foregroundStyle(.secondary)
@@ -78,13 +73,13 @@ struct ExportSheet: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Export") {
-                    guard let outputFolder else { return }
+                    guard let folder = model.exportFolder else { return }
                     model.export(with: ExportOptions(mode: mode, container: container,
-                                                     cutMode: cutMode, folder: outputFolder))
+                                                     cutMode: cutMode, folder: folder))
                 }
                 .keyboardShortcut(.defaultAction)
                 // The sheet stays clickable while it closes, such as because another video was loaded.
-                .disabled(outputFolder == nil || !model.isExportSheetPresented)
+                .disabled(model.exportFolder == nil || !model.isExportSheetPresented)
             }
             .padding(20)
         }
@@ -145,9 +140,10 @@ struct ExportSheet: View {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = String(localized: "Choose")
-        panel.directoryURL = outputFolder
-        if panel.runModal() == .OK, let url = panel.url {
-            folder = url
+        panel.directoryURL = model.exportFolder
+        // Another video may have been loaded while the panel was open.
+        if panel.runModal() == .OK, let url = panel.url, model.isExportSheetPresented {
+            model.chosenExportFolder = url
         }
     }
 }
