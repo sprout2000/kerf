@@ -248,11 +248,15 @@ final class EditorModel: ObservableObject {
         return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
     }
 
+    var segmentsLostNote: String {
+        String(localized: "Your segments in “\(url?.lastPathComponent ?? "")” will be lost.")
+    }
+
     /// Its first button discards the segments of the open video, the second one cancels.
     func discardAlert(title: String, button: String) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = title
-        alert.informativeText = String(localized: "Your segments in “\(url?.lastPathComponent ?? "")” will be lost.")
+        alert.informativeText = segmentsLostNote
         let discard = alert.addButton(withTitle: button)
         discard.hasDestructiveAction = true
         // Not with Return, which would be too easy.

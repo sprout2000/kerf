@@ -1744,6 +1744,7 @@ final class EditorModelTests {
         await model.load(source)
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
         #expect(asked == 0)
+        #expect(!delegate.lossesWhileExporting.contains(model.segmentsLostNote))
 
         model.seek(to: 1)
         model.splitSelectedSegment()
@@ -1753,7 +1754,8 @@ final class EditorModelTests {
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
         #expect(asked == 2)
 
-        // During an export, there is one question only.
+        // During an export, there is one question only, which mentions them.
+        #expect(delegate.lossesWhileExporting.contains(model.segmentsLostNote))
         var askedWhileExporting = 0
         delegate.confirmQuitWhileExporting = { askedWhileExporting += 1; return false }
         startExport(of: model, to: folder)
