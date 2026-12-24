@@ -71,6 +71,8 @@ final class EditorModel: ObservableObject {
     /// Tests replace it to act like a folder that doesn't respond.
     var findUniqueURL: (_ folder: URL, _ baseName: String, _ suffix: String, _ ext: String) -> URL
         = Exporter.uniqueURL(in:baseName:suffix:ext:)
+    /// Tests replace it for the same reason.
+    var writeSnapshot: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
 
     // MARK: UI state
     @Published var isExportSheetPresented = false
@@ -587,22 +589,26 @@ final class EditorModel: ObservableObject {
                                                        suffix: "-\(TimeFormat.fileStamp(time.seconds)).png")
         guard panel.runModal() == .OK, let output = panel.url else { return }
 
-        Task {
-            do {
-                let generator = AVAssetImageGenerator(asset: asset)
-                generator.appliesPreferredTrackTransform = true
-                generator.requestedTimeToleranceBefore = .zero
-                generator.requestedTimeToleranceAfter = .zero
-                let (image, _) = try await generator.image(at: time)
+        Task { await saveSnapshot(of: asset, at: time, to: output) }
+    }
+
+    func saveSnapshot(of asset: AVAsset, at time: CMTime, to output: URL) async {
+        do {
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+            let (image, _) = try await generator.image(at: time)
+            try await BlockingIO.run { [writeSnapshot] _ in
                 let rep = NSBitmapImageRep(cgImage: image)
                 let isPNG = output.pathExtension.lowercased() == "png"
                 guard let data = rep.representation(using: isPNG ? .png : .jpeg,
                                                     properties: isPNG ? [:] : [.compressionFactor: 0.95])
                 else { throw CocoaError(.fileWriteUnknown) }
-                try data.write(to: output, options: .atomic)
-            } catch {
-                reportError(error.localizedDescription)
+                try writeSnapshot(data, output)
             }
+        } catch {
+            reportError(error.localizedDescription)
         }
     }
 
@@ -694,7 +700,7 @@ final class EditorModel: ObservableObject {
 
         /// Not on the main thread: if the folder's volume doesn't respond, this waits for it.
         func uniqueURL(suffix: String) async throws -> URL {
-            try await BlockingRead.run { [findUniqueURL] _ in findUniqueURL(options.folder, baseName, suffix, ext) }
+            try await BlockingIO.run { [findUniqueURL] _ in findUniqueURL(options.folder, baseName, suffix, ext) }
         }
 
         loadGeneration += 1

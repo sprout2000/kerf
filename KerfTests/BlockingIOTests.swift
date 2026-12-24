@@ -2,11 +2,11 @@ import Foundation
 import Testing
 @testable import Kerf
 
-struct BlockingReadTests {
+struct BlockingIOTests {
     @Test func resultsAndErrorsArePassedOn() async throws {
-        #expect(try await BlockingRead.run { _ in 1 } == 1)
+        #expect(try await BlockingIO.run { _ in 1 } == 1)
         await #expect(throws: CocoaError.self) {
-            try await BlockingRead.run { _ in throw CocoaError(.fileReadUnknown) }
+            try await BlockingIO.run { _ in throw CocoaError(.fileReadUnknown) }
         }
     }
 
@@ -16,7 +16,7 @@ struct BlockingReadTests {
         let (started, start) = AsyncStream.makeStream(of: Void.self)
         let (stopped, stop) = AsyncStream.makeStream(of: Bool.self)
         let task = Task {
-            try await BlockingRead.run { isCancelled in
+            try await BlockingIO.run { isCancelled in
                 start.yield()
                 volume.wait()
                 stop.yield(isCancelled())
@@ -34,7 +34,7 @@ struct BlockingReadTests {
     @Test func aCancelledTaskReadsNothing() async {
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            try await BlockingRead.run { _ in Issue.record("Read after being cancelled") }
+            try await BlockingIO.run { _ in Issue.record("Read after being cancelled") }
         }
         await #expect(throws: CancellationError.self) { try await task.value }
     }
@@ -45,7 +45,7 @@ struct BlockingReadTests {
         let (started, start) = AsyncStream.makeStream(of: Void.self)
         let reads = (0..<count).map { _ in
             Task {
-                try await BlockingRead.run { _ in
+                try await BlockingIO.run { _ in
                     start.yield()
                     volume.wait()
                 }
