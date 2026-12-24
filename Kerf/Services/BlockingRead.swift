@@ -1,0 +1,28 @@
+import Foundation
+import os
+
+/// Runs work that may block for long, such as reading from a network volume that doesn't respond,
+/// on a thread of its own. Swift's own threads are few: blocked ones would hold up other tasks.
+enum BlockingRead {
+    /// Cancelling the caller ends its wait at once. The work can't be interrupted, so it goes on
+    /// until it next checks `isCancelled`, and its result is dropped.
+    static func run<Output>(_ work: @escaping (_ isCancelled: () -> Bool) throws -> Output) async throws -> Output {
+        try Task.checkCancellation()
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let (results, result) = AsyncThrowingStream.makeStream(of: Output.self)
+        result.onTermination = { reason in
+            if case .cancelled = reason { cancelled.withLock { $0 = true } }
+        }
+        DispatchQueue(label: "BlockingRead", qos: .userInitiated).async {
+            do {
+                result.yield(try work { cancelled.withLock { $0 } })
+                result.finish()
+            } catch {
+                result.finish(throwing: error)
+            }
+        }
+        for try await output in results { return output }
+        // Only a cancelled stream ends without a result.
+        throw CancellationError()
+    }
+}
