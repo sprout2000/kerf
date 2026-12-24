@@ -85,6 +85,30 @@ final class EditorModelTests {
         }
     }
 
+    /// Compares what the export sheet says with what the exported file has, for a video named
+    /// `video.<pathExtension>`.
+    @Test(arguments: ["mov", "m4v", "mp4"], [ContainerFormat.source, .mov, .mp4])
+    func theChapterNoteMatchesTheExport(pathExtension: String, container: ContainerFormat) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = folder.appendingPathComponent("video.\(pathExtension)")
+        try FileManager.default.moveItem(at: try await TestVideo.make(seconds: 1, withChapters: true), to: video)
+        await model.load(video)
+
+        for mode in [ExportMode.separate, .merge] {
+            model.exportResult = nil
+            model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
+            try await wait(for: "export") { !model.isExporting }
+            let file = try #require(model.exportResult?.files.first)
+            let hasChapters = try await !AVURLAsset(url: file).load(.availableChapterLocales).isEmpty
+            #expect(hasChapters != model.losesChapters(container: container))
+        }
+    }
+
+    @Test func videosWithoutChaptersHaveNoChapterNote() {
+        #expect(!model.losesChapters(container: .mp4))
+    }
+
     @Test func videosWithoutTimecodeHaveNoTimecodeNote() {
         #expect(model.timecodeLoss(mode: .merge, container: .mp4, cutMode: .precise) == nil)
     }

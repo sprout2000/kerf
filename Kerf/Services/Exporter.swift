@@ -100,6 +100,9 @@ enum Exporter {
         return fileType == .mov ? nil : .format
     }
 
+    /// The system leaves chapter tracks out of MP4 files without an error, though not of M4V files.
+    static func keepsChapters(in fileType: AVFileType) -> Bool { fileType != .mp4 }
+
     private static func hasGapsOrOverlaps(_ ranges: [CMTimeRange]) -> Bool {
         zip(ranges, ranges.dropFirst()).contains { $0.end != $1.start }
     }
