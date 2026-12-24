@@ -118,9 +118,13 @@ final class EditorModel: ObservableObject {
     var enabledSegments: [Segment] {
         segments.filter { $0.isEnabled && $0.duration > 0 }.sorted { $0.start < $1.start }
     }
-    /// Playback and edits wait while an export covers the window.
-    var canEdit: Bool { hasVideo && !isExporting }
-    var canExport: Bool { canEdit && !enabledSegments.isEmpty }
+    /// Not while the export's options or progress cover the window: what is exported must not
+    /// change unseen.
+    var canOpen: Bool { !isExporting && !isExportSheetPresented }
+    /// Playback and edits wait for the export too.
+    var canEdit: Bool { hasVideo && canOpen }
+    /// Also while the options are shown, as the export starts from there.
+    var canExport: Bool { hasVideo && !isExporting && !enabledSegments.isEmpty }
     var selectedIndex: Int? { segments.firstIndex { $0.id == selectedSegmentID } }
     var selectedSegment: Segment? { selectedIndex.map { segments[$0] } }
     func segment(_ id: Segment.ID) -> Segment? { segments.first { $0.id == id } }
@@ -163,11 +167,11 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Refused while exporting, as the export's progress covers the window, and for web links.
+    /// Refused during an export or while choosing its options, and for web links.
     @discardableResult
     func open(_ url: URL) -> Bool {
         // A link dragged from a browser is a URL too.
-        guard !isExporting, url.isFileURL else { beep(); return false }
+        guard canOpen, url.isFileURL else { beep(); return false }
         Task { await load(url) }
         return true
     }
@@ -200,6 +204,8 @@ final class EditorModel: ObservableObject {
 
             keyframeTask?.cancel()
             player.pause()
+            // Its options were opened for the previous video while this one was loading.
+            isExportSheetPresented = false
 
             self.asset = asset
             self.url = url
@@ -731,6 +737,12 @@ final class EditorModel: ObservableObject {
         guard hasTimecode, let url else { return nil }
         let merged = mode == .merge ? mergeRanges(for: enabledSegments, cutMode: cutMode) : []
         return Exporter.timecodeLoss(merging: merged, fileType: Exporter.fileType(for: container, source: url).0)
+    }
+
+    func presentExportSheet() {
+        // A minimized window would show the sheet only once it is restored.
+        NSApp.windows.filter(\.isMiniaturized).forEach { $0.deminiaturize(nil) }
+        isExportSheetPresented = true
     }
 
     func export(with options: ExportOptions) {

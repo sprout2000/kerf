@@ -109,7 +109,7 @@ struct SegmentListView: View {
                 }
                 Spacer()
                 Button {
-                    model.isExportSheetPresented = true
+                    model.presentExportSheet()
                 } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
                 }
