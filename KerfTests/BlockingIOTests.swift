@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import Kerf
 
@@ -56,5 +57,42 @@ struct BlockingIOTests {
 
         for _ in reads { volume.signal() }
         for read in reads { try await read.value }
+    }
+
+    @Test func cleaningUpIsWaitedForWithinTheLimit() async {
+        let (started, start) = AsyncStream.makeStream(of: Void.self)
+        let isCleanedUp = OSAllocatedUnfairLock(initialState: false)
+        let task = Task {
+            try await BlockingIO.run(givingUpAfter: .seconds(60)) {
+                start.yield()
+                try? await Task.sleep(for: .seconds(60))
+                try await BlockingIO.runToEnd {
+                    Thread.sleep(forTimeInterval: 0.1)
+                    isCleanedUp.withLock { $0 = true }
+                }
+                try Task.checkCancellation()
+            }
+        }
+        _ = await started.first { _ in true }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(isCleanedUp.withLock { $0 })
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cleaningUpIsNotWaitedForBeyondTheLimit() async {
+        let volume = DispatchSemaphore(value: 0)
+        defer { volume.signal() }
+        let (started, start) = AsyncStream.makeStream(of: Void.self)
+        let task = Task {
+            try await BlockingIO.run(givingUpAfter: .milliseconds(100)) {
+                try await BlockingIO.runToEnd {
+                    start.yield()
+                    volume.wait()
+                }
+            }
+        }
+        _ = await started.first { _ in true }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
     }
 }

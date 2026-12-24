@@ -6,7 +6,7 @@ import os
 enum BlockingIO {
     /// Cancelling the caller ends its wait at once. The work can't be interrupted, so it goes on
     /// until it next checks `isCancelled`, and its result is dropped. So don't write files in a
-    /// task that may be cancelled: they could still appear afterwards.
+    /// task that may be cancelled: they could still appear afterwards. `runToEnd` is for that.
     static func run<Output>(_ work: @escaping (_ isCancelled: () -> Bool) throws -> Output) async throws -> Output {
         try Task.checkCancellation()
         let cancelled = OSAllocatedUnfairLock(initialState: false)
@@ -25,5 +25,43 @@ enum BlockingIO {
         for try await output in results { return output }
         // Only a cancelled stream ends without a result.
         throw CancellationError()
+    }
+
+    /// Like `run`, but waits for the work even if the caller is cancelled, so that it can clean up.
+    static func runToEnd<Output>(_ work: @escaping () throws -> Output) async throws -> Output {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue(label: "BlockingIO", qos: .userInitiated).async {
+                continuation.resume(with: Result(catching: work))
+            }
+        }
+    }
+
+    /// Runs a task that cleans up when it's cancelled. Cancelling the caller cancels the task and
+    /// waits for it, but no longer than `limit`. After that it goes on by itself.
+    static func run<Output>(givingUpAfter limit: Duration,
+                            _ operation: @escaping () async throws -> Output) async throws -> Output {
+        let (results, result) = AsyncThrowingStream.makeStream(of: Output.self)
+        let task = Task {
+            do {
+                result.yield(try await operation())
+                result.finish()
+            } catch {
+                result.finish(throwing: error)
+            }
+        }
+        let wait = Task {
+            for try await output in results { return output }
+            // Only a cancelled wait ends without a result.
+            throw CancellationError()
+        }
+        return try await withTaskCancellationHandler {
+            try await wait.value
+        } onCancel: {
+            task.cancel()
+            Task {
+                try? await Task.sleep(for: limit)
+                wait.cancel()
+            }
+        }
     }
 }

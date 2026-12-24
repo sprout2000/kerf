@@ -413,6 +413,22 @@ final class ExporterExportTests {
         #expect(!FileManager.default.fileExists(atPath: output.path))
     }
 
+    @Test func cancellingBeforeTheFileIsInPlaceLeavesNothing() async throws {
+        let output = folder.appendingPathComponent("cancelled.mov")
+        let asset = AVURLAsset(url: source)
+        let recorder = ProgressRecorder()
+        let task = Task {
+            try await Exporter.export(asset: asset, timeRange: nil, to: output, fileType: .mov) {
+                recorder.record($0)
+            } finish: { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(recorder.last != 1)
+    }
+
     /// Another app may take the name while the export runs.
     @Test func aTakenDestinationIsKeptAndTheExportGetsAnotherName() async throws {
         let output = folder.appendingPathComponent("taken.mov")
