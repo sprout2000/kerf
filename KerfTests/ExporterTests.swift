@@ -266,6 +266,18 @@ final class ExporterExportTests {
         #expect(recorder.last == nil)
     }
 
+    @Test func aMissingFolderIsNamed() async throws {
+        let missing = folder.appendingPathComponent("Renamed")
+        do {
+            try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil,
+                                      to: missing.appendingPathComponent("holiday.mov"), fileType: .mov) { _ in }
+            Issue.record("The export succeeded")
+        } catch ExportError.folderNotFound(let name) {
+            #expect(name == "Renamed")
+        }
+        #expect(!FileManager.default.fileExists(atPath: missing.path))
+    }
+
     /// The video starts with a silent track that ends before the merged ranges, so tracks are
     /// numbered differently in the export.
     @Test func mergedExportKeepsTrackNamesAndLanguageChoices() async throws {

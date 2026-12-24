@@ -1230,6 +1230,30 @@ final class EditorModelTests {
         #expect(zip(model.keyframes, expected).allSatisfy { isApproximately($0, $1, tolerance: 0.002) })
     }
 
+    // MARK: Export folder
+
+    @Test func theChosenExportFolderIsKeptUntilAnotherVideoIsOpened() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let other = try await TestVideo.make(seconds: 1)
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: other)
+        }
+        #expect(model.exportFolder == source.deletingLastPathComponent())
+
+        model.chosenExportFolder = folder
+        model.presentExportSheet()
+        startExport(of: model, to: try #require(model.exportFolder))
+        try await wait(for: "export") { !model.isExporting }
+        #expect(model.exportFolder == folder)
+
+        await model.load(URL(fileURLWithPath: "/nonexistent/missing.mp4"))
+        #expect(model.exportFolder == folder)
+
+        await model.load(other)
+        #expect(model.exportFolder == other.deletingLastPathComponent())
+    }
+
     // MARK: Interrupting an export
 
     private func startExport(of model: EditorModel, to folder: URL, mode: ExportMode = .merge) {

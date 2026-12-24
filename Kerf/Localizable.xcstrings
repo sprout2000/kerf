@@ -4651,6 +4651,46 @@
         }
       }
     },
+    "The folder “%@” can't be found. It may have been moved or renamed. Choose where to save again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Der Ordner „%@“ wurde nicht gefunden. Möglicherweise wurde er bewegt oder umbenannt. Wähle erneut aus, wo gesichert werden soll."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se encuentra la carpeta “%@”. Puede que se haya movido o que haya cambiado de nombre. Vuelve a elegir dónde guardar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Le dossier « %@ » est introuvable. Il a peut-être été déplacé ou renommé. Choisissez à nouveau où enregistrer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "フォルダ“%@”が見つかりません。移動されたか、名前が変更された可能性があります。保存先を選び直してください。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A pasta “%@” não foi encontrada. Ela pode ter sido movida ou renomeada. Escolha novamente onde salvar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "找不到文件夹“%@”。它可能已被移动或重新命名。请重新选择存储位置。"
+          }
+        }
+      }
+    },
     "The keyframes of this video couldn't be read, so segments will start exactly where marked, as in a precise cut." : {
       "localizations" : {
         "de" : {

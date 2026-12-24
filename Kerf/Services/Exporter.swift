@@ -38,6 +38,7 @@ enum ExportError: LocalizedError {
     case unsupportedFileType(AVFileType)
     case failed
     case nothingToExport
+    case folderNotFound(String)
 
     var errorDescription: String? {
         switch self {
@@ -50,6 +51,8 @@ enum ExportError: LocalizedError {
             return String(localized: "The export failed.")
         case .nothingToExport:
             return String(localized: "There are no enabled segments to export.")
+        case .folderNotFound(let name):
+            return String(localized: "The folder “\(name)” can't be found. It may have been moved or renamed. Choose where to save again.")
         }
     }
 }
@@ -335,6 +338,8 @@ enum Exporter {
         let probe = folder.appendingPathComponent(".kerf-\(UUID().uuidString)")
         do {
             try Data().write(to: probe, options: .withoutOverwriting)
+        } catch CocoaError.fileNoSuchFile {
+            throw ExportError.folderNotFound(folder.lastPathComponent)
         } catch let error as CocoaError {
             // The message names the file, which should be the one being exported.
             throw CocoaError(error.code, userInfo: [NSFilePathErrorKey: url.path, NSUnderlyingErrorKey: error])
