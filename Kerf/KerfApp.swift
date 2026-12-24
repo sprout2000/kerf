@@ -29,13 +29,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowObservation: AnyCancellable?
 
     /// Asks whether to stop the running export and quit. Tests replace it.
-    var confirmQuitWhileExporting: () -> Bool = {
+    lazy var confirmQuitWhileExporting: () -> Bool = { [unowned self] in
         let alert = NSAlert()
         alert.messageText = String(localized: "An export is still in progress.")
-        alert.informativeText = String(localized: "If you quit now, the unfinished file is discarded.")
+        alert.informativeText = lossesWhileExporting
         alert.addButton(withTitle: String(localized: "Continue Exporting"))
         alert.addButton(withTitle: String(localized: "Stop and Quit"))
         return AppDelegate.runInFront(alert) == .alertSecondButtonReturn
+    }
+    /// The segments may not be part of the export, and it may fail or end while the question is open.
+    var lossesWhileExporting: String {
+        let file = String(localized: "If you quit now, the unfinished file is discarded.")
+        return model.hasSegmentsToLose ? file + "\n" + model.segmentsLostNote : file
     }
     /// Asks whether to quit and lose the segments. Tests replace it.
     lazy var confirmQuitLosingSegments: () -> Bool = { [unowned self] in
