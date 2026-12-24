@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import Testing
@@ -311,6 +312,69 @@ final class ExporterExportTests {
             // The frames can still be decoded.
             _ = try await TestVideo.grayLevel(of: output, at: CMTime(value: 3, timescale: 10))
         }
+    }
+
+    /// PNG artwork on a track makes the track unreadable when it's written to an MP4 header.
+    @Test(arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4")])
+    func mergedExportStaysReadableWithTrackArtwork(type: AVFileType, ext: String) async throws {
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8,
+                                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let artwork = AVMutableMetadataItem()
+        artwork.identifier = .quickTimeMetadataArtwork
+        artwork.dataType = kCMMetadataBaseDataType_PNG as String
+        artwork.value = try #require(bitmap.representation(using: .png, properties: [:])) as NSData
+        let movie = AVMutableMovie(url: source)
+        for track in try await movie.load(.tracks) {
+            track.metadata = [TestVideo.metadataItem(.quickTimeUserDataTrackName, "Main"), artwork]
+        }
+        try movie.writeHeader(to: source, fileType: .mov, options: .addMovieHeaderToDestination)
+
+        let output = folder.appendingPathComponent("artwork.\(ext)")
+        try await Exporter.exportMerged(asset: AVURLAsset(url: source), ranges: [range(0.2, 0.6), range(0.8, 1.2)],
+                                        to: output, fileType: type) { _ in }
+        let track = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .video).first)
+        #expect(try await track.load(.metadata).first?.load(.stringValue) == "Main")
+        #expect(isApproximately(try await TestVideo.duration(of: output), 0.8, tolerance: 0.1))
+    }
+
+    /// The first audio track is silent in the merged ranges, so it's left out of the export.
+    @Test func mergedExportKeepsNamesBesideATrackWithAGap() async throws {
+        let silence = folder.appendingPathComponent("silence.caf")
+        try TestVideo.writeSilence(to: silence)
+        let movieURL = folder.appendingPathComponent("gap.mov")
+        try await TestVideo.combine([(source, .video), (silence, .audio), (silence, .audio)], to: movieURL) { i, track in
+            if i == 1 { track.insertEmptyTimeRange(range(0.3, 1.3)) }
+        }
+        let movie = AVMutableMovie(url: movieURL)
+        for (track, name) in zip(try await movie.loadTracks(withMediaType: .audio), ["First", "Second"]) {
+            track.metadata = [TestVideo.metadataItem(.quickTimeUserDataTrackName, name)]
+        }
+        try movie.writeHeader(to: movieURL, fileType: .mov, options: .addMovieHeaderToDestination)
+
+        let output = folder.appendingPathComponent("merged.mov")
+        try await Exporter.exportMerged(asset: AVURLAsset(url: movieURL), ranges: [range(0.5, 0.7), range(0.75, 0.95)],
+                                        to: output, fileType: .mov) { _ in }
+        let tracks = try await AVURLAsset(url: output).loadTracks(withMediaType: .audio)
+        try #require(tracks.count == 1)
+        #expect(try await tracks[0].load(.metadata).first?.load(.stringValue) == "Second")
+    }
+
+    @Test(arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4")])
+    func aMovieHeaderCanBeRestored(type: AVFileType, ext: String) async throws {
+        let file = folder.appendingPathComponent("header.\(ext)")
+        try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil, to: file, fileType: type) { _ in }
+        let original = try Data(contentsOf: file)
+        let backup = try MovieHeaderBackup(of: file)
+
+        let movie = AVMutableMovie(url: file)
+        for track in try await movie.load(.tracks) {
+            track.metadata = [TestVideo.metadataItem(.quickTimeUserDataTrackName, String(repeating: "Name", count: 2000))]
+        }
+        try movie.writeHeader(to: file, fileType: type, options: .addMovieHeaderToDestination)
+        #expect(try Data(contentsOf: file) != original)
+        try backup.restore(to: file)
+        #expect(try Data(contentsOf: file) == original)
     }
 
     /// Shared folders may let files be added but not deleted.

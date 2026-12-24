@@ -141,7 +141,7 @@ enum Exporter {
         // A composition has no metadata of its own.
         return try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
                                 to: url, fileType: fileType, progress: progress) { file in
-            try await write(details, to: file, fileType: fileType)
+            await add(details, to: file, fileType: fileType)
         }
     }
 
@@ -149,38 +149,61 @@ enum Exporter {
     /// tracks are alternatives, such as audio languages. Group 0 means no alternatives.
     private typealias TrackDetails = (group: Int, metadata: [AVMetadataItem])
 
+    /// The metadata to copy. Others, such as artwork, can make a track unreadable in another format.
+    private static let copiedIdentifiers: Set<AVMetadataIdentifier> = [
+        .quickTimeUserDataTrackName, .quickTimeUserDataFullName, .quickTimeUserDataTaggedCharacteristic,
+        .quickTimeMetadataTitle, .quickTimeMetadataDisplayName,
+        AVMetadataIdentifier("uiso/titl"), .isoUserDataTaggedCharacteristic,
+    ]
+
     /// The details of the source tracks used in `composition`, in the order of its tracks.
     private static func trackDetails(of source: AVAsset,
                                      in composition: AVComposition) async throws -> [AVMediaType: [TrackDetails]] {
         let groups = try await source.load(.trackGroups).map { $0.trackIDs.map(\.int32Value) }
         var detailsByType: [AVMediaType: [TrackDetails]] = [:]
         for track in composition.tracks {
-            // Tracks with nothing in the exported ranges won't be in the file.
-            guard let id = track.segments.first(where: { !$0.isEmpty })?.sourceTrackID,
+            let used = track.segments.filter { !$0.isEmpty }
+            guard let id = used.first?.sourceTrackID,
                   let original = try await source.loadTrack(withTrackID: id) else { continue }
+            // Tracks with nothing in the exported ranges, or only a gap, won't be in the file.
+            let filled = try await original.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
+            guard used.contains(where: { segment in
+                filled.contains { $0.intersection(segment.timeMapping.source).duration > .zero }
+            }) else { continue }
             let group = (groups.firstIndex { $0.contains(id) } ?? -1) + 1
-            detailsByType[track.mediaType, default: []].append((group, try await original.load(.metadata)))
+            let metadata = try await original.load(.metadata).filter {
+                $0.identifier.map(copiedIdentifiers.contains) ?? false
+            }
+            detailsByType[track.mediaType, default: []].append((group, metadata))
         }
         return detailsByType
     }
 
-    /// Adds the details to an exported composition. Only the movie header is written again.
-    private static func write(_ detailsByType: [AVMediaType: [TrackDetails]],
-                              to file: URL, fileType: AVFileType) async throws {
-        guard detailsByType.values.joined().contains(where: { $0.group != 0 || !$0.metadata.isEmpty }) else { return }
-
-        let movie = AVMutableMovie(url: file)
-        for (type, details) in detailsByType {
-            let tracks = try await movie.loadTracks(withMediaType: type)
-            // Types that the format can't hold were left out.
-            guard tracks.count == details.count else { continue }
-            // The export numbers tracks anew but keeps their order.
-            for (track, detail) in zip(tracks, details) {
-                track.alternateGroupID = detail.group
-                track.metadata = detail.metadata
+    /// Adds the details to an exported composition. Only the movie header is written again. If that
+    /// doesn't work, the file stays as it was: the finished video matters more than its details.
+    private static func add(_ detailsByType: [AVMediaType: [TrackDetails]],
+                            to file: URL, fileType: AVFileType) async {
+        guard detailsByType.values.joined().contains(where: { $0.group != 0 || !$0.metadata.isEmpty }),
+              let backup = try? MovieHeaderBackup(of: file) else { return }
+        do {
+            let movie = AVMutableMovie(url: file)
+            let trackCount = try await movie.load(.tracks).count
+            for (type, details) in detailsByType {
+                let tracks = try await movie.loadTracks(withMediaType: type)
+                // Types that the format can't hold were left out.
+                guard tracks.count == details.count else { continue }
+                // The export numbers tracks anew but keeps their order.
+                for (track, detail) in zip(tracks, details) {
+                    track.alternateGroupID = detail.group
+                    track.metadata = detail.metadata
+                }
             }
+            try movie.writeHeader(to: file, fileType: fileType, options: .addMovieHeaderToDestination)
+            // Writing can succeed and still leave tracks that can't be read.
+            guard try await AVURLAsset(url: file).load(.tracks).count == trackCount else { throw ExportError.failed }
+        } catch {
+            try? backup.restore(to: file)
         }
-        try movie.writeHeader(to: file, fileType: fileType, options: .addMovieHeaderToDestination)
     }
 
     /// Exports to `url`, or to a free name beside it if `url` is taken by the time the export
@@ -193,7 +216,7 @@ enum Exporter {
                        to url: URL,
                        fileType: AVFileType,
                        progress: @escaping @Sendable (Double) -> Void,
-                       finish: (URL) async throws -> Void = { _ in }) async throws -> URL {
+                       finish: (URL) async -> Void = { _ in }) async throws -> URL {
         // Don't start a session for a task that's already cancelled.
         try Task.checkCancellation()
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
@@ -232,7 +255,7 @@ enum Exporter {
 
         switch session.status {
         case .completed:
-            try await finish(workURL)
+            await finish(workURL)
             let saved = try moveIntoPlace(workURL, url)
             progress(1)
             return saved
@@ -293,6 +316,46 @@ enum Exporter {
                                         ext: url.pathExtension)
             }
         }
+    }
+}
+
+/// Everything in a movie file but its media data, which can be many gigabytes.
+struct MovieHeaderBackup {
+    private var parts: [(offset: UInt64, data: Data)] = []
+    private let fileSize: UInt64
+
+    init(of file: URL) throws {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        fileSize = try handle.seekToEnd()
+        var offset: UInt64 = 0
+        while offset < fileSize {
+            // A box starts with its size and type. Size 1 means a 64-bit size follows the type,
+            // 0 that the box goes on to the end of the file.
+            try handle.seek(toOffset: offset)
+            let start = try handle.read(upToCount: 16) ?? Data()
+            guard start.count >= 8 else { throw CocoaError(.fileReadCorruptFile) }
+            func number(_ bytes: Data) -> UInt64 { bytes.reduce(0) { $0 << 8 | UInt64($1) } }
+            var size = number(start.prefix(4))
+            if size == 1 { size = number(start.dropFirst(8)) }
+            if size == 0 { size = fileSize - offset }
+            guard size >= 8, size <= fileSize - offset else { throw CocoaError(.fileReadCorruptFile) }
+
+            let isMedia = start.dropFirst(4).prefix(4) == Data("mdat".utf8)
+            try handle.seek(toOffset: offset)
+            parts.append((offset, try handle.read(upToCount: Int(isMedia ? min(size, 16) : size)) ?? Data()))
+            offset += size
+        }
+    }
+
+    func restore(to file: URL) throws {
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        for part in parts {
+            try handle.seek(toOffset: part.offset)
+            try handle.write(contentsOf: part.data)
+        }
+        try handle.truncate(atOffset: fileSize)
     }
 }
 
