@@ -155,7 +155,7 @@ struct LoadingView: View {
         .allowsHitTesting(false)
         .task {
             try? await Task.sleep(for: .milliseconds(400))
-            isShown = !Task.isCancelled
+            isShown = true
         }
     }
 }
@@ -167,14 +167,8 @@ struct ExportProgressView: View {
         ZStack {
             Color.black.opacity(0.35).ignoresSafeArea()
             VStack(spacing: 14) {
-                Group {
-                    if model.isCancellingExport {
-                        Text("Cancelling…")
-                    } else {
-                        Text(model.exportStatus)
-                    }
-                }
-                .font(.headline)
+                Text(model.isCancellingExport ? String(localized: "Cancelling…") : model.exportStatus)
+                    .font(.headline)
                 ProgressView(value: model.exportProgress)
                     .frame(width: 280)
                 Button("Cancel") { model.cancelExport() }
