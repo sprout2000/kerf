@@ -2,6 +2,15 @@ import AppKit
 import Carbon.HIToolbox
 
 enum KeyboardLayout {
+    /// The characters to compare with a shortcut. Non-Latin layouts don't have the letters and
+    /// brackets used there, so for those it's what the key types in a Latin one.
+    static func shortcutCharacters(for event: NSEvent) -> String? {
+        guard let typed = event.charactersIgnoringModifiers else { return nil }
+        // Arrows and the like are not ASCII either, but the same in every layout.
+        if typed.allSatisfy(\.isASCII) || event.specialKey != nil { return typed }
+        return latinCharacters(keyCode: event.keyCode, shift: event.modifierFlags.contains(.shift)) ?? typed
+    }
+
     /// What a key types in the layout macOS uses for shortcuts while a non-Latin one, such as
     /// Russian or Japanese kana, is selected. If the selected layout is Latin, it's that one.
     static func latinCharacters(keyCode: UInt16, shift: Bool) -> String? {
