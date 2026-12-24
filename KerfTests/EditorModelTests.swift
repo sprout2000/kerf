@@ -74,7 +74,7 @@ final class EditorModelTests {
             let folder = try TestVideo.makeTemporaryFolder()
             defer { try? FileManager.default.removeItem(at: folder) }
             model.exportResult = nil
-            model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
+            startExport(of: model, to: folder, mode: mode, container: container)
             try await wait(for: "export") { !model.isExporting }
             let files = try #require(model.exportResult).files
             try #require(files.count == (mode == .merge ? 1 : 2))
@@ -97,7 +97,7 @@ final class EditorModelTests {
 
         for mode in [ExportMode.separate, .merge] {
             model.exportResult = nil
-            model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
+            startExport(of: model, to: folder, mode: mode, container: container)
             try await wait(for: "export") { !model.isExporting }
             let file = try #require(model.exportResult?.files.first)
             let hasChapters = try await !AVURLAsset(url: file).load(.availableChapterLocales).isEmpty
@@ -1280,8 +1280,9 @@ final class EditorModelTests {
 
     // MARK: Interrupting an export
 
-    private func startExport(of model: EditorModel, to folder: URL, mode: ExportMode = .merge) {
-        model.export(with: ExportOptions(mode: mode, container: .mov, cutMode: .precise, folder: folder))
+    private func startExport(of model: EditorModel, to folder: URL, mode: ExportMode = .merge,
+                             container: ContainerFormat = .mov) {
+        model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
     }
 
     private func stopExport(of model: EditorModel) async throws {
