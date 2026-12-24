@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var exportObservation: AnyCancellable?
     /// Windows that can't be closed until the export ends.
     private var heldWindows: [NSWindow] = []
+    private var closeGuard: WindowCloseGuard?
+    private var windowObservation: AnyCancellable?
 
     /// Asks whether to stop the running export and quit. Tests replace it.
     var confirmQuitWhileExporting: () -> Bool = {
@@ -35,6 +37,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: String(localized: "Continue Exporting"))
         alert.addButton(withTitle: String(localized: "Stop and Quit"))
         return alert.runModal() == .alertSecondButtonReturn
+    }
+    /// Asks whether to quit and lose the segments. Tests replace it.
+    lazy var confirmQuitLosingSegments: () -> Bool = { [unowned self] in
+        model.player.pause()
+        return model.discardAlert(title: String(localized: "Discard your segments and quit?"),
+                                  button: String(localized: "Discard and Quit")).runModal() == .alertFirstButtonReturn
     }
     /// Quits after `.terminateLater`. Tests replace it.
     var quit: () -> Void = { NSApp.reply(toApplicationShouldTerminate: true) }
@@ -55,6 +63,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return event
         }
+        // Closing the window quits the app, which may ask first. By then the window would be gone, so
+        // quit instead of closing it. SwiftUI may create the window later, or replace it.
+        windowObservation = NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)
+            .compactMap { $0.object as? NSWindow }
+            .merge(with: NSApp.windows.publisher)
+            .filter { $0.styleMask.contains(.miniaturizable) && !($0.delegate is WindowCloseGuard) }
+            .sink { [weak self] window in
+                self?.closeGuard = WindowCloseGuard(window) {
+                    guard self?.model.hasSegmentsToLose == true else { return true }
+                    NSApp.terminate(nil)
+                    return false
+                }
+            }
         // Closing the window quits the app. Keep it open during an export, so the progress and
         // Cancel stay in reach; quitting asks first.
         exportObservation = model.$isExporting.sink { [weak self] isExporting in
@@ -75,8 +96,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if model.isExporting {
+            guard confirmQuitWhileExporting() else { return .terminateCancel }
+        } else if model.hasSegmentsToLose {
+            guard confirmQuitLosingSegments() else { return .terminateCancel }
+        }
         guard model.isExporting || model.isSavingSnapshots else { return .terminateNow }
-        if model.isExporting, !confirmQuitWhileExporting() { return .terminateCancel }
         Task {
             // A snapshot that fails now isn't reported: an alert could hold up a logout or shutdown.
             await model.finishForQuitting(within: quitLimit)
@@ -120,6 +145,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static func isInPlayer(_ responder: NSResponder) -> Bool {
         sequence(first: responder, next: \.nextResponder).contains { $0 is AVPlayerView }
     }
+}
+
+/// Decides whether a window may close. SwiftUI has its own delegate for the window, which still gets
+/// everything else.
+final class WindowCloseGuard: NSObject, NSWindowDelegate {
+    private weak var original: NSWindowDelegate?
+    private let mayClose: () -> Bool
+
+    /// The window doesn't keep its delegate, so the caller must.
+    init(_ window: NSWindow, mayClose: @escaping () -> Bool) {
+        original = window.delegate
+        self.mayClose = mayClose
+        super.init()
+        window.delegate = self
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        mayClose() && original?.windowShouldClose?(sender) ?? true
+    }
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || original?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? { original }
 }
 
 /// What the menus show. They don't observe the model itself: it changes all the time while an edge
