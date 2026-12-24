@@ -29,14 +29,18 @@ enum TimeFormat {
         return String(format: "%02d:%02d:%02d.%03d", h, m, s, ms)
     }
 
-    /// For VoiceOver and sentences, in the user's language: `1 minute, 5.25 seconds`
+    /// For VoiceOver and sentences, in the user's language: `1 minute, 5.25 seconds`. As exact as
+    /// `string`: at high frame rates, frames are only a few milliseconds apart.
     static func spoken(_ seconds: Double, locale: Locale = .current) -> String {
         guard seconds.isFinite else { return "" }
         return Duration.seconds(max(0, seconds)).formatted(
             .units(allowed: [.hours, .minutes, .seconds], width: .wide,
-                   fractionalPart: .init(lengthLimits: 0...2))
+                   fractionalPart: .init(lengthLimits: 0...3))
             .locale(locale))
     }
+
+    /// `spoken` rounds anything less to 0 seconds.
+    static let shortestSpoken = 0.0005
 
     /// File-name friendly variant: `HH.MM.SS.mmm`
     static func fileStamp(_ seconds: Double) -> String {

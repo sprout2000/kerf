@@ -582,10 +582,19 @@ final class EditorModel: ObservableObject {
 
     @discardableResult
     private func addSegment(start: Double, end: Double) -> Segment {
-        let segment = Segment(start: start, end: end, colorIndex: nextColorIndex)
-        nextColorIndex += 1
-        segments.append(segment)
-        segments.sort { $0.start < $1.start }
+        sortSegments()
+        let i = segments.firstIndex { $0.start > start } ?? segments.endIndex
+        // Side by side, two segments of the same color would look like one. Segments that touch or
+        // overlap the new one aren't always next to it in the list.
+        let nearby = segments[..<i].suffix(1) + segments[i...].prefix(1)
+            + segments.filter { $0.start <= end && $0.end >= start }
+        let colors = Set(nearby.map(\.color))
+        // If they use all the colors, one has to repeat.
+        let colorIndex = (nextColorIndex..<nextColorIndex + Segment.palette.count)
+            .first { !colors.contains(Segment.palette[$0 % Segment.palette.count]) } ?? nextColorIndex
+        nextColorIndex = colorIndex + 1
+        let segment = Segment(start: start, end: end, colorIndex: colorIndex)
+        segments.insert(segment, at: i)
         selectedSegmentID = segment.id
         return segment
     }
