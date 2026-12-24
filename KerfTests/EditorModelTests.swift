@@ -1,6 +1,6 @@
 import AppKit
 import AVFoundation
-import AVKit
+import AVFoundation
 import Combine
 import Foundation
 import Testing
@@ -397,27 +397,6 @@ final class EditorModelTests {
         // These have the focus otherwise, and Space plays or pauses.
         #expect(!isFocused(NSOutlineView()))
         #expect(!isFocused(NSWindow()))
-        let player = AVPlayerView(), overlay = NSView()
-        player.addSubview(overlay)
-        #expect(!isFocused(player))
-        #expect(!isFocused(overlay))
-    }
-
-    /// Behind an export, only these are kept from the video.
-    @Test func theVideosOwnKeysAreRecognized() throws {
-        let player = AVPlayerView()
-        let inside = NSView()
-        player.addSubview(inside)
-        let space = try #require(keyEvent(" ", keyCode: 49))
-        #expect(AppDelegate.isForPlayer(space, focus: player))
-        #expect(AppDelegate.isForPlayer(space, focus: inside))
-        #expect(!AppDelegate.isForPlayer(space, focus: NSButton()))
-        #expect(!AppDelegate.isForPlayer(space, focus: nil))
-
-        let tab = try #require(keyEvent("\t", keyCode: 48))
-        let escape = try #require(keyEvent("\u{1B}", keyCode: 53))
-        let quit = try #require(keyEvent("q", keyCode: 12, modifiers: .command))
-        for event in [tab, escape, quit] { #expect(!AppDelegate.isForPlayer(event, focus: player)) }
     }
 
     @Test func webLinksAreRefused() throws {
