@@ -139,7 +139,8 @@ final class EditorModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, self.pendingSeek == nil else { return }
                 let seconds = time.seconds
-                if seconds.isFinite { self.playhead.time = seconds }
+                // The player may report a time slightly after the end.
+                if seconds.isFinite { self.playhead.time = self.clamped(seconds) }
             }
         }
         statusObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
