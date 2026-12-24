@@ -612,19 +612,10 @@ final class EditorModel: ObservableObject {
 
     /// Waits until all snapshots are saved, but no longer than `limit`: their volume may not respond.
     func finishSnapshots(within limit: Duration) async {
-        let tasks = Array(snapshotTasks.values)
-        // Not a task group: that would wait for the snapshots even after the limit.
-        let (wait, end) = AsyncStream.makeStream(of: Never.self)
-        Task {
-            for task in tasks { await task.value }
-            end.finish()
+        let deadline = ContinuousClock.now + limit
+        while isSavingSnapshots, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
         }
-        let timer = Task {
-            try await Task.sleep(for: limit)
-            end.finish()
-        }
-        for await _ in wait {}
-        timer.cancel()
     }
 
     /// Waits for `previous`, which saves an older frame in the same file, so that it can't replace this one.

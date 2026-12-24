@@ -70,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if model.isExporting, !confirmQuitWhileExporting() { return .terminateCancel }
         Task {
             await model.stopExport()
+            // One that fails now isn't reported: an alert could hold up a logout or shutdown.
             await model.finishSnapshots(within: .seconds(5))
             quit()
         }
