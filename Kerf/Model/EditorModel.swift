@@ -581,22 +581,21 @@ final class EditorModel: ObservableObject {
 
     /// The ranges to join for a merged export of `segments`, which must be sorted by start.
     ///
-    /// A keyframe cut can move a start back into the previous range. Those ranges are joined so
-    /// that nothing plays twice. If other ranges come in between, they can't be joined, and the
-    /// later one starts where marked instead. Segments the user made overlap still play in full,
-    /// one by one.
+    /// A keyframe cut can move a start back into an earlier range. If that's the previous one and
+    /// nothing before it lasts longer, the two are joined, so that nothing plays twice. Otherwise
+    /// the later one starts where marked instead. Parts that the user made overlap still play once
+    /// for each segment.
     func mergeRanges(for segments: [Segment], cutMode: CutMode) -> [CMTimeRange] {
         guard cutMode == .keyframe else { return segments.map { exportRange(for: $0, cutMode: cutMode) } }
         var ranges: [CMTimeRange] = []
-        for (i, segment) in segments.enumerated() {
+        for segment in segments {
             let range = exportRange(for: segment, cutMode: .keyframe)
             let markedStart = mediaTime(segment.start)
-            // Ends of the earlier segments that don't overlap this one as marked.
-            let earlierEnds = segments[..<i].map { mediaTime($0.end) }.filter { $0 <= markedStart }
-            if let last = ranges.last, range.start <= last.end, mediaTime(segments[i - 1].end) <= markedStart {
+            let latestEnd = ranges.map(\.end).max() ?? .zero
+            if let last = ranges.last, last.end == latestEnd, range.start <= last.end, last.end <= markedStart {
                 // Keep the start: moving it back could repeat a range before the last one.
                 ranges[ranges.count - 1] = CMTimeRange(start: last.start, end: range.end)
-            } else if earlierEnds.contains(where: { $0 > range.start }) {
+            } else if range.start < markedStart, range.start < latestEnd {
                 ranges.append(exportRange(for: segment, cutMode: .precise))
             } else {
                 ranges.append(range)

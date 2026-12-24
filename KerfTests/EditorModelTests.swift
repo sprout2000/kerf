@@ -627,6 +627,64 @@ final class EditorModelTests {
         #expect(isApproximately(ranges[2].end.seconds, model.duration, tolerance: 0.001))
     }
 
+    /// The first segment lasts longer than the second, so the third can't be joined to that one.
+    @Test func joiningRangesDoesNotRepeatALongerEarlierOne() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count >= 3)
+        let keyframe = model.keyframes[2]
+        let segments = [Segment(start: 0, end: keyframe + 0.3, colorIndex: 0),
+                        Segment(start: 0.1, end: keyframe + 0.1, colorIndex: 1),
+                        Segment(start: keyframe + 0.4, end: model.duration, colorIndex: 2)]
+        let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+        try #require(ranges.count == 3)
+        #expect(isApproximately(ranges[2].start.seconds, keyframe + 0.4, tolerance: 0.001))
+    }
+
+    /// Only the overlap itself plays twice, not everything since the keyframe.
+    @Test func aSmallOverlapRepeatsNothingElse() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count >= 3)
+        let cut = model.keyframes[2] + 0.3
+        let segments = [Segment(start: 0, end: cut + 0.02, colorIndex: 0),
+                        Segment(start: cut, end: model.duration, colorIndex: 1)]
+        let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+        try #require(ranges.count == 2)
+        #expect(isApproximately(ranges[1].start.seconds, cut, tolerance: 0.001))
+    }
+
+    /// Tries all sets of three segments between a few times, on and off keyframes. Each moment has
+    /// to play as often as marked. Only what a keyframe cut adds may play too, and only once.
+    @Test func mergedKeyframeCutsPlayEachMomentAsOftenAsMarked() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count == 4)
+        let times = [0, 0.2, 0.5, 0.7, 0.9, 1.2, 1.8]
+        var all: [Segment] = []
+        for (i, start) in times.enumerated() {
+            for end in times[(i + 1)...] { all.append(Segment(start: start, end: end, colorIndex: 0)) }
+        }
+        let moments = stride(from: 0.05, to: 1.8, by: 0.1).map { CMTime(seconds: $0, preferredTimescale: 600) }
+        var wrongCount = 0
+        var firstWrong: String?
+        for a in all {
+            for b in all where b.start >= a.start {
+                for c in all where c.start >= b.start {
+                    let segments = [a, b, c]
+                    let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+                    let isRight = moments.allSatisfy { moment in
+                        let marked = segments.filter { $0.start <= moment.seconds && moment.seconds < $0.end }.count
+                        let played = ranges.filter { $0.containsTime(moment) }.count
+                        return played == marked || (marked == 0 && played == 1)
+                    }
+                    if !isRight {
+                        wrongCount += 1
+                        firstWrong = firstWrong ?? segments.map { "\($0.start)–\($0.end)" }.joined(separator: ", ")
+                    }
+                }
+            }
+        }
+        #expect(wrongCount == 0, "such as \(firstWrong ?? "")")
+    }
+
     // MARK: Fractional frame rates
 
     @Test func fractionalFrameRatesUseExactTimes() async throws {
