@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import os
 import Testing
 @testable import Kerf
 
@@ -206,6 +207,78 @@ final class ExporterExportTests {
         let timecodes = try await merged.loadTracks(withMediaType: .timecode)
         #expect(timecodes.count == (keepsTimecode ? 1 : 0))
         #expect(try await video.loadAssociatedTracks(ofType: .timecode).map(\.trackID) == timecodes.map(\.trackID))
+    }
+
+    @Test func aReadOnlyFolderFailsBeforeExporting() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let source = try await TestVideo.make(seconds: 1)
+        func setPermissions(_ mode: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+        }
+        defer {
+            try? setPermissions(0o700)
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: source)
+        }
+        try setPermissions(0o500)
+
+        let reports = OSAllocatedUnfairLock(initialState: 0)
+        do {
+            try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil,
+                                      to: folder.appendingPathComponent("holiday.mov"), fileType: .mov) { _ in
+                reports.withLock { $0 += 1 }
+            }
+            Issue.record("The export succeeded")
+        } catch let error as CocoaError {
+            #expect(error.code == .fileWriteNoPermission)
+            #expect(error.localizedDescription.contains("holiday.mov"))
+        }
+        // Progress is reported as soon as a session starts.
+        #expect(reports.withLock { $0 } == 0)
+    }
+
+    @Test func exportsLeaveNothingElseInTheFolder() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let source = try await TestVideo.make(seconds: 1)
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: source)
+        }
+        try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil,
+                                  to: folder.appendingPathComponent("a.mov"), fileType: .mov) { _ in }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["a.mov"])
+    }
+
+    /// Otherwise the finished file would be copied across volumes, without a way to cancel.
+    @Test func theWorkFolderIsOnTheVolumeBehindASymbolicLink() throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let volume = folder.appendingPathComponent("volume")
+        func hdiutil(_ arguments: String...) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+            process.arguments = arguments
+            process.standardOutput = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0)
+        }
+        defer {
+            try? hdiutil("detach", volume.path, "-force")
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let image = folder.appendingPathComponent("image.dmg")
+        try hdiutil("create", "-size", "10m", "-fs", "HFS+", "-volname", "KerfTest", image.path)
+        try hdiutil("attach", image.path, "-nobrowse", "-mountpoint", volume.path)
+        let link = folder.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: volume)
+
+        func device(_ url: URL) throws -> Int? {
+            try FileManager.default.attributesOfItem(atPath: url.path)[.systemNumber] as? Int
+        }
+        let workFolder = try Exporter.makeWorkFolder(for: link.appendingPathComponent("a.mov"))
+        defer { try? FileManager.default.removeItem(at: workFolder) }
+        #expect(try device(workFolder) == device(volume))
+        #expect(try device(workFolder) != device(folder))
     }
 
     @Test func exportInAnAlreadyCancelledTaskThrowsCancellation() async throws {
