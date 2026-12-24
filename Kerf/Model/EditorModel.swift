@@ -75,10 +75,14 @@ final class EditorModel: ObservableObject {
     /// Also counts selecting the segment that already was. Not published: `selectedSegmentID` is each time.
     private(set) var selectionCount = 0
     private var nextColorIndex = 0
-    /// The segments as they were when the video was opened or last exported completely.
+    /// The first segment as it was when the video was opened, and all that were exported since.
     private var settledSegments: [Segment] = []
     /// Edits can't be undone, so opening another video would lose these for good.
-    private var hasSegmentsToLose: Bool { !segments.isEmpty && segments != settledSegments }
+    private var hasSegmentsToLose: Bool {
+        !segments.allSatisfy { segment in
+            settledSegments.contains { $0.id == segment.id && $0.start == segment.start && $0.end == segment.end }
+        }
+    }
 
     /// Called when an action can't be performed. Tests replace it to stay silent.
     var beep: () -> Void = { NSSound.beep() }
@@ -218,7 +222,9 @@ final class EditorModel: ObservableObject {
 
     private func askToDiscardSegments(for newURL: URL) async -> Bool {
         restoreWindows()
-        guard let url, let window = NSApp.windows.first(where: \.canBecomeMain) else { return false }
+        // Not `canBecomeMain`: it's false while the app is hidden or the window leaves the Dock.
+        guard let url, let window = NSApp.windows.first(where: { $0.styleMask.contains(.miniaturizable) })
+        else { return false }
         let alert = NSAlert()
         alert.messageText = String(localized: "Discard your segments and open “\(newURL.lastPathComponent)”?")
         alert.informativeText = String(localized: "Your segments in “\(url.lastPathComponent)” will be lost.")
@@ -835,7 +841,6 @@ final class EditorModel: ObservableObject {
     func export(with options: ExportOptions) {
         guard let asset, let url else { return }
         let selected = enabledSegments
-        let segments = segments
         guard !selected.isEmpty else {
             reportError(ExportError.nothingToExport.localizedDescription)
             return
@@ -883,7 +888,7 @@ final class EditorModel: ObservableObject {
                     }
                     outputs.append(saved)
                 }
-                settledSegments = segments
+                settledSegments += selected
                 exportResult = .finished(outputs)
             } catch where error is CancellationError || Task.isCancelled {
                 // A cancelled step may throw its own error rather than CancellationError.
