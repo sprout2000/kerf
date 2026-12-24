@@ -260,6 +260,22 @@ final class EditorModelTests {
         #expect(model.segments.map(\.start) == model.segments.map(\.start).sorted())
     }
 
+    @Test func newSegmentNeverCoversTheNextOne() {
+        model.segments = [Segment(start: 1, end: 1.5, colorIndex: 0)]
+        // In the middle of the last frame before it.
+        model.seek(to: 1 - 0.6 * frame)
+        model.addSegment()
+        #expect(beepCount == 1)
+        #expect(model.segments.count == 1)
+
+        model.seek(to: 1)
+        model.stepFrame(-1)
+        model.addSegment()
+        #expect(beepCount == 1)
+        #expect(model.segments.count == 2)
+        #expect(model.segments[0].end == 1)
+    }
+
     @Test func newSegmentAtTheVeryEndIsRejected() {
         model.seek(to: model.duration)
         model.addSegment()
@@ -768,18 +784,32 @@ final class EditorModelTests {
         #expect(beepCount == 0)
     }
 
-    @Test func framesOfAVideoWithChangedSpeedKeepTheirExactTime() async throws {
+    /// Slowed down and sped up from 2 s, to lengths in units of 1/600 s. Not every length works here:
+    /// at 701, `AVAssetImageGenerator` never returns frame 30, not even for the middle of it.
+    @Test(arguments: [1901, 997, 800])
+    func framesOfAVideoWithChangedSpeedAreShownAtTheirTime(length: Int64) async throws {
         let url = try await TestVideo.make(seconds: 2, frameDuration: delayedFrame)
         defer { try? FileManager.default.removeItem(at: url) }
+        var grays: [Int] = []
+        for i in 0..<49 {
+            grays.append(try await TestVideo.grayLevel(of: url, at: CMTimeMultiply(delayedFrame, multiplier: Int32(i))))
+        }
         let movie = AVMutableMovie(url: url)
         let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
-        track.scaleTimeRange(try await track.load(.timeRange), toDuration: CMTime(value: 1901, timescale: 600))
+        track.scaleTimeRange(try await track.load(.timeRange), toDuration: CMTime(value: length, timescale: 600))
         try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
 
         await model.load(url)
-        try #require(model.duration > 3)
-        for _ in 0..<49 {
+        try #require(isApproximately(model.duration, Double(length) / 600))
+        try await waitForKeyframes()
+        // Keyframe cuts start at these times.
+        try #require(model.keyframeTimes.count >= 4)
+        for (i, time) in model.keyframeTimes.enumerated() where i * 15 < grays.count {
+            #expect(try await TestVideo.grayLevel(of: url, at: time) == grays[i * 15], "keyframe \(i)")
+        }
+        for (i, gray) in grays.enumerated() {
             expectReturningToTheSameFrame()
+            #expect(try await TestVideo.grayLevel(of: url, at: model.playerTime) == gray, "frame \(i)")
             model.stepFrame(1)
         }
         #expect(beepCount == 0)
