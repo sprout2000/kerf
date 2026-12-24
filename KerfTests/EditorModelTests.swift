@@ -34,6 +34,13 @@ final class EditorModelTests {
         try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
     }
 
+    /// Blocks the main thread, so the player runs on without its time being reported.
+    /// Returns the player's time.
+    private func playUnreported() -> Double {
+        Thread.sleep(forTimeInterval: 0.1)
+        return model.player.currentTime().seconds
+    }
+
     private func waitForKeyframes() async throws {
         try await wait(for: "keyframe scan") { !model.isScanningKeyframes }
     }
@@ -82,10 +89,7 @@ final class EditorModelTests {
         try await waitForPlayer()
         model.togglePlay()
         try await wait(for: "playback") { model.currentTime >= 0.2 }
-        // Block the main thread, so the player runs on without its time being reported.
-        let block = { Thread.sleep(forTimeInterval: 0.1) }
-        block()
-        let before = model.player.currentTime().seconds
+        let before = playUnreported()
         model.setEnd()
         let after = model.player.currentTime().seconds
         model.player.pause()
@@ -331,12 +335,76 @@ final class EditorModelTests {
         defer { observation.cancel() }
         model.seek(by: 1)
         try await Task.sleep(nanoseconds: 500_000_000)
-        #expect(times.allSatisfy { isApproximately($0, target, tolerance: 0.001) }, "\(times)")
+        // The player may be slightly ahead of the time it last reported.
+        #expect(!times.isEmpty)
+        #expect(times.allSatisfy { $0 >= target - 0.001 }, "\(times)")
 
         // Playback reports its time again afterwards.
         model.togglePlay()
         try await wait(for: "playback after the seek") { model.currentTime >= target + 0.1 }
         model.player.pause()
+    }
+
+    /// Holding an arrow key down asks for the next frame before the last one is shown.
+    @Test func seeksWaitForARunningOneAndEndAtTheLastPosition() async throws {
+        try await waitForPlayer()
+        model.seek(to: 0.5)
+        model.seek(to: 1)
+        model.stepFrame(1)
+        // The first seek isn't interrupted.
+        #expect(isApproximately(model.player.currentTime().seconds, 0.5, tolerance: 0.001))
+        let end = 1 + frame
+        #expect(isApproximately(model.currentTime, end, tolerance: 0.001))
+        try await wait(for: "seek") { isApproximately(model.player.currentTime().seconds, end, tolerance: 0.001) }
+        #expect(isApproximately(model.currentTime, end, tolerance: 0.001))
+    }
+
+    @Test func playingDuringSeeksStartsFromTheLastPosition() async throws {
+        try await waitForPlayer()
+        model.seek(to: 1.5)
+        model.seek(to: model.duration)
+        model.togglePlay()
+        var times: [Double] = []
+        let observation = model.$currentTime.sink { times.append($0) }
+        defer { observation.cancel() }
+        try await wait(for: "playback") { model.currentTime >= 0.2 }
+        model.player.pause()
+        #expect(times.allSatisfy { $0 < 1 }, "\(times)")
+    }
+
+    @Test func goingToTheEndAndBackDuringPlaybackKeepsPlaying() async throws {
+        try await waitForPlayer()
+        model.togglePlay()
+        try await wait(for: "playback") { model.isPlaying && model.currentTime >= 0.1 }
+        model.seek(to: model.duration)
+        model.seek(to: 0)
+        try await wait(for: "playback from the start") { (0.2..<1).contains(model.currentTime) }
+        #expect(model.player.timeControlStatus != .paused)
+        model.player.pause()
+    }
+
+    enum Navigation: CaseIterable { case frame, second, keyframe }
+
+    @Test(arguments: Navigation.allCases)
+    func navigatingDuringPlaybackStartsFromThePlayersOwnTime(by navigation: Navigation) async throws {
+        try await waitForPlayer()
+        try await waitForKeyframes()
+        // The keyframe at 0.5 s passes while the time isn't reported.
+        model.seek(to: 0.3)
+        model.togglePlay()
+        try await wait(for: "playback") { model.isPlaying && model.currentTime >= 0.42 }
+        let before = playUnreported()
+        switch navigation {
+        case .frame:
+            model.stepFrame(1)
+            #expect(model.currentTime > before)
+        case .second:
+            model.seek(by: 1)
+            #expect(model.currentTime >= before + 1)
+        case .keyframe:
+            model.jumpToKeyframe(forward: true)
+            #expect(model.currentTime > before)
+        }
     }
 
     @Test func steppingMovesByWholeFrames() {
