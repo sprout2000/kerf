@@ -128,13 +128,12 @@ final class EditorModelTests {
     }
 
     @Test func loadingAnInvalidFileReportsAnError() async throws {
-        let bogus = FileManager.default.temporaryDirectory.appendingPathComponent("kerf-bogus-\(UUID()).mov")
-        try Data("not a movie".utf8).write(to: bogus)
-        defer { try? FileManager.default.removeItem(at: bogus) }
+        let damaged = try TestVideo.makeDamaged()
+        defer { try? FileManager.default.removeItem(at: damaged) }
 
         let fresh = EditorModel()
         fresh.beep = {}
-        await fresh.load(bogus)
+        await fresh.load(damaged)
         #expect(fresh.errorMessage != nil)
         #expect(!fresh.hasVideo)
     }
@@ -239,8 +238,7 @@ final class EditorModelTests {
     }
 
     @Test func aFileThatCannotBeOpenedAsksNothing() async throws {
-        let damaged = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
-        try Data("not a video".utf8).write(to: damaged)
+        let damaged = try TestVideo.makeDamaged()
         defer { try? FileManager.default.removeItem(at: damaged) }
         model.confirmDiscardingSegments = { _ in Issue.record("Asked for a damaged file"); return true }
         model.seek(to: 1)
@@ -274,8 +272,7 @@ final class EditorModelTests {
     }
 
     @Test func aFailedFirstVideoIsTheOnlyThingReported() async throws {
-        let damaged = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
-        try Data("not a video".utf8).write(to: damaged)
+        let damaged = try TestVideo.makeDamaged()
         defer { try? FileManager.default.removeItem(at: damaged) }
         #expect(model.open([damaged, source]))
         try await wait(for: "message") { model.errorMessage != nil }
