@@ -97,11 +97,15 @@ final class EditorModel: ObservableObject {
     var selectedSegment: Segment? { selectedIndex.map { segments[$0] } }
     func segment(_ id: Segment.ID) -> Segment? { segments.first { $0.id == id } }
     /// The earliest end of a segment that starts at `start`: segments last at least one frame.
+    /// A frame may stay on screen for seconds, as in screen recordings, so an average frame
+    /// is enough too.
     private func earliestEnd(from start: Double) -> Double {
-        frameStepper?.time(from: mediaTime(start), by: 1).seconds ?? start
+        guard let frameStepper else { return start }
+        return min(frameStepper.time(from: mediaTime(start), by: 1).seconds, start + 1 / frameRate)
     }
     private func latestStart(to end: Double) -> Double {
-        frameStepper?.time(from: mediaTime(end), by: -1).seconds ?? end
+        guard let frameStepper else { return end }
+        return max(frameStepper.time(from: mediaTime(end), by: -1).seconds, end - 1 / frameRate)
     }
     private func isLongEnough(from start: Double, to end: Double) -> Bool {
         start < end && end >= earliestEnd(from: start) - 1 / Double(timescale)
@@ -432,6 +436,8 @@ final class EditorModel: ObservableObject {
     }
 
     func selectSegment(_ id: Segment.ID?, seek shouldSeek: Bool) {
+        // It may have been deleted since the click began.
+        if let id, segment(id) == nil { return }
         selectedSegmentID = id
         if shouldSeek, let id, let segment = segment(id) {
             player.pause()
