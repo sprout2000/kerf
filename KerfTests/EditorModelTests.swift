@@ -1488,10 +1488,7 @@ final class EditorModelTests {
         model.cancelExport()
         #expect(model.isExporting && model.isCancellingExport)
         try await wait(for: "stop") { !model.isExporting }
-
-        startExport(of: model, to: folder)
         #expect(!model.isCancellingExport)
-        try await stopExport(of: model)
     }
 
     @Test func theFileBeingOpenedIsKnownUntilItIsOpen() async throws {

@@ -270,8 +270,6 @@ final class EditorModel: ObservableObject {
         loadGeneration += 1
         let generation = loadGeneration
         loadingURL = url
-        // A newer load shows its own.
-        defer { if generation == loadGeneration { loadingURL = nil } }
         do {
             let url = try await Self.original(of: url)
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -339,6 +337,7 @@ final class EditorModel: ObservableObject {
             return true
         } catch {
             guard generation == loadGeneration else { return false }
+            loadingURL = nil
             switch (error as? AVError)?.code {
             // Such as MKV, or a damaged file. The system only says "Cannot Open".
             case .fileFormatNotRecognized, .fileFailedToParse:
@@ -894,10 +893,12 @@ final class EditorModel: ObservableObject {
         loadGeneration += 1
         loadingURL = nil
         isExporting = true
-        isCancellingExport = false
         exportProgress = 0
         exportTask = Task {
-            defer { isExporting = false }
+            defer {
+                isExporting = false
+                isCancellingExport = false
+            }
             var outputs: [URL] = []
             do {
                 switch options.mode {
