@@ -14,18 +14,17 @@ struct SegmentListView: View {
                 Text("Segments")
                     .font(.headline)
                 Spacer()
-                Button { model.addSegment() } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("New segment at playhead")
+                Button("New segment at playhead", systemImage: "plus") { model.addSegment() }
                     .help("New segment at playhead (N)")
-                Button { model.splitSelectedSegment() } label: { Image(systemName: "scissors") }
-                    .accessibilityLabel("Split segment at playhead")
+                Button("Split segment at playhead", systemImage: "scissors") { model.splitSelectedSegment() }
                     .help("Split segment at playhead (S)")
                     .disabled(model.selectedSegment == nil)
-                Button { model.deleteSelectedSegment() } label: { Image(systemName: "minus") }
-                    .accessibilityLabel("Delete segment")
+                Button("Delete segment", systemImage: "minus") { model.deleteSelectedSegment() }
                     .help("Delete segment (⌫)")
                     .disabled(model.selectedSegment == nil)
             }
+            // VoiceOver reads the hidden titles.
+            .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
