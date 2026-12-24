@@ -82,8 +82,9 @@ final class EditorModelTests {
         try await waitForPlayer()
         model.togglePlay()
         try await wait(for: "playback") { model.currentTime >= 0.2 }
-        // Let the player run on without its time being reported.
-        Thread.sleep(forTimeInterval: 0.1)
+        // Block the main thread, so the player runs on without its time being reported.
+        let block = { Thread.sleep(forTimeInterval: 0.1) }
+        block()
         let before = model.player.currentTime().seconds
         model.setEnd()
         let after = model.player.currentTime().seconds
@@ -210,6 +211,16 @@ final class EditorModelTests {
 
         #expect(model.segments.count == 1)
         #expect(model.selectedSegmentID == first)
+    }
+
+    /// A segment can be deleted between pressing and releasing the mouse on it.
+    @Test func selectingADeletedSegmentKeepsTheSelection() throws {
+        model.seek(to: 1.0)
+        model.splitSelectedSegment()
+        let deleted = try #require(model.selectedSegmentID)
+        model.deleteSelectedSegment()
+        model.selectSegment(deleted, seek: false)
+        #expect(model.selectedSegmentID == model.segments[0].id)
     }
 
     @Test func deletingTheLastSegmentClearsSelectionAndDisablesExport() {
