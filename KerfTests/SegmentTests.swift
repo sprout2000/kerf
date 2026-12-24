@@ -34,6 +34,12 @@ struct TimeFormatTests {
         #expect(TimeFormat.spoken(.nan, locale: english) == "")
     }
 
+    @Test func theShortestSpokenTimeIsNotZero() {
+        let zero = TimeFormat.spoken(0)
+        #expect(TimeFormat.spoken(TimeFormat.shortestSpoken * 1.01) != zero)
+        #expect(TimeFormat.spoken(TimeFormat.shortestSpoken * 0.99) == zero)
+    }
+
     @Test func fileStampHasNoColons() {
         let stamp = TimeFormat.fileStamp(3723.456)
         #expect(stamp == "01.02.03.456")

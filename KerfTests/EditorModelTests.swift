@@ -529,6 +529,29 @@ final class EditorModelTests {
         }
     }
 
+    /// The other part isn't next to it in the list when another segment starts in between.
+    @Test func splittingAnOverlappedSegmentGivesTheNewPartAnotherColor() throws {
+        // The color that comes next, after the one of the segment made on opening.
+        let next = 1
+        let end = model.duration
+        model.segments = [Segment(start: 0, end: end, colorIndex: next),
+                          Segment(start: end / 4, end: end, colorIndex: 5)]
+        model.selectSegment(model.segments[0].id, seek: false)
+        model.seek(to: end / 2)
+        model.splitSelectedSegment()
+
+        try #require(model.segments.count == 3)
+        #expect(model.segments[0].color != model.segments[2].color)
+        #expect(model.segments[1].color != model.segments[2].color)
+    }
+
+    /// There aren't enough colors then.
+    @Test func segmentsCanOverlapMoreThanThereAreColors() {
+        model.segments = Segment.palette.indices.map { Segment(start: 0, end: model.duration, colorIndex: $0) }
+        model.addSegment()
+        #expect(model.segments.count == Segment.palette.count + 1)
+    }
+
     @Test func splittingAtAnEdgeDoesNothing() {
         model.seek(to: 0)
         model.splitSelectedSegment()
