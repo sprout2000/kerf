@@ -183,12 +183,9 @@ struct CutTimelineTests {
         try #require(model.segments.count == 2)
         model.selectSegment(model.segments[0].id, seek: true)
 
-        let view = NSHostingView(rootView: CutTimeline(playhead: model.playhead).environmentObject(model))
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 66),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let (window, view) = makeWindow(showing: CutTimeline(playhead: model.playhead).environmentObject(model),
+                                        width: 800, height: 66)
         defer { window.close() }
-        window.contentView = view
         view.layoutSubtreeIfNeeded()
 
         let elements = descendants(of: view)

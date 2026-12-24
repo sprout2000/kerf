@@ -13,11 +13,7 @@ struct PlayerViewTests {
 
     init() async throws {
         source = try await TestVideo.make(seconds: 2)
-        view = NSHostingView(rootView: PlayerView().environmentObject(model))
-        window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200),
-                          styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        (window, view) = makeWindow(showing: PlayerView().environmentObject(model), width: 300, height: 200)
         window.orderFront(nil)
         await model.load(source)
         view.layoutSubtreeIfNeeded()
@@ -29,13 +25,9 @@ struct PlayerViewTests {
         try? FileManager.default.removeItem(at: source)
     }
 
-    private func descendants(of view: NSView) -> [NSView] {
-        view.subviews.flatMap { [$0] + descendants(of: $0) }
-    }
-
     @Test func theVideoIsShown() throws {
         defer { close() }
-        let layers = descendants(of: view).compactMap { $0.layer as? AVPlayerLayer }
+        let layers = subviews(under: view).compactMap { $0.layer as? AVPlayerLayer }
         let layer = try #require(layers.first)
         #expect(layer.player === model.player)
         #expect(layer.videoGravity == .resizeAspect)
@@ -67,7 +59,7 @@ struct PlayerViewTests {
     /// Otherwise it would get keys such as J, K and L.
     @Test func theVideoCannotHaveTheFocus() {
         defer { close() }
-        let focusable = descendants(of: view).filter(\.acceptsFirstResponder)
+        let focusable = subviews(under: view).filter(\.acceptsFirstResponder)
         #expect(focusable.isEmpty)
     }
 }
