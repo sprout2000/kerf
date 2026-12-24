@@ -498,9 +498,7 @@ final class EditorModel: ObservableObject {
         }
         segments[i].end = t
         let second = addSegment(start: t, end: original.end)
-        if let j = segments.firstIndex(where: { $0.id == second.id }) {
-            segments[j].isEnabled = original.isEnabled
-        }
+        setEnabled(original.isEnabled, for: second.id)
     }
 
     func deleteSelectedSegment() {
@@ -523,8 +521,8 @@ final class EditorModel: ObservableObject {
     }
 
     func toggleSelectedSegment() {
-        guard let segment = selectedSegment else { beep(); return }
-        setEnabled(!segment.isEnabled, for: segment.id)
+        guard let i = selectedIndex else { beep(); return }
+        segments[i].isEnabled.toggle()
     }
 
     func selectSegment(_ id: Segment.ID?, seek shouldSeek: Bool) {

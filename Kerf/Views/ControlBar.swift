@@ -99,6 +99,7 @@ struct ShortcutsView: View {
         ("S", "Split segment at playhead"),
         ("[ / ]", "Go to segment start / end"),
         ("⌫", "Delete segment"),
+        ("E", "Include in / exclude from export"),
         ("⌘E", "Export"),
         ("⇧⌘S", "Save snapshot"),
     ]

@@ -1695,6 +1695,46 @@
         }
       }
     },
+    "Include in / exclude from export" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "In Export einschließen / vom Export ausschließen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Incluir en la exportación / excluir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Inclure dans l’exportation / exclure"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "書き出しに含める / 除外"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Incluir na exportação / excluir"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "包含在导出中 / 从导出中排除"
+          }
+        }
+      }
+    },
     "Include in export" : {
       "localizations" : {
         "de" : {
