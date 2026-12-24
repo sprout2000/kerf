@@ -49,6 +49,35 @@ final class WorkFoldersTests {
         #expect(exists(used))
     }
 
+    /// The marker has to stay with it.
+    @Test func aVideoThatCannotBeRemovedIsRemovedLater() throws {
+        let left = try folders.make(for: folder.appendingPathComponent("a.mov"))
+        let video = left.appendingPathComponent("a.mov")
+        try Data([1]).write(to: video)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: video.path)
+        folders.remove(left)
+        #expect(exists(video))
+        folders.leftovers().forEach(folders.removeLeftover)
+        #expect(folders.leftovers().map(\.path) == [left.path])
+
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: video.path)
+        folders.leftovers().forEach(folders.removeLeftover)
+        #expect(!exists(left))
+        #expect(folders.leftovers().isEmpty)
+    }
+
+    @Test func aFolderThatCannotBeReadIsRememberedUntilItCan() throws {
+        let parent = folder.appendingPathComponent("parent")
+        let left = parent.appendingPathComponent("x")
+        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+        folders.remember(left, volume: WorkFolders.volume(of: left))
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: parent.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path) }
+        folders.leftovers().forEach(folders.removeLeftover)
+        folders.remove(left)
+        #expect(folders.leftovers().map(\.path) == [left.path])
+    }
+
     /// Whatever the defaults say.
     @Test func otherFoldersAreNotRemoved() throws {
         let other = folder.appendingPathComponent("TemporaryItems/x")
