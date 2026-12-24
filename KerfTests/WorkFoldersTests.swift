@@ -1,14 +1,17 @@
-import Foundation
+import AppKit
 import Testing
 @testable import Kerf
 
 final class WorkFoldersTests {
     let suite = "WorkFoldersTests-\(UUID().uuidString)"
     let folders: WorkFolders
+    /// As after a restart.
+    let next: WorkFolders
     let folder: URL
 
     init() throws {
         folders = WorkFolders(defaults: try #require(UserDefaults(suiteName: suite)))
+        next = WorkFolders(defaults: try #require(UserDefaults(suiteName: suite)), launch: "next")
         folder = try TestVideo.makeTemporaryFolder()
     }
 
@@ -17,6 +20,8 @@ final class WorkFoldersTests {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    private func removeLeftovers() { next.leftovers().forEach(next.removeLeftover) }
+
     private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
     @Test func aFolderLeftBehindIsRemovedWithItsContents() throws {
@@ -24,10 +29,8 @@ final class WorkFoldersTests {
         let video = left.appendingPathComponent("a.mov")
         try Data([1]).write(to: video)
 
-        // As after a restart, with other objects.
-        let next = WorkFolders(defaults: try #require(UserDefaults(suiteName: suite)))
         #expect(next.leftovers().map(\.path) == [left.path])
-        next.leftovers().forEach(next.removeLeftover)
+        removeLeftovers()
         #expect(!exists(video))
         #expect(!exists(left))
         #expect(next.leftovers().isEmpty)
@@ -37,16 +40,43 @@ final class WorkFoldersTests {
         let used = try folders.make(for: folder.appendingPathComponent("a.mov"))
         folders.remove(used)
         #expect(!exists(used))
-        #expect(folders.leftovers().isEmpty)
+        #expect(next.leftovers().isEmpty)
     }
 
     @Test func foldersInUseByAnotherCopyAreKept() throws {
         let used = try folders.make(for: folder.appendingPathComponent("a.mov"))
         defer { folders.remove(used) }
         var asked: [pid_t] = []
-        #expect(folders.leftovers { asked.append($0); return true }.isEmpty)
+        #expect(next.leftovers { asked.append($0); return true }.isEmpty)
         #expect(asked == [getpid()])
         #expect(exists(used))
+    }
+
+    /// They are looked for again whenever a disk is connected.
+    @Test func foldersOfThisLaunchAreKept() throws {
+        let used = try folders.make(for: folder.appendingPathComponent("a.mov"))
+        defer { folders.remove(used) }
+        #expect(folders.leftovers { _ in false }.isEmpty)
+        folders.removeLeftover(used)
+        #expect(exists(used))
+        #expect(next.leftovers().map(\.path) == [used.path])
+    }
+
+    @Test func aNumberThatCannotBeAProcessIsNotInUse() {
+        next.defaults.set(["process": 99_999_999_999], forKey: "exportFolder /x")
+        #expect(next.leftovers { _ in true }.map(\.path) == ["/x"])
+    }
+
+    @MainActor @Test func leftoversAreRemovedWhenADiskIsConnected() async throws {
+        let left = try folders.make(for: folder.appendingPathComponent("a.mov"))
+        let delegate = AppDelegate()
+        delegate.workFolders = next
+        let center = NotificationCenter()
+        delegate.removeLeftoversOnMount(notifiedBy: center)
+        #expect(exists(left))
+        center.post(name: NSWorkspace.didMountNotification, object: nil)
+        try await wait(for: "the leftover to be removed") { next.leftovers().isEmpty }
+        #expect(!exists(left))
     }
 
     /// The marker has to stay with it.
@@ -57,13 +87,13 @@ final class WorkFoldersTests {
         try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: video.path)
         folders.remove(left)
         #expect(exists(video))
-        folders.leftovers().forEach(folders.removeLeftover)
-        #expect(folders.leftovers().map(\.path) == [left.path])
+        removeLeftovers()
+        #expect(next.leftovers().map(\.path) == [left.path])
 
         try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: video.path)
-        folders.leftovers().forEach(folders.removeLeftover)
+        removeLeftovers()
         #expect(!exists(left))
-        #expect(folders.leftovers().isEmpty)
+        #expect(next.leftovers().isEmpty)
     }
 
     @Test func aFolderThatCannotBeReadIsRememberedUntilItCan() throws {
@@ -73,9 +103,9 @@ final class WorkFoldersTests {
         folders.remember(left, volume: WorkFolders.volume(of: left))
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: parent.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path) }
-        folders.leftovers().forEach(folders.removeLeftover)
+        removeLeftovers()
         folders.remove(left)
-        #expect(folders.leftovers().map(\.path) == [left.path])
+        #expect(next.leftovers().map(\.path) == [left.path])
     }
 
     /// Whatever the defaults say.
@@ -83,25 +113,25 @@ final class WorkFoldersTests {
         let other = folder.appendingPathComponent("TemporaryItems/x")
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         folders.remember(other, volume: WorkFolders.volume(of: other))
-        folders.leftovers().forEach(folders.removeLeftover)
+        removeLeftovers()
         #expect(exists(other))
-        #expect(folders.leftovers().isEmpty)
+        #expect(next.leftovers().isEmpty)
     }
 
     /// Or while another disk has the same name.
     @Test func aFolderOnADiskThatIsNotConnectedIsRememberedUntilItIs() {
         let missing = folder.appendingPathComponent("TemporaryItems/x")
         folders.remember(missing, volume: "another disk")
-        folders.leftovers().forEach(folders.removeLeftover)
-        #expect(folders.leftovers().map(\.path) == [missing.path])
+        removeLeftovers()
+        #expect(next.leftovers().map(\.path) == [missing.path])
     }
 
     @Test func aFolderThatIsGoneIsForgotten() {
         let gone = folder.appendingPathComponent("TemporaryItems/x")
         folders.remember(gone, volume: WorkFolders.volume(of: gone))
-        #expect(folders.leftovers().count == 1)
-        folders.leftovers().forEach(folders.removeLeftover)
-        #expect(folders.leftovers().isEmpty)
+        #expect(next.leftovers().count == 1)
+        removeLeftovers()
+        #expect(next.leftovers().isEmpty)
     }
 
     /// Runs `hdiutil`, whose disk images stand in for external disks.
@@ -110,10 +140,12 @@ final class WorkFoldersTests {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
         process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        let errors = Pipe()
+        process.standardError = errors
         try process.run()
+        let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
-        try #require(process.terminationStatus == 0)
+        try #require(process.terminationStatus == 0, "hdiutil \(arguments.joined(separator: " ")): \(message)")
     }
 
     private func makeDisk(_ name: String) throws -> URL {
@@ -148,19 +180,84 @@ final class WorkFoldersTests {
         try Data([1]).write(to: left.appendingPathComponent("a.mov"))
         try hdiutil("detach", volume.path, "-force")
 
-        folders.leftovers().forEach(folders.removeLeftover)
-        #expect(folders.leftovers().map(\.path) == [left.path])
+        removeLeftovers()
+        #expect(next.leftovers().map(\.path) == [left.path])
 
         // Another disk with the same name in the same place.
         try hdiutil("attach", other.path, "-nobrowse", "-mountpoint", volume.path)
-        folders.leftovers().forEach(folders.removeLeftover)
-        #expect(folders.leftovers().map(\.path) == [left.path])
+        removeLeftovers()
+        #expect(next.leftovers().map(\.path) == [left.path])
         try hdiutil("detach", volume.path, "-force")
 
         try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
         #expect(exists(left))
-        folders.leftovers().forEach(folders.removeLeftover)
+        removeLeftovers()
         #expect(!exists(left))
-        #expect(folders.leftovers().isEmpty)
+        #expect(next.leftovers().isEmpty)
+    }
+
+    /// As when the disk was renamed, or another one with its name was connected first.
+    @Test(arguments: [false, true])
+    func aFolderIsFoundWhereItsDiskIsNow(isPlaceTaken: Bool) throws {
+        let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
+        let disk = try makeDisk("disk")
+        defer { for url in [volume, moved] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        try Data([1]).write(to: left.appendingPathComponent("a.mov"))
+        let root = try #require(try left.resourceValues(forKeys: [.volumeURLKey]).volume).path
+        let path = String(left.path.dropFirst(root.count + 1))
+        try hdiutil("detach", volume.path, "-force")
+
+        if isPlaceTaken {
+            try hdiutil("attach", makeDisk("other").path, "-nobrowse", "-mountpoint", volume.path)
+        }
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", moved.path)
+        #expect(exists(moved.appendingPathComponent(path)))
+        removeLeftovers()
+        #expect(!exists(moved.appendingPathComponent(path)))
+        #expect(next.leftovers().isEmpty)
+    }
+
+    /// A copy made before the export has the same UUID, but not the folder.
+    @Test func aCopyOfTheDiskIsNotMistakenForIt() throws {
+        let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
+        let (copyVolume, copy) = (folder.appendingPathComponent("copy"), folder.appendingPathComponent("copy.dmg"))
+        let disk = try makeDisk("disk")
+        try FileManager.default.copyItem(at: disk, to: copy)
+        defer {
+            for url in [volume, moved, copyVolume] where exists(url) { try? hdiutil("detach", url.path, "-force") }
+        }
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        let id = WorkFolders.volume(of: left)
+        try hdiutil("detach", volume.path, "-force")
+
+        try hdiutil("attach", copy.path, "-nobrowse", "-mountpoint", copyVolume.path)
+        #expect(WorkFolders.volume(of: copyVolume) == id)
+        removeLeftovers()
+        #expect(next.leftovers().map(\.path) == [left.path])
+
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", moved.path)
+        removeLeftovers()
+        #expect(next.leftovers().isEmpty)
+    }
+
+    /// The system may give a new folder the same name as an earlier one.
+    @Test func aNewerFolderInTheSamePlaceOnARenamedDiskIsKept() throws {
+        let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
+        let disk = try makeDisk("disk")
+        defer { for url in [volume, moved] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        let root = try #require(try left.resourceValues(forKeys: [.volumeURLKey]).volume).path
+        let marker = left.appendingPathComponent(".kerf-export")
+        #expect(exists(marker))
+        try Data("newer".utf8).write(to: marker)
+        try hdiutil("detach", volume.path, "-force")
+
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", moved.path)
+        removeLeftovers()
+        #expect(exists(moved.appendingPathComponent(String(left.path.dropFirst(root.count + 1)))))
     }
 }
