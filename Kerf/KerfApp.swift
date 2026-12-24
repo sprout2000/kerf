@@ -27,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Windows that can't be closed until the export ends.
     private var heldWindows: [NSWindow] = []
     private var windowObservation: AnyCancellable?
+    private var mountObservation: AnyCancellable?
+    /// Tests replace it.
+    var workFolders = WorkFolders()
 
     /// Asks whether to stop the running export and quit. Tests replace it.
     lazy var confirmQuitWhileExporting: () -> Bool = { [unowned self] in
@@ -57,11 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var quitLimit = Duration.seconds(5)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let workFolders = WorkFolders()
-        for folder in workFolders.leftovers() {
-            // Its volume may not respond.
-            DispatchQueue(label: "WorkFolders", qos: .utility).async { workFolders.removeLeftover(folder) }
-        }
+        removeLeftovers()
+        removeLeftoversOnMount(notifiedBy: NSWorkspace.shared.notificationCenter)
 
         // Single-key shortcuts (Space, I, O, arrows …) are handled here so that
         // they work no matter which view currently has focus.
@@ -91,6 +91,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             heldWindows = isExporting ? NSApp.windows.filter(\.canBecomeMain) : []
             heldWindows.forEach { $0.styleMask.remove(.closable) }
         }
+    }
+
+    private func removeLeftovers() {
+        for folder in workFolders.leftovers() {
+            // Its volume may not respond.
+            DispatchQueue(label: "WorkFolders", qos: .utility).async { [workFolders] in
+                workFolders.removeLeftover(folder)
+            }
+        }
+    }
+
+    /// An external disk may be connected only after the launch.
+    func removeLeftoversOnMount(notifiedBy center: NotificationCenter) {
+        mountObservation = center.publisher(for: NSWorkspace.didMountNotification)
+            .sink { [weak self] _ in self?.removeLeftovers() }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
