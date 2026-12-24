@@ -34,8 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: String(localized: "Stop and Quit"))
         return alert.runModal() == .alertSecondButtonReturn
     }
-    /// Quits after `.terminateLater`. Tests replace it.
-    var quit: () -> Void = { NSApp.reply(toApplicationShouldTerminate: true) }
+    /// Quits, or stays open, after `.terminateLater`. Tests replace it.
+    var replyToQuit: (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Single-key shortcuts (Space, I, O, arrows …) are handled here so that
@@ -72,7 +72,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await model.stopExport()
             // One that fails now isn't reported: an alert could hold up a logout or shutdown.
             await model.finishSnapshots(within: .seconds(5))
-            quit()
+            // The window can be used during the wait, so another export may have started.
+            while model.isExporting {
+                guard confirmQuitWhileExporting() else { return replyToQuit(false) }
+                await model.stopExport()
+            }
+            replyToQuit(true)
         }
         return .terminateLater
     }
