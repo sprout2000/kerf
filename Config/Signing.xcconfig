@@ -1,0 +1,15 @@
+// Code signing for local builds of Kerf.
+//
+// By default, Kerf is signed to run locally, so you can build and run it
+// without an Apple Developer account.
+//
+// To sign with your own team instead, create Config/Local.xcconfig next to
+// this file (it is ignored by Git) with these two lines:
+//
+//   DEVELOPMENT_TEAM = YOUR_TEAM_ID
+//   CODE_SIGN_IDENTITY = Apple Development
+
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

@@ -3,3 +3,6 @@ xcuserdata/
 *.xcuserstate
 DerivedData/
 build/
+
+# Local signing settings (see Config/Signing.xcconfig)
+/Config/Local.xcconfig
