@@ -239,6 +239,17 @@ final class EditorModelTests {
         #expect(isApproximately(model.segments[0].start, model.duration - frame, tolerance: 0.0001))
     }
 
+    /// Rounding allows segments slightly under a frame, at the ends of the video too.
+    @Test func movingAnEdgeOfAVeryShortSegmentStaysInsideTheVideo() {
+        let short = 0.96 * frame
+        model.segments = [Segment(start: 0, end: short, colorIndex: 0),
+                          Segment(start: model.duration - short, end: model.duration, colorIndex: 1)]
+        model.moveEdge(of: model.segments[0].id, start: 1)
+        #expect(model.segments[0].start == 0)
+        model.moveEdge(of: model.segments[1].id, end: 1)
+        #expect(model.segments[1].end == model.duration)
+    }
+
     // MARK: Navigation
 
     @Test func seekingIsClampedToTheVideo() {
@@ -246,6 +257,20 @@ final class EditorModelTests {
         #expect(model.currentTime == 0)
         model.seek(to: 99)
         #expect(model.currentTime == model.duration)
+    }
+
+    @Test func seekingRightAfterOpeningIsKept() async throws {
+        await model.load(source)
+        model.seek(to: 1)
+        try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(isApproximately(model.currentTime, 1, tolerance: 0.001))
+        #expect(isApproximately(model.player.currentTime().seconds, 1, tolerance: 0.001))
+
+        // The seek counts as finished, so playback reports its time.
+        model.togglePlay()
+        try await wait(for: "playback") { model.currentTime >= 1.1 }
+        model.player.pause()
     }
 
     /// Pausing reports the time before the seek, which must not replace the new one.

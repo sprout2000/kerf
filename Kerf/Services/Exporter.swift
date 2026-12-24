@@ -189,8 +189,10 @@ enum Exporter {
             // A session cancelled around its start may end as `.failed`, not `.cancelled`.
             if session.status == .cancelled || Task.isCancelled { throw CancellationError() }
             // `supportedFileTypes` doesn't depend on the streams, so they may still not fit. Only
-            // asked after a failure, so that a wrong answer can't block an export that works.
-            if await !AVAssetExportSession.compatibility(ofExportPreset: AVAssetExportPresetPassthrough,
+            // asked after a failure, so that a wrong answer can't block an export that works, and
+            // only for the matching error, so that others, such as a full disk, are still shown.
+            if fileType != .mov, (session.error as? AVError)?.code == .operationNotSupportedForAsset,
+               await !AVAssetExportSession.compatibility(ofExportPreset: AVAssetExportPresetPassthrough,
                                                          with: asset, outputFileType: fileType) {
                 throw ExportError.unsupportedFileType(fileType)
             }
