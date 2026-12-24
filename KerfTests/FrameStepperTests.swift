@@ -222,6 +222,30 @@ final class FrameStepperEditTests {
         }
     }
 
+    /// The frame at 1 s is held until the end, which comes before the end of the track.
+    @Test func steppingBackFromTheEndOfALongerFreezeFrame() async throws {
+        let edits = [(source: range(0, 1), target: range(0, 1)), (source: range(1, 1), target: range(1, 2))]
+        let end = CMTime(value: 1990, timescale: 1000)
+        try await withStepper(edits: edits, duration: end) { stepper in
+            expectStep(stepper, from: end, by: -1, to: 1)
+            expectStep(stepper, from: end, by: -2, to: 29.0 / 30)
+            expectStep(stepper, from: seconds(1), by: 1, to: 1.99)
+            #expect(stepper.timeWithFrame(near: end) == seconds(1))
+        }
+    }
+
+    /// The last edit starts one or two ticks before the end.
+    @Test(arguments: [CMTimeValue(90_001), 90_002])
+    func steppingBackOverAnEditRightAtTheEnd(end: CMTimeValue) async throws {
+        let edits = [(source: range(0, 1), target: range(0, 1)), (source: range(1, 2), target: range(1, 2))]
+        let end = CMTime(value: end, timescale: 90_000)
+        try await withStepper(edits: edits, duration: end) { stepper in
+            // Whether or not the edit's only frame counts, stepping doesn't get stuck on it.
+            let times = (1...4).map { stepper.time(from: end, by: -$0).seconds }
+            #expect(zip(times, times.dropFirst()).allSatisfy { $0 - $1 > 0.03 }, "\(times)")
+        }
+    }
+
     /// The edit starts 0.1 s before the first frame.
     @Test func theFirstFrameAfterTheStartIsNotSkipped() async throws {
         let edits = [(source: range(-0.1, 1), target: range(0, 1.1))]
