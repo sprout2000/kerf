@@ -351,6 +351,48 @@ final class EditorModelTests {
         #expect(model.selectedSegmentID == model.segments[0].id)
     }
 
+    @Test func deletingAnotherSegmentKeepsTheSelection() throws {
+        for time in [1.0, 1.5] {
+            model.seek(to: time)
+            model.splitSelectedSegment()
+        }
+        let ids = model.segments.map(\.id)
+        try #require(ids.count == 3)
+        model.selectSegment(ids[0], seek: false)
+
+        model.deleteSegment(ids[1])
+        #expect(model.segments.map(\.id) == [ids[0], ids[2]])
+        #expect(model.selectedSegmentID == ids[0])
+    }
+
+    /// The list's context menu can stay open while another video replaces the segments.
+    @Test func actionsOnASegmentThatIsGoneLeaveTheOthersAlone() async throws {
+        let old = try #require(model.selectedSegmentID)
+        await model.load(source)
+        let segments = model.segments
+        let selected = try #require(model.selectedSegmentID)
+        try #require(selected != old)
+        model.seek(to: 0.5)
+
+        model.jumpToEnd(of: old)
+        model.deleteSegment(old)
+        #expect(model.currentTime == 0.5)
+        #expect(model.segments == segments)
+        #expect(model.selectedSegmentID == selected)
+    }
+
+    @Test func jumpingToTheEndOfASegmentSelectsIt() {
+        model.seek(to: 1.0)
+        model.splitSelectedSegment()
+        let first = model.segments[0].id
+        #expect(model.selectedSegmentID != first)
+
+        model.seek(to: 0)
+        model.jumpToEnd(of: first)
+        #expect(model.selectedSegmentID == first)
+        #expect(model.currentTime == 1.0)
+    }
+
     @Test func deletingTheLastSegmentClearsSelectionAndDisablesExport() {
         model.deleteSelectedSegment()
         #expect(model.segments.isEmpty)
