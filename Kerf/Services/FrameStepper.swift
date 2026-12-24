@@ -23,6 +23,14 @@ struct FrameStepper {
         self.tolerance = CMTime(value: 1, timescale: timescale)
     }
 
+    /// Frame starts read from the asset, moved off the frame before if they were rounded down.
+    func undoingRounding(of times: [CMTime]) -> [CMTime] {
+        guard edits.contains(where: { $0.source.duration != $0.target.duration }) else { return times }
+        return times.map { time in
+            edits.last { $0.target.containsTime(time) }.map { undoingRounding(of: time, in: $0) } ?? time
+        }
+    }
+
     /// The exact start of the frame that starts at `time`, give or take rounding, if one does.
     func frameStart(at time: CMTime) -> CMTime? {
         let shown = time + tolerance
@@ -104,6 +112,15 @@ struct FrameStepper {
 
     /// An edit may start in the middle of a frame, which is then shown from the edit's start.
     private func timelineTime(_ mediaTime: CMTime, in edit: CMTimeMapping) -> CMTime {
-        CMTimeMapTimeFromRangeToRange(max(mediaTime, edit.source.start), fromRange: edit.source, toRange: edit.target)
+        let time = CMTimeMapTimeFromRangeToRange(max(mediaTime, edit.source.start),
+                                                 fromRange: edit.source, toRange: edit.target)
+        return undoingRounding(of: time, in: edit)
+    }
+
+    /// At a changed speed, frame starts on the timeline may be rounded down, to just before the
+    /// frame. This moves them on by less than the tolerance.
+    private func undoingRounding(of time: CMTime, in edit: CMTimeMapping) -> CMTime {
+        guard edit.source.duration != edit.target.duration, time > edit.target.start else { return time }
+        return time + CMTimeMultiplyByRatio(tolerance, multiplier: 1, divisor: 4)
     }
 }

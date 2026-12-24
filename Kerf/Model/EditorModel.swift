@@ -242,7 +242,7 @@ final class EditorModel: ObservableObject {
             do {
                 let found = try await scanForKeyframes(asset, track)
                 guard !Task.isCancelled, asset === self.asset else { return }
-                keyframeTimes = found
+                keyframeTimes = frameStepper?.undoingRounding(of: found) ?? found
             } catch {
                 // Editing still works without keyframes; see `areKeyframesUnavailable`.
             }
@@ -434,9 +434,10 @@ final class EditorModel: ObservableObject {
     func addSegment() {
         guard hasVideo else { return }
         let start = playheadTime
-        guard isLongEnough(from: start, to: duration) else { beep(); return }
-        let nextStart = segments.map(\.start).sorted().first { isLongEnough(from: start, to: $0) }
-        addSegment(start: start, end: nextStart ?? duration)
+        // Up to the next segment. If that's too close, going on past it would cover it.
+        let end = segments.map(\.start).filter { $0 > start + 1 / Double(timescale) }.min() ?? duration
+        guard isLongEnough(from: start, to: end) else { beep(); return }
+        addSegment(start: start, end: end)
     }
 
     func setStart() {
