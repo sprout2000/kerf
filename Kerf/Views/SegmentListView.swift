@@ -15,11 +15,14 @@ struct SegmentListView: View {
                     .font(.headline)
                 Spacer()
                 Button { model.addSegment() } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("New segment at playhead")
                     .help("New segment at playhead (N)")
                 Button { model.splitSelectedSegment() } label: { Image(systemName: "scissors") }
+                    .accessibilityLabel("Split segment at playhead")
                     .help("Split segment at playhead (S)")
                     .disabled(model.selectedSegment == nil)
                 Button { model.deleteSelectedSegment() } label: { Image(systemName: "minus") }
+                    .accessibilityLabel("Delete segment")
                     .help("Delete segment (⌫)")
                     .disabled(model.selectedSegment == nil)
             }
