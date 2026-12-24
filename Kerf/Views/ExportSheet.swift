@@ -121,8 +121,7 @@ struct ExportSheet: View {
     }
 
     private var keptPartsWarning: String? {
-        // `spoken` would show anything less as 0 seconds.
-        guard let kept = merge?.keptBetweenSegments, kept >= 0.0005 else { return nil }
+        guard let kept = merge?.keptBetweenSegments, kept > TimeFormat.shortestSpoken else { return nil }
         return String(localized: "A keyframe cut can't leave out everything between the segments: \(TimeFormat.spoken(kept)) in total will still play. A precise cut hides it.")
     }
 

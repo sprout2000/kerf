@@ -39,6 +39,9 @@ enum TimeFormat {
             .locale(locale))
     }
 
+    /// `spoken` rounds anything less to 0 seconds.
+    static let shortestSpoken = 0.0005
+
     /// File-name friendly variant: `HH.MM.SS.mmm`
     static func fileStamp(_ seconds: Double) -> String {
         string(seconds).replacingOccurrences(of: ":", with: ".")
