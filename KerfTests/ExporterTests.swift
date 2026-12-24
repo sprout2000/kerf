@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Foundation
+import os
 import Testing
 @testable import Kerf
 
@@ -411,6 +412,35 @@ final class ExporterExportTests {
         }
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(!FileManager.default.fileExists(atPath: output.path))
+    }
+
+    @Test func cancellingBeforeTheFileIsInPlaceLeavesNothing() async throws {
+        let output = folder.appendingPathComponent("cancelled.mov")
+        let asset = AVURLAsset(url: source)
+        let recorder = ProgressRecorder()
+        let task = Task {
+            try await Exporter.export(asset: asset, timeRange: nil, to: output, fileType: .mov) {
+                recorder.record($0)
+            } finish: { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(recorder.last != 1)
+    }
+
+    @Test func theWorkFolderIsRemovedAfterASuccessfulExport() async throws {
+        let made = OSAllocatedUnfairLock<URL?>(initialState: nil)
+        try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil,
+                                  to: folder.appendingPathComponent("a.mov"), fileType: .mov,
+                                  makeWorkFolder: { url in
+            let workFolder = try WorkFolders().make(for: url)
+            made.withLock { $0 = workFolder }
+            return workFolder
+        }) { _ in }
+        let workFolder = try #require(made.withLock { $0 })
+        try await wait(for: "removal") { !FileManager.default.fileExists(atPath: workFolder.path) }
     }
 
     /// Another app may take the name while the export runs.
