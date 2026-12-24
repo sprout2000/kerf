@@ -740,6 +740,10 @@ final class EditorModel: ObservableObject {
     func presentExportSheet() {
         // A minimized window would show the sheet only once it is restored.
         NSApp.windows.filter(\.isMiniaturized).forEach { $0.deminiaturize(nil) }
+        // Such as an alert. The options might never be shown, but everything would wait for them.
+        guard !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { beep(); return }
+        // It couldn't be stopped behind the sheet.
+        player.pause()
         isExportSheetPresented = true
     }
 

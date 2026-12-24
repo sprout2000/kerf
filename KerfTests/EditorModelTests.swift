@@ -1163,6 +1163,33 @@ final class EditorModelTests {
         #expect(model.open(source))
     }
 
+    @Test func theExportOptionsPausePlayback() {
+        model.togglePlay()
+        #expect(model.player.timeControlStatus != .paused)
+        model.presentExportSheet()
+        #expect(model.player.timeControlStatus == .paused)
+    }
+
+    @Test func theExportOptionsAreNotOpenedOverAnAlert() {
+        func makeWindow() -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                                  styleMask: .titled, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        let window = makeWindow(), alert = makeWindow()
+        window.orderFront(nil)
+        defer { window.close() }
+        window.beginSheet(alert)
+        model.presentExportSheet()
+        #expect(!model.isExportSheetPresented)
+        #expect(beepCount == 1)
+
+        window.endSheet(alert)
+        model.presentExportSheet()
+        #expect(model.isExportSheetPresented)
+    }
+
     /// The options were opened for the previous video.
     @Test func aPendingLoadClosesTheExportOptions() async throws {
         let other = try await TestVideo.make(seconds: 1)

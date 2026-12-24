@@ -11,7 +11,8 @@ struct ContentView: View {
             } else {
                 EditorView()
                     // The progress view only keeps the pointer out, not the keyboard or VoiceOver.
-                    .disabled(model.isExporting)
+                    // The export's options don't end a drag that began before.
+                    .disabled(!model.canOpen)
             }
         }
         .frame(minWidth: EditorView.minimumWidth, minHeight: 600)
