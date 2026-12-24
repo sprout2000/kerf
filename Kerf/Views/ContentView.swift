@@ -96,6 +96,8 @@ struct WelcomeView: View {
 }
 
 struct EditorView: View {
+    @EnvironmentObject private var model: EditorModel
+
     /// Fits the control bar without its button titles.
     static let minimumWidth: CGFloat = 960
     static let sidebarWidth: CGFloat = 300
@@ -109,7 +111,7 @@ struct EditorView: View {
                     // Not under the title bar, which would look gray there.
                     .background(.black, ignoresSafeAreaEdges: [])
                 Divider()
-                CutTimeline()
+                CutTimeline(playhead: model.playhead)
                     .padding(.horizontal, 8)
                     .padding(.top, 8)
                 ControlBar()

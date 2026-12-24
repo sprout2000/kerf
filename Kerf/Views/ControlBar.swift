@@ -16,7 +16,7 @@ struct ControlBar: View {
         HStack(spacing: 16) {
             // Time
             VStack(alignment: .leading, spacing: 2) {
-                Text(TimeFormat.string(model.currentTime))
+                CurrentTimeLabel(playhead: model.playhead)
                     .font(.system(.title3, design: .monospaced).weight(.medium))
                 Text("/ " + TimeFormat.string(model.duration))
                     .font(.system(.caption, design: .monospaced))
@@ -84,6 +84,20 @@ struct ControlBar: View {
         }
         .buttonStyle(.borderless)
         .help(help)
+    }
+}
+
+/// Its size never depends on the time. If it did, each new time would measure the whole window
+/// again, which takes most of the CPU time during playback.
+private struct CurrentTimeLabel: View {
+    @ObservedObject var playhead: Playhead
+
+    var body: some View {
+        Text(TimeFormat.string(0))
+            .hidden()
+            .overlay(alignment: .topLeading) {
+                Text(TimeFormat.string(playhead.time)).fixedSize()
+            }
     }
 }
 
