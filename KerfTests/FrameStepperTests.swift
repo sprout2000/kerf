@@ -254,6 +254,7 @@ final class FrameStepperEditTests {
             expectStep(stepper, from: .zero, by: 2, to: 0.1 + 1.0 / 30)
             expectStep(stepper, from: seconds(0.05), by: 1, to: 0.1)
             expectStep(stepper, from: seconds(0.1), by: -1, to: 0)
+            #expect(stepper.firstFrame == seconds(0.1))
         }
     }
 

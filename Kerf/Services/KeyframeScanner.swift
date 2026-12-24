@@ -3,6 +3,8 @@ import AVFoundation
 /// Finds the presentation times of all sync samples (keyframes) in a video track
 /// by reading the compressed samples without decoding them.
 ///
+/// Finds none if an edit list hides them all, as in a short precise cut.
+///
 /// Times are on the asset's timeline, with edit lists applied, and are kept as `CMTime`:
 /// rounding one to just before its keyframe would pull the previous GOP into an export.
 enum KeyframeScanner {
@@ -12,7 +14,7 @@ enum KeyframeScanner {
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
-            guard reader.canAdd(output) else { return [] }
+            guard reader.canAdd(output) else { throw CocoaError(.fileReadUnknown) }
             reader.add(output)
             guard reader.startReading() else {
                 throw reader.error ?? CocoaError(.fileReadUnknown)

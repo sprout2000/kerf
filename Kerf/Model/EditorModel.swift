@@ -42,9 +42,8 @@ final class EditorModel: ObservableObject {
     }
     private(set) var keyframes: [Double] = []
     @Published private(set) var isScanningKeyframes = false
-    /// Every video has keyframes, so finding none means the scan failed. Keyframe cuts then
-    /// start exactly where marked.
-    var areKeyframesUnavailable: Bool { !isScanningKeyframes && keyframes.isEmpty }
+    /// The scan failed. Keyframe cuts then start exactly where marked.
+    @Published private(set) var areKeyframesUnavailable = false
     private var assetDuration = CMTime.zero
     /// A multiple of the video track's timescale, so frame times convert without rounding.
     private var timescale: CMTimeScale = 90_000
@@ -200,6 +199,7 @@ final class EditorModel: ObservableObject {
             self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
             self.keyframeTimes = []
             self.isScanningKeyframes = false
+            self.areKeyframesUnavailable = false
             self.pendingSeek = nil
             self.currentTime = 0
             self.nextColorIndex = 0
@@ -254,7 +254,8 @@ final class EditorModel: ObservableObject {
                 guard !Task.isCancelled, asset === self.asset else { return }
                 keyframeTimes = frameStepper?.undoingRounding(of: found) ?? found
             } catch {
-                // Editing still works without keyframes; see `areKeyframesUnavailable`.
+                // Editing still works without keyframes.
+                if asset === self.asset { areKeyframesUnavailable = true }
             }
             if asset === self.asset { isScanningKeyframes = false }
         }
@@ -621,11 +622,23 @@ final class EditorModel: ObservableObject {
 
     func exportRange(for segment: Segment, cutMode: CutMode) -> CMTimeRange {
         var start = mediaTime(segment.start)
-        if cutMode == .keyframe {
-            let next = keyframeIndex(from: (segment.start + 0.0005).nextUp)
-            if next > 0 { start = keyframeTimes[next - 1] }
-        }
+        if cutMode == .keyframe, let keyframe = keyframe(for: segment) { start = keyframe }
         return CMTimeRange(start: start, end: mediaTime(segment.end))
+    }
+
+    /// Where a keyframe cut of `segment` starts, or nil if there's no keyframe before it.
+    private func keyframe(for segment: Segment) -> CMTime? {
+        let next = keyframeIndex(from: (segment.start + 0.0005).nextUp)
+        return next > 0 ? keyframeTimes[next - 1] : nil
+    }
+
+    /// Whether a keyframe cut would start some segments in the middle of a GOP, because an edit list
+    /// hides the keyframe that their first frame needs. Precise cuts make such videos.
+    var hasSegmentsWithoutKeyframe: Bool {
+        guard !isScanningKeyframes, !areKeyframesUnavailable, let firstFrame = frameStepper?.firstFrame else { return false }
+        // Where the video track starts late, a segment may well start before the first keyframe.
+        if let first = keyframeTimes.first, first <= firstFrame + CMTime(value: 1, timescale: timescale) { return false }
+        return enabledSegments.contains { keyframe(for: $0) == nil }
     }
 
     /// The ranges to join for a merged export of `segments`, which must be sorted by start.
