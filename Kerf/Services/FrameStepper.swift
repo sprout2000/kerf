@@ -23,24 +23,18 @@ struct FrameStepper {
         self.tolerance = CMTime(value: 1, timescale: timescale)
     }
 
-    /// A timescale that expresses every frame's start exactly. Edits start on the movie's time grid,
-    /// which can shift frames off the track's own.
-    static func timescale(trackScale: CMTimeScale, segments: [AVAssetTrackSegment]) -> CMTimeScale {
-        guard trackScale > 0 else { return 90_000 }
-        let edits = segments.filter { !$0.isEmpty }.map(\.timeMapping)
-        var common = Int64(trackScale)
-        for start in edits.flatMap({ [$0.target.start, $0.source.start] }) where start.isNumeric && start.value != 0 {
-            var (a, b) = (common, Int64(start.timescale))
-            while b != 0 { (a, b) = (b, a % b) }
-            common *= Int64(start.timescale) / a
-            // Too fine to be worth it. Off the track's grid, times are then rounded.
-            if common > 1_000_000 { common = Int64(trackScale); break }
-        }
-        return CMTimeScale(common * max(1, 90_000 / common))
+    /// The exact start of the frame that starts at `time`, give or take rounding, if one does.
+    func frameStart(at time: CMTime) -> CMTime? {
+        let shown = time + tolerance
+        guard let edit = edits.last(where: { $0.target.containsTime(shown) }) else { return nil }
+        let mediaTime = CMTimeMapTimeFromRangeToRange(shown, fromRange: edit.target, toRange: edit.source)
+        guard let cursor = track.makeSampleCursor(presentationTimeStamp: mediaTime) else { return nil }
+        let start = timelineTime(cursor.presentationTimeStamp, in: edit)
+        return CMTimeAbsoluteValue(start - time) <= tolerance ? start : nil
     }
 
-    /// `time`, or if there's no frame then, the last one before it. That happens where the audio is
-    /// longer than the video. Before the first frame, it's that one.
+    /// `time` if the video has a frame then. Otherwise the start of the last frame before it, or of
+    /// the first frame if there's none before. Audio that outlasts the video leaves such gaps.
     func timeWithFrame(near time: CMTime) -> CMTime {
         if edits.contains(where: { $0.target.containsTime(time) }) { return time }
         guard let edit = edits.last(where: { $0.target.end <= time }) else {
