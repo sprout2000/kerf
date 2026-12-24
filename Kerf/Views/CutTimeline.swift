@@ -4,6 +4,7 @@ import SwiftUI
 /// Click/drag to scrub, drag the handles of the selected segment to trim it.
 struct CutTimeline: View {
     @EnvironmentObject private var model: EditorModel
+    @ObservedObject var playhead: Playhead
     /// Resets on its own when the gesture ends or is cancelled.
     @GestureState private var drag: DragKind?
     /// The segment to select if the gesture ends as a click. Cleared once it's a drag, and kept
@@ -62,7 +63,7 @@ struct CutTimeline: View {
             let segments = model.segments
             let selectedID = model.selectedSegmentID
             let keyframes = model.keyframes
-            let current = model.currentTime
+            let current = playhead.time
 
             Canvas { ctx, size in
                 guard duration > 0 else { return }
@@ -137,15 +138,15 @@ struct CutTimeline: View {
     /// Stands in for the drawing, which VoiceOver can't see into. Never shown.
     private func accessibilityElements(in size: CGSize) -> some View {
         // Whole seconds during playback, so VoiceOver doesn't talk over the video all the time.
-        let playhead = model.isPlaying ? model.currentTime.rounded(.down) : model.currentTime
+        let time = model.isPlaying ? playhead.time.rounded(.down) : playhead.time
         return ZStack(alignment: .topLeading) {
             if model.duration > 0 {
                 // On the ruler, so it doesn't overlap the segments.
-                Slider(value: Binding(get: { playhead }, set: { model.scrub(to: $0) }),
+                Slider(value: Binding(get: { time }, set: { model.scrub(to: $0) }),
                        in: 0...model.duration)
                     .frame(width: size.width, height: Self.bandTop)
                     .accessibilityLabel("Playhead")
-                    .accessibilityValue(TimeFormat.spoken(playhead))
+                    .accessibilityValue(TimeFormat.spoken(time))
                     .accessibilityAddTraits(.updatesFrequently)
                     // The slider's own steps are a tenth of the video.
                     .accessibilityAdjustableAction { direction in
