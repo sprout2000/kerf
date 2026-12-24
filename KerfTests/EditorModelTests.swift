@@ -60,16 +60,20 @@ final class EditorModelTests {
     func theTimecodeNoteMatchesTheExport(mode: ExportMode, container: ContainerFormat) async throws {
         let rich = try await TestVideo.make(seconds: 2, withTimecode: true)
         defer { try? FileManager.default.removeItem(at: rich) }
-        await model.load(rich)
 
         for hasGap in [false, true] {
+            await model.load(rich)
             model.seek(to: 1)
             model.splitSelectedSegment()
             try #require(model.segments.count == 2)
             if hasGap { model.moveEdge(of: model.segments[1].id, start: 1.5) }
 
             let loss = model.timecodeLoss(mode: mode, container: container, cutMode: .precise)
-            #expect(loss == (mode == .merge && hasGap ? .gaps : container == .mp4 ? .format : nil))
+            if mode == .merge, hasGap {
+                #expect(loss == .gaps)
+            } else {
+                #expect(loss == (container == .mp4 ? .format : nil))
+            }
 
             let folder = try TestVideo.makeTemporaryFolder()
             defer { try? FileManager.default.removeItem(at: folder) }
@@ -81,7 +85,6 @@ final class EditorModelTests {
                 let timecodes = try await AVURLAsset(url: url).loadTracks(withMediaType: .timecode)
                 #expect(timecodes.isEmpty == (loss != nil))
             }
-            await model.load(rich)
         }
     }
 

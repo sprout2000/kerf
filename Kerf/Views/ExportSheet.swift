@@ -34,12 +34,7 @@ struct ExportSheet: View {
                         Text("MPEG-4 (.mp4)").tag(ContainerFormat.mp4)
                     }
                 } footer: {
-                    if let timecodeNote {
-                        Text(timecodeNote)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    if let timecodeNote { footnote(timecodeNote) }
                 }
 
                 Section {
@@ -49,10 +44,7 @@ struct ExportSheet: View {
                     }
                     .pickerStyle(.radioGroup)
                 } footer: {
-                    Text(cutModeDescription)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    footnote(cutModeDescription)
                 }
 
                 Section {
@@ -87,6 +79,13 @@ struct ExportSheet: View {
             .padding(20)
         }
         .frame(width: 520)
+    }
+
+    private func footnote(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var timecodeNote: String? {
