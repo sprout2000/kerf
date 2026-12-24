@@ -1123,6 +1123,11 @@ final class EditorModelTests {
         model.export(with: ExportOptions(mode: mode, container: .mov, cutMode: .precise, folder: folder))
     }
 
+    private func stopExport(of model: EditorModel) async throws {
+        model.cancelExport()
+        try await wait(for: "stop") { !model.isExporting }
+    }
+
     /// Exports two segments, running `action` just before the second one starts.
     private func exportTwoSegments(to folder: URL, beforeSecond action: @escaping () -> Void) async throws {
         model.seek(to: 1)
@@ -1147,7 +1152,7 @@ final class EditorModelTests {
         #expect(!model.open(source))
         #expect(beepCount == 1)
 
-        await model.stopExport()
+        try await stopExport(of: model)
         #expect(model.open(source))
     }
 
@@ -1228,7 +1233,7 @@ final class EditorModelTests {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         startExport(of: model, to: folder)
-        await model.stopExport()
+        try await stopExport(of: model)
         #expect(!model.isExporting)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
         #expect(model.errorMessage == nil)
@@ -1280,8 +1285,7 @@ final class EditorModelTests {
         startExport(of: model, to: folder, mode: mode)
         try await wait(for: "lookup") { volume.wasAsked }
 
-        model.cancelExport()
-        try await wait(for: "cancel") { !model.isExporting }
+        try await stopExport(of: model)
         #expect(!volume.hasAnswered)
         #expect(model.exportResult == nil)
         #expect(model.errorMessage == nil)
@@ -1307,7 +1311,7 @@ final class EditorModelTests {
         #expect(model.canEdit)
         startExport(of: model, to: folder)
         #expect(!model.canEdit)
-        await model.stopExport()
+        try await stopExport(of: model)
         #expect(model.canEdit)
     }
 
@@ -1337,7 +1341,7 @@ final class EditorModelTests {
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateCancel)
         #expect(asked == 1)
         #expect(delegate.model.isExporting)
-        await delegate.model.stopExport()
+        try await stopExport(of: delegate.model)
     }
 
     @Test func quittingWaitsForASnapshot() async throws {
@@ -1348,7 +1352,7 @@ final class EditorModelTests {
         await delegate.model.load(source)
         delegate.confirmQuitWhileExporting = { Issue.record("Asked without an export"); return false }
         var wasSaved: Bool?
-        delegate.replyToQuit = { _ in wasSaved = FileManager.default.fileExists(atPath: output.path) }
+        delegate.quit = { wasSaved = FileManager.default.fileExists(atPath: output.path) }
 
         delegate.model.saveSnapshot(of: try #require(delegate.model.asset), at: .zero, to: output)
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateLater)
@@ -1358,36 +1362,31 @@ final class EditorModelTests {
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
     }
 
-    @Test(arguments: [false, true])
-    func quittingAsksAboutAnExportStartedWhileItWaits(stop: Bool) async throws {
-        let folder = try TestVideo.makeTemporaryFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let snapshotVolume = StuckVolume(), exportVolume = StuckVolume()
-        defer { snapshotVolume.release(); exportVolume.release() }
+    /// Quitting wouldn't wait for it.
+    @Test func nothingNewCanBeStartedWhileQuitting() async throws {
+        let volume = StuckVolume()
+        defer { volume.release() }
         let delegate = AppDelegate()
         let model = delegate.model
+        model.beep = {}
         await model.load(source)
-        model.writeSnapshot = { _, _ in snapshotVolume.block() }
-        model.findUniqueURL = { folder, _, _, _ in
-            exportVolume.block()
-            return folder.appendingPathComponent("cut.mov")
-        }
-        var asked = 0
-        delegate.confirmQuitWhileExporting = { asked += 1; return stop }
-        var reply: Bool?
-        delegate.replyToQuit = { reply = $0 }
+        model.writeSnapshot = { _, _ in volume.block() }
+        var hasQuit = false
+        delegate.quit = { hasQuit = true }
+        model.presentExportSheet()
 
         model.saveSnapshot(of: try #require(model.asset), at: .zero, to: URL(fileURLWithPath: "/frame.png"))
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateLater)
-        try await wait(for: "write") { snapshotVolume.wasAsked }
-        startExport(of: model, to: folder)
-        #expect(asked == 0)
-        snapshotVolume.release()
-        try await wait(for: "reply") { reply != nil }
-        #expect(reply == stop)
-        #expect(asked == 1)
-        #expect(model.isExporting == !stop)
-        await model.stopExport()
+        try await wait(for: "write") { volume.wasAsked }
+        #expect(!hasQuit)
+        #expect(!model.isExportSheetPresented)
+        #expect(!model.canEdit)
+        #expect(!model.canExport)
+        #expect(!model.canSaveSnapshot)
+        #expect(!model.open(source))
+
+        volume.release()
+        try await wait(for: "quit") { hasQuit }
     }
 
     @Test func aSnapshotThatIsStuckDoesNotPreventQuitting() async throws {
@@ -1397,9 +1396,27 @@ final class EditorModelTests {
         model.saveSnapshot(of: try #require(model.asset), at: .zero, to: URL(fileURLWithPath: "/frame.png"))
         try await wait(for: "write") { volume.wasAsked }
 
-        await model.finishSnapshots(within: .milliseconds(100))
+        await model.finishForQuitting(within: .milliseconds(100))
         #expect(!volume.hasAnswered)
         #expect(model.isSavingSnapshots)
+    }
+
+    /// With no time to stop, the export is still running, as on a volume that doesn't respond.
+    @Test func anExportThatDoesNotStopDoesNotPreventQuitting() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let delegate = AppDelegate()
+        await delegate.model.load(source)
+        delegate.confirmQuitWhileExporting = { true }
+        delegate.quitLimit = .zero
+        var wasExporting: Bool?
+        delegate.quit = { wasExporting = delegate.model.isExporting }
+
+        startExport(of: delegate.model, to: folder)
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateLater)
+        try await wait(for: "quit") { wasExporting != nil }
+        #expect(wasExporting == true)
+        try await stopExport(of: delegate.model)
     }
 
     // MARK: Keyboard

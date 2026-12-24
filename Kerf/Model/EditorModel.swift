@@ -82,6 +82,8 @@ final class EditorModel: ObservableObject {
     /// Files saved before an export failed, offered along with `errorMessage`.
     @Published private(set) var exportedBeforeError: [URL] = []
     @Published private(set) var isExporting = false
+    /// Nothing new can be started then, as quitting wouldn't wait for it.
+    @Published private(set) var isQuitting = false
     @Published private(set) var exportProgress: Double = 0
     @Published private(set) var exportStatus: String = ""
     @Published var exportResult: ExportResult?
@@ -119,10 +121,11 @@ final class EditorModel: ObservableObject {
         segments.filter { $0.isEnabled && $0.duration > 0 }.sorted { $0.start < $1.start }
     }
     /// Opening, playback and edits wait while an export's options or progress cover the window:
-    /// what is exported must not change unseen.
-    var canOpen: Bool { !isExporting && !isExportSheetPresented }
+    /// what is exported must not change unseen. Nor can anything be started while quitting.
+    var canOpen: Bool { !isExporting && !isExportSheetPresented && !isQuitting }
     var canEdit: Bool { hasVideo && canOpen }
     var canExport: Bool { canEdit && !enabledSegments.isEmpty }
+    var canSaveSnapshot: Bool { hasVideo && !isQuitting }
     var selectedIndex: Int? { segments.firstIndex { $0.id == selectedSegmentID } }
     var selectedSegment: Segment? { selectedIndex.map { segments[$0] } }
     func segment(_ id: Segment.ID) -> Segment? { segments.first { $0.id == id } }
@@ -609,7 +612,7 @@ final class EditorModel: ObservableObject {
     // MARK: - Snapshot
 
     func saveSnapshot() {
-        guard let asset, let url else { return }
+        guard canSaveSnapshot, let asset, let url else { return }
         player.pause()
         let time = snapshotTime
         let panel = NSSavePanel()
@@ -634,14 +637,6 @@ final class EditorModel: ObservableObject {
         }
         snapshotTasks[output] = task
         return task
-    }
-
-    /// Waits until all snapshots are saved, but no longer than `limit`: their volume may not respond.
-    func finishSnapshots(within limit: Duration) async {
-        let deadline = ContinuousClock.now + limit
-        while isSavingSnapshots, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(50))
-        }
     }
 
     /// Waits for `previous`, which saves an older frame in the same file, so that it can't replace this one.
@@ -815,10 +810,17 @@ final class EditorModel: ObservableObject {
         exportTask?.cancel()
     }
 
-    /// Cancels the export and waits until its unfinished file is cleaned up.
-    func stopExport() async {
+    /// Cancels the export and waits until its unfinished file is cleaned up and all snapshots are
+    /// saved, but no longer than `limit`: their volumes may not respond.
+    func finishForQuitting(within limit: Duration) async {
+        isQuitting = true
+        // Its Export button would still start one.
+        isExportSheetPresented = false
         cancelExport()
-        await exportTask?.value
+        let deadline = ContinuousClock.now + limit
+        while isExporting || isSavingSnapshots, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     func reveal(_ urls: [URL]) {

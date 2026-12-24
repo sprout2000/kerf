@@ -34,8 +34,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: String(localized: "Stop and Quit"))
         return alert.runModal() == .alertSecondButtonReturn
     }
-    /// Quits, or stays open, after `.terminateLater`. Tests replace it.
-    var replyToQuit: (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
+    /// Quits after `.terminateLater`. Tests replace it.
+    var quit: () -> Void = { NSApp.reply(toApplicationShouldTerminate: true) }
+    /// How long quitting waits for a volume that may not respond.
+    var quitLimit = Duration.seconds(5)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Single-key shortcuts (Space, I, O, arrows …) are handled here so that
@@ -69,15 +71,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard model.isExporting || model.isSavingSnapshots else { return .terminateNow }
         if model.isExporting, !confirmQuitWhileExporting() { return .terminateCancel }
         Task {
-            await model.stopExport()
-            // One that fails now isn't reported: an alert could hold up a logout or shutdown.
-            await model.finishSnapshots(within: .seconds(5))
-            // The window can be used during the wait, so another export may have started.
-            while model.isExporting {
-                guard confirmQuitWhileExporting() else { return replyToQuit(false) }
-                await model.stopExport()
-            }
-            replyToQuit(true)
+            // A snapshot that fails now isn't reported: an alert could hold up a logout or shutdown.
+            await model.finishForQuitting(within: quitLimit)
+            quit()
         }
         return .terminateLater
     }
@@ -110,7 +106,7 @@ struct KerfCommands: Commands {
                 .disabled(!model.canExport)
             Button("Save Snapshot…") { model.saveSnapshot() }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(!model.hasVideo)
+                .disabled(!model.canSaveSnapshot)
         }
         CommandMenu("Playback") {
             Group {
