@@ -1538,6 +1538,9 @@ final class EditorModelTests {
         model.dismissError()
         #expect(model.errorMessage?.contains(damaged.lastPathComponent) == true)
         #expect(model.exportedBeforeError.isEmpty)
+        // Its alert would get in the way.
+        model.presentExportSheet()
+        #expect(!model.isExportSheetPresented)
         model.dismissError()
         #expect(model.errorMessage == nil)
         #expect(model.exportedBeforeError.isEmpty)

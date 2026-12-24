@@ -48,7 +48,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, self.shouldHandle(event) else { return event }
             if self.model.handleKey(event) { return nil }
             // The video has its own keys, such as Space, which must not work behind an export.
-            if !self.model.canEdit, Self.isForPlayer(event, focus: event.window?.firstResponder) { return nil }
+            if !self.model.canEdit, Self.isForPlayer(event, focus: event.window?.firstResponder) {
+                // Some menu shortcuts have no Command key, such as Globe-F for full screen.
+                _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
+                return nil
+            }
             return event
         }
         // Closing the window quits the app. Keep it open during an export, so the progress and
