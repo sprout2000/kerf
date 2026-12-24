@@ -1151,6 +1151,32 @@ final class EditorModelTests {
         #expect(model.open(source))
     }
 
+    @Test func nothingChangesBehindTheExportOptions() async throws {
+        model.presentExportSheet()
+        #expect(!model.canEdit)
+        #expect(!model.handleKey(try #require(keyEvent("i", keyCode: 34))))
+        #expect(!model.open(source))
+        #expect(beepCount == 1)
+        // The export starts from there.
+        #expect(model.canExport)
+
+        model.isExportSheetPresented = false
+        #expect(model.canEdit)
+        #expect(model.open(source))
+    }
+
+    /// The options were opened for the previous video.
+    @Test func aPendingLoadClosesTheExportOptions() async throws {
+        let other = try await TestVideo.make(seconds: 1)
+        defer { try? FileManager.default.removeItem(at: other) }
+        let loading = Task { await model.load(other) }
+        await Task.yield()
+        model.presentExportSheet()
+        await loading.value
+        #expect(model.url == other)
+        #expect(!model.isExportSheetPresented)
+    }
+
     /// The open passed its check before the export began, but its load finishes during it.
     @Test func aPendingLoadDoesNotInterruptAnExport() async throws {
         let other = try await TestVideo.make(seconds: 1)
