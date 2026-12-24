@@ -60,11 +60,8 @@ final class EditorModel: ObservableObject {
 
     // MARK: Playback
     let playhead = Playhead()
-    /// Views must observe `playhead` instead: the model doesn't announce this.
-    private(set) var currentTime: Double {
-        get { playhead.time }
-        set { playhead.time = newValue }
-    }
+    /// The model doesn't announce its changes: views observe `playhead`.
+    var currentTime: Double { playhead.time }
     @Published private(set) var isPlaying = false
     /// The running seek, until it finishes. The player still reports older times meanwhile.
     /// `time` is where to end up; newer seeks move it on meanwhile.
@@ -117,7 +114,7 @@ final class EditorModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, self.pendingSeek == nil else { return }
                 let seconds = time.seconds
-                if seconds.isFinite { self.currentTime = seconds }
+                if seconds.isFinite { self.playhead.time = seconds }
             }
         }
         statusObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
@@ -160,7 +157,7 @@ final class EditorModel: ObservableObject {
     /// `playerTime`, or where the video has no frame, the time of the one the player still shows.
     var snapshotTime: CMTime { frameStepper?.timeWithFrame(near: playerTime) ?? playerTime }
     /// The time for cut points and steps. During playback `currentTime` lags behind by up to 1/30 s.
-    private var playheadTime: Double {
+    private var exactTime: Double {
         guard player.timeControlStatus != .paused, pendingSeek == nil else { return currentTime }
         let seconds = player.currentTime().seconds
         return seconds.isFinite ? clamped(seconds) : currentTime
@@ -251,7 +248,7 @@ final class EditorModel: ObservableObject {
             self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
             self.keyframeTimes = []
             self.pendingSeek = nil
-            self.currentTime = 0
+            self.playhead.time = 0
             self.nextColorIndex = 0
             self.segments = []
             addSegment(start: 0, end: seconds)
@@ -364,7 +361,7 @@ final class EditorModel: ObservableObject {
         if player.timeControlStatus == .paused {
             // Interrupts a running seek, so playback never starts from an older position.
             if currentTime >= duration - 0.01 {
-                currentTime = 0
+                playhead.time = 0
                 startSeek(to: mediaTime(0))
             } else if let pendingSeek {
                 startSeek(to: pendingSeek.time)
@@ -410,7 +407,7 @@ final class EditorModel: ObservableObject {
     /// frames of a slow video until the pointer stops or the key is released. Playback would
     /// go on from the older position though, or stop if that's the end.
     private func seek(to time: CMTime, seconds: Double) {
-        currentTime = seconds
+        playhead.time = seconds
         // Already on its way there, as when Home is held.
         if pendingSeek?.time == time { return }
         if pendingSeek == nil || player.timeControlStatus != .paused {
@@ -451,9 +448,9 @@ final class EditorModel: ObservableObject {
         seek(to: pauseAtPlayhead() + delta)
     }
 
-    /// Pauses and returns where playback was. Once paused, `playheadTime` may be out of date.
+    /// Pauses and returns where playback was. Once paused, `exactTime` may be out of date.
     private func pauseAtPlayhead() -> Double {
-        let time = playheadTime
+        let time = exactTime
         player.pause()
         return time
     }
@@ -508,7 +505,7 @@ final class EditorModel: ObservableObject {
 
     func addSegment() {
         guard hasVideo else { return }
-        let start = playheadTime
+        let start = exactTime
         // Up to the next segment. If that's too close, going on past it would cover it.
         let end = segments.map(\.start).filter { $0 > start + 1 / Double(timescale) }.min() ?? duration
         guard isLongEnough(from: start, to: end) else { beep(); return }
@@ -518,7 +515,7 @@ final class EditorModel: ObservableObject {
     func setStart() {
         guard hasVideo else { return }
         guard let i = selectedIndex else { addSegment(); return }
-        let t = playheadTime
+        let t = exactTime
         guard isLongEnough(from: t, to: segments[i].end) else { beep(); return }
         segments[i].start = t
         sortSegments()
@@ -527,14 +524,14 @@ final class EditorModel: ObservableObject {
     func setEnd() {
         guard hasVideo else { return }
         guard let i = selectedIndex else { beep(); return }
-        let t = playheadTime
+        let t = exactTime
         guard isLongEnough(from: segments[i].start, to: t) else { beep(); return }
         segments[i].end = t
     }
 
     func splitSelectedSegment() {
         guard let i = selectedIndex else { beep(); return }
-        let t = playheadTime
+        let t = exactTime
         let original = segments[i]
         guard isLongEnough(from: original.start, to: t), isLongEnough(from: t, to: original.end) else {
             beep(); return

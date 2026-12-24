@@ -199,15 +199,15 @@ final class EditorModelTests {
         #expect(updates == 0)
     }
 
-    @Test func theMenusFollowTheModelButNotItsTime() async throws {
+    @Test func theMenusUpdateOnlyWhenWhatTheyShowChanges() async throws {
         let menus = MenuState(model: model)
         var updates = 0
         let observation = menus.objectWillChange.sink { updates += 1 }
         defer { observation.cancel() }
         #expect(menus.values.canEdit && menus.values.canExport && menus.values.isSelectedSegmentEnabled)
 
-        model.seek(to: 1)
-        #expect(model.currentTime == 1)
+        // As dragging an edge does.
+        model.segments[0].end -= 0.5
         // Long enough for an update.
         try await Task.sleep(for: .milliseconds(100))
         #expect(updates == 0)
