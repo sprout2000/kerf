@@ -47,6 +47,29 @@ struct ExporterUniqueURLTests {
         let url = Exporter.uniqueURL(in: folder, baseName: "clip", ext: "mov")
         #expect(url.lastPathComponent == "clip 3.mov")
     }
+
+    @Test func aBrokenSymbolicLinkTakesItsName() throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("clip.mov").path,
+                                                   withDestinationPath: "/nonexistent")
+
+        let url = Exporter.uniqueURL(in: folder, baseName: "clip", ext: "mov")
+        #expect(url.lastPathComponent == "clip 2.mov")
+    }
+
+    @Test(arguments: ["a", "が", "😀"])
+    func longNamesAreShortenedToFit(character: String) throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let long = String(repeating: character, count: 250 / character.utf16.count)
+
+        for ending in ["-stamp.mov", "-stamp 2.mov"] {
+            let url = Exporter.uniqueURL(in: folder, baseName: long, suffix: "-stamp", ext: "mov")
+            #expect(url.lastPathComponent.hasPrefix(character) && url.lastPathComponent.hasSuffix(ending))
+            try Data().write(to: url)
+        }
+    }
 }
 
 /// End-to-end tests that write a real video and export it without re-encoding.

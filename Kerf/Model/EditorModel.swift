@@ -40,6 +40,7 @@ final class EditorModel: ObservableObject {
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var isPlaying = false
     /// The latest seek, until it finishes. The player still reports older times meanwhile.
+    /// `time` is where to end up; a scrub may move it on while the seek is running.
     private var pendingSeek: (id: UUID, time: CMTime)?
     private var itemObservation: NSKeyValueObservation?
 
@@ -95,11 +96,30 @@ final class EditorModel: ObservableObject {
     var selectedIndex: Int? { segments.firstIndex { $0.id == selectedSegmentID } }
     var selectedSegment: Segment? { selectedIndex.map { segments[$0] } }
     func segment(_ id: Segment.ID) -> Segment? { segments.first { $0.id == id } }
-    private var minimumSegmentLength: Double { 1.0 / max(frameRate, 1) }
-    /// Whether a segment would last at least one frame. Allows for rounding in frame times.
-    private func isLongEnough(from start: Double, to end: Double) -> Bool {
-        end - start >= minimumSegmentLength * 0.95
+    /// The earliest end of a segment that starts at `start`: segments last at least one frame.
+    /// A frame may stay on screen for seconds, as in screen recordings, so an average frame
+    /// is enough too.
+    private func earliestEnd(from start: Double) -> Double {
+        guard let frameStepper else { return start }
+        return min(frameStepper.time(from: mediaTime(start), by: 1).seconds, start + 1 / frameRate)
     }
+    private func latestStart(to end: Double) -> Double {
+        guard let frameStepper else { return end }
+        return max(frameStepper.time(from: mediaTime(end), by: -1).seconds, end - 1 / frameRate)
+    }
+    private func isLongEnough(from start: Double, to end: Double) -> Bool {
+        start < end && end >= earliestEnd(from: start) - 1 / Double(timescale)
+    }
+    /// Where the player is or, during a seek, where it will be.
+    var playerTime: CMTime { pendingSeek?.time ?? player.currentTime() }
+    /// The time for cut points. During playback `currentTime` lags behind by up to 1/30 s.
+    private var cutTime: Double {
+        guard player.timeControlStatus != .paused, pendingSeek == nil else { return currentTime }
+        let seconds = player.currentTime().seconds
+        return seconds.isFinite ? clamped(seconds) : currentTime
+    }
+    /// `time`, kept within the video.
+    func clamped(_ time: Double) -> Double { min(max(0, time), duration) }
 
     // MARK: - Opening
 
@@ -113,10 +133,11 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Refused while exporting: the export's progress covers the window.
+    /// Refused while exporting, as the export's progress covers the window, and for web links.
     @discardableResult
     func open(_ url: URL) -> Bool {
-        guard !isExporting else { beep(); return false }
+        // A link dragged from a browser is a URL too.
+        guard !isExporting, url.isFileURL else { beep(); return false }
         Task { await load(url) }
         return true
     }
@@ -282,8 +303,8 @@ final class EditorModel: ObservableObject {
 
     func seek(to time: Double) {
         guard hasVideo else { return }
-        let clamped = min(max(0, time), duration)
-        seek(to: mediaTime(clamped), seconds: clamped)
+        let time = clamped(time)
+        seek(to: mediaTime(time), seconds: time)
     }
 
     private func seek(to time: CMTime, seconds: Double) {
@@ -298,7 +319,12 @@ final class EditorModel: ObservableObject {
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
                 // A newer seek interrupts this one, and is then the one to wait for.
-                if let self, self.pendingSeek?.id == id { self.pendingSeek = nil }
+                guard let self, let pending = self.pendingSeek, pending.id == id else { return }
+                if pending.time == time {
+                    self.pendingSeek = nil
+                } else {
+                    self.seek(to: pending.time, seconds: self.currentTime)
+                }
             }
         }
     }
@@ -314,9 +340,14 @@ final class EditorModel: ObservableObject {
         seek(to: currentTime + delta)
     }
 
+    /// Like `seek`, but lets a running seek finish first. Interrupting each seek with the next
+    /// would show no frames of a slow video until the pointer stops.
     func scrub(to time: Double) {
+        guard hasVideo else { return }
         player.pause()
-        seek(to: time)
+        guard pendingSeek != nil else { seek(to: time); return }
+        currentTime = clamped(time)
+        pendingSeek?.time = mediaTime(currentTime)
     }
 
     func stepFrame(_ count: Int) {
@@ -357,16 +388,16 @@ final class EditorModel: ObservableObject {
 
     func addSegment() {
         guard hasVideo else { return }
-        let start = currentTime
+        let start = cutTime
         guard isLongEnough(from: start, to: duration) else { beep(); return }
-        let nextStart = segments.map(\.start).filter { isLongEnough(from: start, to: $0) }.min()
+        let nextStart = segments.map(\.start).sorted().first { isLongEnough(from: start, to: $0) }
         addSegment(start: start, end: nextStart ?? duration)
     }
 
     func setStart() {
         guard hasVideo else { return }
         guard let i = selectedIndex else { addSegment(); return }
-        let t = currentTime
+        let t = cutTime
         guard isLongEnough(from: t, to: segments[i].end) else { beep(); return }
         segments[i].start = t
         sortSegments()
@@ -375,14 +406,14 @@ final class EditorModel: ObservableObject {
     func setEnd() {
         guard hasVideo else { return }
         guard let i = selectedIndex else { beep(); return }
-        let t = currentTime
+        let t = cutTime
         guard isLongEnough(from: segments[i].start, to: t) else { beep(); return }
         segments[i].end = t
     }
 
     func splitSelectedSegment() {
         guard let i = selectedIndex else { beep(); return }
-        let t = currentTime
+        let t = cutTime
         let original = segments[i]
         guard isLongEnough(from: original.start, to: t), isLongEnough(from: t, to: original.end) else {
             beep(); return
@@ -405,6 +436,8 @@ final class EditorModel: ObservableObject {
     }
 
     func selectSegment(_ id: Segment.ID?, seek shouldSeek: Bool) {
+        // It may have been deleted since the click began.
+        if let id, segment(id) == nil { return }
         selectedSegmentID = id
         if shouldSeek, let id, let segment = segment(id) {
             player.pause()
@@ -414,14 +447,13 @@ final class EditorModel: ObservableObject {
 
     func moveEdge(of id: Segment.ID, start: Double? = nil, end: Double? = nil) {
         guard let i = segments.firstIndex(where: { $0.id == id }) else { return }
-        // A segment may already be slightly under the minimum; see `isLongEnough`. Its edges
-        // then stay put, instead of being pushed out, maybe past the ends of the video.
+        // An edge that is already past its limit stays put, instead of being pushed out.
         if let start {
-            let latest = max(segments[i].start, segments[i].end - minimumSegmentLength)
+            let latest = max(segments[i].start, latestStart(to: segments[i].end))
             segments[i].start = min(max(0, start), latest)
         }
         if let end {
-            let earliest = min(segments[i].end, segments[i].start + minimumSegmentLength)
+            let earliest = min(segments[i].end, earliestEnd(from: segments[i].start))
             segments[i].end = max(min(duration, end), earliest)
         }
     }
@@ -441,7 +473,14 @@ final class EditorModel: ObservableObject {
     func handleKey(_ event: NSEvent) -> Bool {
         guard hasVideo, !isExporting else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if mods.contains(.command) || mods.contains(.control) || mods.contains(.option) { return false }
+        if mods.contains(.command) || mods.contains(.control) { return false }
+        // Before ruling out Option: some keyboards, such as German ones, need it for brackets.
+        switch event.characters {
+        case "[": jumpToSelectedEdge(start: true); return true
+        case "]": jumpToSelectedEdge(start: false); return true
+        default: break
+        }
+        if mods.contains(.option) { return false }
         let shift = mods.contains(.shift)
         func once(_ action: () -> Void) -> Bool {
             if !event.isARepeat { action() }
@@ -465,8 +504,6 @@ final class EditorModel: ObservableObject {
         case "o": return once(setEnd)
         case "n", "+": return once { addSegment() }
         case "s": return once(splitSelectedSegment)
-        case "[": jumpToSelectedEdge(start: true); return true
-        case "]": jumpToSelectedEdge(start: false); return true
         default: return false
         }
     }
@@ -476,11 +513,12 @@ final class EditorModel: ObservableObject {
     func saveSnapshot() {
         guard let asset, let url else { return }
         player.pause()
-        let time = player.currentTime()
+        let time = playerTime
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .jpeg]
         panel.directoryURL = url.deletingLastPathComponent()
-        panel.nameFieldStringValue = "\(url.deletingPathExtension().lastPathComponent)-\(TimeFormat.fileStamp(time.seconds)).png"
+        panel.nameFieldStringValue = Exporter.fileName(url.deletingPathExtension().lastPathComponent,
+                                                       suffix: "-\(TimeFormat.fileStamp(time.seconds)).png")
         guard panel.runModal() == .OK, let output = panel.url else { return }
 
         Task {
@@ -565,8 +603,8 @@ final class EditorModel: ObservableObject {
                 case .separate:
                     for (i, range) in ranges.enumerated() {
                         exportStatus = String(localized: "Exporting segment \(i + 1) of \(ranges.count)…")
-                        let name = "\(baseName)-\(TimeFormat.fileStamp(selected[i].start))-\(TimeFormat.fileStamp(selected[i].end))"
-                        let output = Exporter.uniqueURL(in: options.folder, baseName: name, ext: ext)
+                        let stamp = "-\(TimeFormat.fileStamp(selected[i].start))-\(TimeFormat.fileStamp(selected[i].end))"
+                        let output = Exporter.uniqueURL(in: options.folder, baseName: baseName, suffix: stamp, ext: ext)
                         let count = Double(ranges.count)
                         let saved = try await Exporter.export(asset: asset, timeRange: range, to: output, fileType: fileType) { p in
                             Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
@@ -577,7 +615,7 @@ final class EditorModel: ObservableObject {
                     exportStatus = selected.count == 1
                         ? String(localized: "Exporting…")
                         : String(localized: "Merging \(selected.count) segments…")
-                    let output = Exporter.uniqueURL(in: options.folder, baseName: "\(baseName)-cut", ext: ext)
+                    let output = Exporter.uniqueURL(in: options.folder, baseName: baseName, suffix: "-cut", ext: ext)
                     let saved = try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: fileType) { p in
                         Task { @MainActor in self.exportProgress = p }
                     }
