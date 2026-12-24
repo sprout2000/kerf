@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var quitLimit = Duration.seconds(5)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        removeLeftovers()
+        workFolders.removeLeftovers()
         removeLeftoversOnMount(notifiedBy: NSWorkspace.shared.notificationCenter)
 
         // Single-key shortcuts (Space, I, O, arrows …) are handled here so that
@@ -93,19 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func removeLeftovers() {
-        for folder in workFolders.leftovers() {
-            // Its volume may not respond.
-            DispatchQueue(label: "WorkFolders", qos: .utility).async { [workFolders] in
-                workFolders.removeLeftover(folder)
-            }
-        }
-    }
-
     /// An external disk may be connected only after the launch.
     func removeLeftoversOnMount(notifiedBy center: NotificationCenter) {
         mountObservation = center.publisher(for: NSWorkspace.didMountNotification)
-            .sink { [weak self] _ in self?.removeLeftovers() }
+            .sink { [weak self] _ in self?.workFolders.removeLeftovers() }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

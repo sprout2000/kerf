@@ -20,6 +20,8 @@ final class WorkFoldersTests {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    private func removeLeftovers() { next.leftovers().forEach(next.removeLeftover) }
+
     private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
     @Test func aFolderLeftBehindIsRemovedWithItsContents() throws {
@@ -28,7 +30,7 @@ final class WorkFoldersTests {
         try Data([1]).write(to: video)
 
         #expect(next.leftovers().map(\.path) == [left.path])
-        next.leftovers().forEach(next.removeLeftover)
+        removeLeftovers()
         #expect(!exists(video))
         #expect(!exists(left))
         #expect(next.leftovers().isEmpty)
@@ -73,9 +75,8 @@ final class WorkFoldersTests {
         delegate.removeLeftoversOnMount(notifiedBy: center)
         #expect(exists(left))
         center.post(name: NSWorkspace.didMountNotification, object: nil)
-        for _ in 0..<500 where !next.leftovers().isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try await wait(for: "the leftover to be removed") { next.leftovers().isEmpty }
         #expect(!exists(left))
-        #expect(next.leftovers().isEmpty)
     }
 
     /// The marker has to stay with it.
@@ -86,11 +87,11 @@ final class WorkFoldersTests {
         try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: video.path)
         folders.remove(left)
         #expect(exists(video))
-        next.leftovers().forEach(next.removeLeftover)
+        removeLeftovers()
         #expect(next.leftovers().map(\.path) == [left.path])
 
         try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: video.path)
-        next.leftovers().forEach(next.removeLeftover)
+        removeLeftovers()
         #expect(!exists(left))
         #expect(next.leftovers().isEmpty)
     }
@@ -102,7 +103,7 @@ final class WorkFoldersTests {
         folders.remember(left, volume: WorkFolders.volume(of: left))
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: parent.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path) }
-        next.leftovers().forEach(next.removeLeftover)
+        removeLeftovers()
         folders.remove(left)
         #expect(next.leftovers().map(\.path) == [left.path])
     }
@@ -112,7 +113,7 @@ final class WorkFoldersTests {
         let other = folder.appendingPathComponent("TemporaryItems/x")
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         folders.remember(other, volume: WorkFolders.volume(of: other))
-        next.leftovers().forEach(next.removeLeftover)
+        removeLeftovers()
         #expect(exists(other))
         #expect(next.leftovers().isEmpty)
     }
@@ -121,7 +122,7 @@ final class WorkFoldersTests {
     @Test func aFolderOnADiskThatIsNotConnectedIsRememberedUntilItIs() {
         let missing = folder.appendingPathComponent("TemporaryItems/x")
         folders.remember(missing, volume: "another disk")
-        next.leftovers().forEach(next.removeLeftover)
+        removeLeftovers()
         #expect(next.leftovers().map(\.path) == [missing.path])
     }
 
@@ -129,7 +130,7 @@ final class WorkFoldersTests {
         let gone = folder.appendingPathComponent("TemporaryItems/x")
         folders.remember(gone, volume: WorkFolders.volume(of: gone))
         #expect(next.leftovers().count == 1)
-        next.leftovers().forEach(next.removeLeftover)
+        removeLeftovers()
         #expect(next.leftovers().isEmpty)
     }
 
@@ -179,18 +180,18 @@ final class WorkFoldersTests {
         try Data([1]).write(to: left.appendingPathComponent("a.mov"))
         try hdiutil("detach", volume.path, "-force")
 
-        next.leftovers().forEach(next.removeLeftover)
+        removeLeftovers()
         #expect(next.leftovers().map(\.path) == [left.path])
 
         // Another disk with the same name in the same place.
         try hdiutil("attach", other.path, "-nobrowse", "-mountpoint", volume.path)
-        next.leftovers().forEach(next.removeLeftover)
+        removeLeftovers()
         #expect(next.leftovers().map(\.path) == [left.path])
         try hdiutil("detach", volume.path, "-force")
 
         try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
         #expect(exists(left))
-        next.leftovers().forEach(next.removeLeftover)
+        removeLeftovers()
         #expect(!exists(left))
         #expect(next.leftovers().isEmpty)
     }
@@ -213,7 +214,7 @@ final class WorkFoldersTests {
         }
         try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", moved.path)
         #expect(exists(moved.appendingPathComponent(path)))
-        next.leftovers().forEach(next.removeLeftover)
+        removeLeftovers()
         #expect(!exists(moved.appendingPathComponent(path)))
         #expect(next.leftovers().isEmpty)
     }
