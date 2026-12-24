@@ -23,11 +23,15 @@ final class EditorModelTests {
 
     private var frame: Double { 1.0 / model.frameRate }
 
-    private func waitForKeyframes() async throws {
-        for _ in 0..<250 where model.isScanningKeyframes {
+    private func wait(for what: Comment, until condition: () -> Bool) async throws {
+        for _ in 0..<250 where !condition() {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
-        #expect(!model.isScanningKeyframes, "Keyframe scan did not finish in time")
+        try #require(condition(), what)
+    }
+
+    private func waitForKeyframes() async throws {
+        try await wait(for: "keyframe scan") { !model.isScanningKeyframes }
     }
 
     private func keyEvent(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [],
@@ -246,14 +250,9 @@ final class EditorModelTests {
 
     /// Pausing reports the time before the seek, which must not replace the new one.
     @Test func seekingDuringPlaybackNeverGoesBackToTheOldTime() async throws {
-        for _ in 0..<250 where model.player.currentItem?.status != .readyToPlay {
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
+        try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
         model.togglePlay()
-        for _ in 0..<250 where model.currentTime < 0.2 {
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        try #require(model.currentTime >= 0.2)
+        try await wait(for: "playback") { model.currentTime >= 0.2 }
 
         let target = model.currentTime + 1
         var times: [Double] = []
@@ -265,10 +264,7 @@ final class EditorModelTests {
 
         // Playback reports its time again afterwards.
         model.togglePlay()
-        for _ in 0..<250 where model.currentTime < target + 0.1 {
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        #expect(model.currentTime >= target + 0.1)
+        try await wait(for: "playback after the seek") { model.currentTime >= target + 0.1 }
         model.player.pause()
     }
 
@@ -421,6 +417,21 @@ final class EditorModelTests {
         #expect(isApproximately(ranges[2].end.seconds, model.duration, tolerance: 0.001))
     }
 
+    /// The third range starts where marked. Joining the fourth to it must not move it back.
+    @Test func joiningRangesDoesNotRepeatAnEarlierOne() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count >= 3)
+        let keyframe = model.keyframes[2]
+        let segments = [Segment(start: 0, end: keyframe + 0.1, colorIndex: 0),
+                        Segment(start: 0.1, end: 0.3, colorIndex: 1),
+                        Segment(start: keyframe + 0.2, end: keyframe + 0.25, colorIndex: 2),
+                        Segment(start: keyframe + 0.3, end: model.duration, colorIndex: 3)]
+        let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+        try #require(ranges.count == 3)
+        #expect(isApproximately(ranges[2].start.seconds, keyframe + 0.2, tolerance: 0.001))
+        #expect(isApproximately(ranges[2].end.seconds, model.duration, tolerance: 0.001))
+    }
+
     // MARK: Fractional frame rates
 
     @Test func fractionalFrameRatesUseExactTimes() async throws {
@@ -515,19 +526,10 @@ final class EditorModelTests {
         try await waitForKeyframes()
         let expected = model.keyframes
 
-        let composition = AVMutableComposition()
-        // Tracks don't keep their asset alive, and the export still needs both.
-        let assets = [AVURLAsset(url: hidden), AVURLAsset(url: source)]
-        for (asset, isEnabled) in zip(assets, [false, true]) {
-            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
-            let target = try #require(composition.addMutableTrack(withMediaType: .video,
-                                                                  preferredTrackID: kCMPersistentTrackID_Invalid))
-            try target.insertTimeRange(try await track.load(.timeRange), of: track, at: .zero)
-            target.isEnabled = isEnabled
-        }
         let output = folder.appendingPathComponent("two-tracks.mov")
-        try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
-        withExtendedLifetime(assets) {}
+        try await TestVideo.combine([(hidden, .video), (source, .video)], to: output) { i, track in
+            track.isEnabled = i == 1
+        }
         let exported = AVURLAsset(url: output)
         let first = try #require(try await exported.loadTracks(withMediaType: .video).first)
         try #require(try await !first.load(.isEnabled))
@@ -571,9 +573,7 @@ final class EditorModelTests {
         await loading.value
         #expect(model.url == source)
 
-        for _ in 0..<250 where model.isExporting {
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
+        try await wait(for: "export") { !model.isExporting }
         #expect(model.exportedURLs.count == 1)
     }
 
@@ -606,9 +606,7 @@ final class EditorModelTests {
         }
         defer { observation.cancel() }
         model.export(with: ExportOptions(mode: .separate, container: .mov, cutMode: .precise, folder: folder))
-        for _ in 0..<250 where model.isExporting {
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
+        try await wait(for: "export") { !model.isExporting }
 
         #expect(started == 2)
         #expect(model.errorMessage != nil)

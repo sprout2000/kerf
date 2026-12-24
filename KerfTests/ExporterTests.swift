@@ -132,18 +132,10 @@ final class ExporterExportTests {
     @Test func mergedExportKeepsTheAudioVolume() async throws {
         let audio = folder.appendingPathComponent("audio.wav")
         try TestVideo.writeSilence(to: audio)
-        let assets = [AVURLAsset(url: source), AVURLAsset(url: audio)]
-        let composition = AVMutableComposition()
-        for (asset, type) in zip(assets, [AVMediaType.video, .audio]) {
-            let track = try #require(try await asset.loadTracks(withMediaType: type).first)
-            let target = try #require(composition.addMutableTrack(withMediaType: type,
-                                                                  preferredTrackID: kCMPersistentTrackID_Invalid))
-            try target.insertTimeRange(try await track.load(.timeRange), of: track, at: .zero)
-            if type == .audio { target.preferredVolume = 0.25 }
-        }
         let quiet = folder.appendingPathComponent("quiet.mov")
-        try await Exporter.export(asset: composition, timeRange: nil, to: quiet, fileType: .mov) { _ in }
-        withExtendedLifetime(assets) {}
+        try await TestVideo.combine([(source, .video), (audio, .audio)], to: quiet) { i, track in
+            if i == 1 { track.preferredVolume = 0.25 }
+        }
 
         let output = folder.appendingPathComponent("quiet-merged.mov")
         try await Exporter.exportMerged(asset: AVURLAsset(url: quiet), ranges: [range(0, 0.3), range(0.5, 0.8)],

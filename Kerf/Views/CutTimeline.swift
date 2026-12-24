@@ -19,23 +19,16 @@ struct CutTimeline: View {
 
     struct EdgeDrag {
         let edge: Edge
-        /// The edge's time when the drag began.
+        /// The edge's time and the time under the pointer when the drag began. They differ when
+        /// a handle is grabbed slightly off-centre, which must not move the edge.
         let edgeTime: Double
-        /// `edgeTime` minus the time under the pointer when the drag began, so grabbing a
-        /// handle slightly off-centre doesn't move the edge.
-        let offset: Double
+        let startPointerTime: Double
         private(set) var isMoving = false
-
-        init(edge: Edge, edgeTime: Double, pointerTime: Double) {
-            self.edge = edge
-            self.edgeTime = edgeTime
-            offset = edgeTime - pointerTime
-        }
 
         /// Where to move the edge, or nil while this may still be a click.
         mutating func newTime(pointerTime: Double, translation: CGFloat) -> Double? {
             if abs(translation) >= CutTimeline.clickDistance { isMoving = true }
-            return isMoving ? pointerTime + offset : nil
+            return isMoving ? pointerTime + (edgeTime - startPointerTime) : nil
         }
     }
 
@@ -181,8 +174,8 @@ struct CutTimeline: View {
                                      endX: position(of: segment.end, width: width))
         else { return .scrub }
         let edgeTime = edge == .start ? segment.start : segment.end
-        return .edge(EdgeDrag(edge: edge, edgeTime: edgeTime, pointerTime: unclampedTime(at: point.x, width: width)),
-                     of: segment.id)
+        let pointerTime = unclampedTime(at: point.x, width: width)
+        return .edge(EdgeDrag(edge: edge, edgeTime: edgeTime, startPointerTime: pointerTime), of: segment.id)
     }
 
     private func dragGesture(width: CGFloat) -> some Gesture {
@@ -241,6 +234,5 @@ struct CutTimeline: View {
 
     private func finishDrag() {
         model.sortSegments()
-        model.endScrub()
     }
 }

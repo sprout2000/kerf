@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreVideo
 import Foundation
+@testable import Kerf
 
 enum TestSupportError: Error {
     case writerFailed(Error?)
@@ -116,6 +117,25 @@ enum TestVideo {
         alternate.isEnabled = false
         alternate.languageCode = "jpn"
         try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
+    }
+
+    /// Writes a movie with the first track of the given type from each source.
+    static func combine(_ sources: [(url: URL, type: AVMediaType)], to output: URL,
+                        configure: (Int, AVMutableCompositionTrack) -> Void) async throws {
+        let composition = AVMutableComposition()
+        // Tracks don't keep their asset alive, and the export still needs them all.
+        let assets = sources.map { AVURLAsset(url: $0.url) }
+        for (i, asset) in assets.enumerated() {
+            let type = sources[i].type
+            guard let track = try await asset.loadTracks(withMediaType: type).first,
+                  let target = composition.addMutableTrack(withMediaType: type,
+                                                           preferredTrackID: kCMPersistentTrackID_Invalid)
+            else { throw TestSupportError.writerFailed(nil) }
+            try target.insertTimeRange(try await track.load(.timeRange), of: track, at: .zero)
+            configure(i, target)
+        }
+        try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
+        withExtendedLifetime(assets) {}
     }
 
     /// Writes one second of silence.
