@@ -26,7 +26,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var exportObservation: AnyCancellable?
     /// Windows that can't be closed until the export ends.
     private var heldWindows: [NSWindow] = []
-    private var closeGuard: WindowCloseGuard?
     private var windowObservation: AnyCancellable?
 
     /// Asks whether to stop the running export and quit. Tests replace it.
@@ -45,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                        button: String(localized: "Discard and Quit"))
         return AppDelegate.runInFront(alert) == .alertFirstButtonReturn
     }
+    /// Starts quitting, which may ask first. Tests replace it.
+    var startQuitting: () -> Void = { NSApp.terminate(nil) }
     /// Quits after `.terminateLater`. Tests replace it.
     var quit: () -> Void = { NSApp.reply(toApplicationShouldTerminate: true) }
     /// How long quitting waits for a volume that may not respond.
@@ -64,18 +65,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return event
         }
-        // Closing the window quits the app, which may ask first. By then the window would be gone, so
-        // quit instead of closing it. SwiftUI may create the window later, or replace it.
+        // SwiftUI may create the window later, or replace it.
         windowObservation = NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)
             .compactMap { $0.object as? NSWindow }
             .merge(with: NSApp.windows.publisher)
-            .filter { $0.isEditorWindow && !($0.delegate is WindowCloseGuard) }
-            .sink { [weak self] window in
-                self?.closeGuard = WindowCloseGuard(window) {
-                    // Quitting again would no longer wait for snapshots.
-                    if self?.model.isQuitting != true { NSApp.terminate(nil) }
-                }
-            }
+            .filter(\.isEditorWindow)
+            .sink { [weak self] in self?.quitInsteadOfClosing($0) }
         // Closing the window quits the app. Keep it open during an export, so the progress and
         // Cancel stay in reach; quitting asks first.
         exportObservation = model.$isExporting.sink { [weak self] isExporting in
@@ -99,7 +94,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if model.isExporting {
             guard confirmQuitWhileExporting() else { return .terminateCancel }
         } else if model.hasSegmentsToLose {
-            guard confirmQuitLosingSegments() else { return .terminateCancel }
+            guard confirmQuitLosingSegments() else {
+                // Close All has closed it already.
+                if let window = NSApp.windows.first(where: \.isEditorWindow), !window.isVisible, !window.isMiniaturized {
+                    window.makeKeyAndOrderFront(nil)
+                }
+                return .terminateCancel
+            }
         }
         guard model.isExporting || model.isSavingSnapshots else { return .terminateNow }
         Task {
@@ -108,6 +109,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             quit()
         }
         return .terminateLater
+    }
+
+    /// Closing the window quits the app, which may ask first. By then the window would be gone, so don't
+    /// even close it. The Close command uses the button's action, too. A delegate of our own could also
+    /// refuse, but SwiftUI needs its delegate: without it, opening a file from the Finder loses the window.
+    func quitInsteadOfClosing(_ window: NSWindow) {
+        let button = window.standardWindowButton(.closeButton)
+        button?.target = self
+        button?.action = #selector(closeWindow)
+    }
+
+    @objc private func closeWindow() {
+        // Quitting again would no longer wait for snapshots.
+        if !model.isQuitting { startQuitting() }
     }
 
     /// The Dock can quit an app that is hidden or behind others, where nobody would see the question.
@@ -152,32 +167,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static func isInPlayer(_ responder: NSResponder) -> Bool {
         sequence(first: responder, next: \.nextResponder).contains { $0 is AVPlayerView }
     }
-}
-
-/// Does something else when the user closes a window. SwiftUI has its own delegate for the window,
-/// which still gets everything else.
-final class WindowCloseGuard: NSObject, NSWindowDelegate {
-    private weak var original: NSWindowDelegate?
-    private let onClose: () -> Void
-
-    /// The window doesn't keep its delegate, so the caller must.
-    init(_ window: NSWindow, onClose: @escaping () -> Void) {
-        original = window.delegate
-        self.onClose = onClose
-        super.init()
-        window.delegate = self
-    }
-
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        onClose()
-        return false
-    }
-
-    override func responds(to selector: Selector!) -> Bool {
-        super.responds(to: selector) || original?.responds(to: selector) == true
-    }
-
-    override func forwardingTarget(for selector: Selector!) -> Any? { original }
 }
 
 extension NSWindow {
