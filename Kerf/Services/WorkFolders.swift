@@ -23,15 +23,15 @@ struct WorkFolders {
                                                  appropriateFor: target.appendingPathComponent(url.lastPathComponent),
                                                  create: true)
         try? Data().write(to: Self.marker(in: folder))
-        remember(folder, volume: Self.volume(of: folder), root: Self.root(of: folder))
+        remember(folder, volume: Self.volume(of: folder))
         return folder
     }
 
-    /// Remembers that this process uses the folder. `root` is where its volume is mounted.
-    func remember(_ folder: URL, volume: String?, root: String? = nil) {
+    /// Remembers that this process uses the folder.
+    func remember(_ folder: URL, volume: String?) {
         var entry: [String: Any] = ["process": Int(getpid()), "launch": launch]
         entry["volume"] = volume
-        entry["root"] = root
+        entry["pathOnVolume"] = Self.pathOnVolume(of: folder)
         defaults.set(entry, forKey: Self.keyPrefix + folder.path)
     }
 
@@ -58,8 +58,9 @@ struct WorkFolders {
     /// the defaults say. The name doesn't tell, as it can depend on the language.
     func removeLeftover(_ folder: URL) {
         // An export may have started to use the same path in the meantime.
-        guard let entry = entry(for: folder), !isOfThisLaunch(entry) else { return }
-        let location = Self.location(of: folder, entry: entry)
+        guard let entry = entry(for: folder), !isOfThisLaunch(entry),
+              let location = Self.location(of: folder, entry: entry)
+        else { return }
         let marker = Self.marker(in: location)
         if FileManager.default.fileExists(atPath: marker.path) {
             remove(folder, at: location)
@@ -68,14 +69,15 @@ struct WorkFolders {
         }
     }
 
-    /// Finds the folder if its disk has been renamed, or is mounted somewhere else.
-    private static func location(of folder: URL, entry: [String: Any]) -> URL {
-        guard let volume = entry["volume"] as? String, volume != self.volume(of: folder),
-              let root = entry["root"] as? String, folder.path.hasPrefix(root + "/"),
+    /// Where the folder is now: its disk may have been renamed, or be mounted somewhere else. Nil if
+    /// the disk isn't connected.
+    private static func location(of folder: URL, entry: [String: Any]) -> URL? {
+        guard let volume = entry["volume"] as? String, volume != self.volume(of: folder) else { return folder }
+        guard let path = entry["pathOnVolume"] as? String,
               let disk = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeUUIDStringKey])?
                 .first(where: { (try? $0.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString == volume })
-        else { return folder }
-        return disk.appendingPathComponent(String(folder.path.dropFirst(root.count + 1)), isDirectory: true)
+        else { return nil }
+        return disk.appendingPathComponent(path, isDirectory: true)
     }
 
     /// Unlike `!fileExists`, this is false if the volume can't be read right now.
@@ -103,14 +105,20 @@ struct WorkFolders {
 
     private func isOfThisLaunch(_ entry: [String: Any]) -> Bool { entry["launch"] as? String == launch }
 
+    /// Removes the folders that are no longer in use, each on its own queue: its volume may not respond.
+    func removeLeftovers() {
+        for folder in leftovers() {
+            DispatchQueue(label: "WorkFolders", qos: .utility).async { removeLeftover(folder) }
+        }
+    }
+
     /// The folders that are no longer in use.
     func leftovers(isInUse: (pid_t) -> Bool = isOtherCopyRunning) -> [URL] {
         defaults.dictionaryRepresentation().compactMap { key, value in
-            guard key.hasPrefix(Self.keyPrefix), let entry = value as? [String: Any], !isOfThisLaunch(entry),
-                  let process = entry["process"] as? Int
+            guard key.hasPrefix(Self.keyPrefix), let entry = value as? [String: Any], !isOfThisLaunch(entry)
             else { return nil }
-            // Damaged defaults may have a number that can't be a process.
-            if let process = pid_t(exactly: process), isInUse(process) { return nil }
+            // Damaged defaults may have a number that can't be a process: then the cast fails.
+            if let process = entry["process"] as? pid_t, isInUse(process) { return nil }
             return URL(fileURLWithPath: String(key.dropFirst(Self.keyPrefix.count)), isDirectory: true)
         }
     }
@@ -123,12 +131,12 @@ struct WorkFolders {
 
     private static func marker(in folder: URL) -> URL { folder.appendingPathComponent(".kerf-export") }
 
-    /// Where the volume of an existing folder is mounted. Not for the startup disk, which doesn't move.
-    private static func root(of folder: URL) -> String? {
+    /// The path of an existing folder within its volume. Not for the startup disk, which doesn't move.
+    private static func pathOnVolume(of folder: URL) -> String? {
         guard let root = try? folder.resourceValues(forKeys: [.volumeURLKey]).volume?.path, root != "/",
               folder.path.hasPrefix(root + "/")
         else { return nil }
-        return root
+        return String(folder.path.dropFirst(root.count + 1))
     }
 
     /// Identifies the volume the folder is on, or would be on if it's gone.
