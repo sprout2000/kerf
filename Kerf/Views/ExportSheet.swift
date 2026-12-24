@@ -90,8 +90,8 @@ struct ExportSheet: View {
 
     private var timecodeNote: String? {
         switch model.timecodeLoss(mode: mode, container: container, cutMode: cutMode) {
-        case .gaps:
-            return String(localized: "This video's timecode will be left out, because it would be wrong after the gaps between the merged segments.")
+        case .gapsOrOverlaps:
+            return String(localized: "This video's timecode will be left out, because the merged segments leave gaps or overlap.")
         case .format:
             return String(localized: "This video's timecode will be left out. Only QuickTime (.mov) files keep it.")
         case nil:

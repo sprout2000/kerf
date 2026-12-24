@@ -61,16 +61,17 @@ final class EditorModelTests {
         let rich = try await TestVideo.make(seconds: 2, withTimecode: true)
         defer { try? FileManager.default.removeItem(at: rich) }
 
-        for hasGap in [false, true] {
+        // The second segment follows on from the first, leaves a gap, or overlaps it.
+        for secondStart in [1, 1.5, 0.5] {
             await model.load(rich)
             model.seek(to: 1)
             model.splitSelectedSegment()
             try #require(model.segments.count == 2)
-            if hasGap { model.moveEdge(of: model.segments[1].id, start: 1.5) }
+            model.moveEdge(of: model.segments[1].id, start: secondStart)
 
             let loss = model.timecodeLoss(mode: mode, container: container, cutMode: .precise)
-            if mode == .merge, hasGap {
-                #expect(loss == .gaps)
+            if mode == .merge, secondStart != 1 {
+                #expect(loss == .gapsOrOverlaps)
             } else {
                 #expect(loss == (container == .mp4 ? .format : nil))
             }

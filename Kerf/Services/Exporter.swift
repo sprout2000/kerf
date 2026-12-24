@@ -27,8 +27,8 @@ struct ExportOptions {
 
 /// Why an export leaves out the timecode of a video.
 enum TimecodeLoss {
-    /// It would be wrong after the gaps between merged segments.
-    case gaps
+    /// The merged segments leave gaps or overlap, so it would be wrong from there on.
+    case gapsOrOverlaps
     /// Only QuickTime files keep it.
     case format
 }
@@ -92,24 +92,24 @@ enum Exporter {
     /// Why a file of this type would have no timecode, or nil if it keeps it. `ranges` are those
     /// joined in one file, if any.
     static func timecodeLoss(merging ranges: [CMTimeRange], fileType: AVFileType) -> TimecodeLoss? {
-        // Gaps come first: with them, choosing QuickTime wouldn't keep the timecode either.
-        if hasGaps(between: ranges) { return .gaps }
+        // This comes first: choosing QuickTime wouldn't keep the timecode then either.
+        if hasGapsOrOverlaps(ranges) { return .gapsOrOverlaps }
         return fileType == .mov ? nil : .format
     }
 
-    private static func hasGaps(between ranges: [CMTimeRange]) -> Bool {
+    private static func hasGapsOrOverlaps(_ ranges: [CMTimeRange]) -> Bool {
         zip(ranges, ranges.dropFirst()).contains { $0.end != $1.start }
     }
 
     /// Builds a composition that plays the given ranges back to back, with every track of the
     /// source: subtitles too, and alternate audio stays disabled.
     ///
-    /// Timecode is left out when the ranges have gaps. It's usually one sample for the whole
-    /// video, so the export would count on through a gap and show wrong times after it.
+    /// Timecode is left out when the ranges have gaps or overlap. It's usually one sample for the
+    /// whole video, so the export would just count on there and show wrong times after it.
     static func makeComposition(asset: AVAsset, ranges: [CMTimeRange]) async throws -> AVMutableComposition {
         let composition = AVMutableComposition()
-        let hasGaps = hasGaps(between: ranges)
-        let tracks = try await asset.load(.tracks).filter { !hasGaps || $0.mediaType != .timecode }
+        let dropsTimecode = hasGapsOrOverlaps(ranges)
+        let tracks = try await asset.load(.tracks).filter { !dropsTimecode || $0.mediaType != .timecode }
 
         var pairs: [(source: AVAssetTrack, target: AVMutableCompositionTrack, range: CMTimeRange)] = []
         for track in tracks {
