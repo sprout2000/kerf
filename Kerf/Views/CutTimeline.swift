@@ -6,9 +6,9 @@ struct CutTimeline: View {
     @EnvironmentObject private var model: EditorModel
     /// Resets on its own when the gesture ends or is cancelled.
     @GestureState private var drag: DragKind?
-    /// Whether the current gesture began as a scrub. Kept past the gesture state's reset,
-    /// so `onEnded` can tell a click from a tiny handle drag.
-    @State private var dragBeganAsScrub = false
+    /// Whether the current gesture began off the handles and hasn't moved far. Kept past the
+    /// gesture state's reset, so `onEnded` can tell a click from a drag.
+    @State private var mayBeClick = false
     /// A short segment beside the grabbed handle, to select if the gesture ends as a click.
     @State private var clickTarget: Segment.ID?
 
@@ -185,17 +185,19 @@ struct CutTimeline: View {
                     let kind = beginDrag(at: value.startLocation, width: width)
                     drag = kind
                     if case .edge(_, let id) = kind {
-                        dragBeganAsScrub = false
+                        mayBeClick = false
                         let clicked = clickedSegment(at: value.startLocation.x, width: width, onHandle: true)
                         clickTarget = clicked == id ? nil : clicked
                     } else {
-                        dragBeganAsScrub = true
+                        mayBeClick = true
                         clickTarget = nil
                     }
                 }
                 guard let kind = drag else { return }
                 switch kind {
                 case .scrub:
+                    // Stays a drag even if the pointer comes back.
+                    if abs(value.translation.width) >= Self.clickDistance { mayBeClick = false }
                     model.scrub(to: time(at: value.location.x, width: width))
                 case .edge(var edgeDrag, let id):
                     let newTime = edgeDrag.newTime(pointerTime: unclampedTime(at: value.location.x, width: width),
@@ -223,7 +225,7 @@ struct CutTimeline: View {
                     if let clickTarget {
                         model.selectSegment(clickTarget, seek: false)
                         model.scrub(to: time(at: x, width: width))
-                    } else if dragBeganAsScrub, let clicked = clickedSegment(at: x, width: width, onHandle: false) {
+                    } else if mayBeClick, let clicked = clickedSegment(at: x, width: width, onHandle: false) {
                         model.selectSegment(clicked, seek: false)
                     }
                 }

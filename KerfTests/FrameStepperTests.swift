@@ -62,6 +62,34 @@ final class FrameStepperTests {
         try await expectSteppingVisitsEveryFrame(of: source)
     }
 
+    /// Frames shorter than the average still make a segment.
+    @Test func everyFrameCanBeASegment() async throws {
+        let model = EditorModel()
+        var beeps = 0
+        model.beep = { beeps += 1 }
+        await model.load(source)
+        let frames = try await shownFrames(of: source)
+        for (start, end) in zip(frames, frames.dropFirst()) {
+            model.segments = [Segment(start: 0, end: model.duration, colorIndex: 0)]
+            let id = model.segments[0].id
+            model.selectedSegmentID = id
+            model.seek(to: start)
+            model.setStart()
+            model.seek(to: end)
+            model.setEnd()
+            #expect(isApproximately(model.segments[0].duration, end - start, tolerance: 0.0001), "\(start)")
+
+            // Dragging the edges stops at the same length.
+            model.moveEdge(of: id, end: model.duration)
+            model.moveEdge(of: id, end: 0)
+            #expect(isApproximately(model.segments[0].end, end, tolerance: 0.0001))
+            model.moveEdge(of: id, start: 0)
+            model.moveEdge(of: id, start: model.duration)
+            #expect(isApproximately(model.segments[0].start, start, tolerance: 0.0001))
+        }
+        #expect(beeps == 0)
+    }
+
     /// The second edit starts in the middle of a frame.
     @Test func severalEdits() async throws {
         let output = folder.appendingPathComponent("cut.mov")
