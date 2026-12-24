@@ -186,6 +186,19 @@ final class EditorModelTests {
         #expect(model.errorMessage?.contains("\n\n") == false)
     }
 
+    /// Views that don't show the time would be updated 30 times a second.
+    @Test func playingOnlyUpdatesThePlayhead() async throws {
+        try await waitForPlayer()
+        model.togglePlay()
+        try await wait(for: "playback") { model.isPlaying && model.currentTime >= 0.1 }
+        var updates = 0
+        let observation = model.objectWillChange.sink { updates += 1 }
+        defer { observation.cancel() }
+        let start = model.currentTime
+        try await wait(for: "more playback") { model.currentTime >= start + 0.5 }
+        #expect(updates == 0)
+    }
+
     @Test func theMenusFollowTheModelButNotItsTime() async throws {
         let menus = MenuState(model: model)
         var updates = 0
@@ -553,7 +566,7 @@ final class EditorModelTests {
 
         let target = model.currentTime + 1
         var times: [Double] = []
-        let observation = model.$currentTime.dropFirst().sink { times.append($0) }
+        let observation = model.playhead.$time.dropFirst().sink { times.append($0) }
         defer { observation.cancel() }
         model.seek(by: 1)
         try await Task.sleep(nanoseconds: 500_000_000)
@@ -587,7 +600,7 @@ final class EditorModelTests {
         model.seek(to: model.duration)
         model.togglePlay()
         var times: [Double] = []
-        let observation = model.$currentTime.sink { times.append($0) }
+        let observation = model.playhead.$time.sink { times.append($0) }
         defer { observation.cancel() }
         try await wait(for: "playback") { model.currentTime >= 0.2 }
         model.player.pause()
