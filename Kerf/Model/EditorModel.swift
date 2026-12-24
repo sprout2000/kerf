@@ -175,25 +175,15 @@ final class EditorModel: ObservableObject {
             guard let videoTrack = try await Self.displayedVideoTrack(of: asset) else {
                 throw EditorError.unsupported(url.lastPathComponent)
             }
-            var fps = 30.0
             var timescale: CMTimeScale = 90_000
-            let (nominal, minFrame, trackScale, segments) = try await videoTrack.load(
-                .nominalFrameRate, .minFrameDuration, .naturalTimeScale, .segments)
+            let (trackScale, segments) = try await videoTrack.load(.naturalTimeScale, .segments)
             if trackScale > 0 {
                 timescale = trackScale * max(1, 90_000 / trackScale)
             }
-            // Nominal first: on variable-frame-rate video the shortest frame
-            // interval can be much shorter than the typical one.
-            if nominal > 0 { fps = Double(nominal) }
-            // `nominalFrameRate` is a Float; at a constant rate the frame duration is
-            // exact (24000/1001), so frame times don't drift in long videos.
-            let minSeconds = minFrame.seconds
-            if minSeconds > 0, nominal <= 0 || abs(fps * minSeconds - 1) < 1e-5 {
-                fps = 1 / minSeconds
-            }
+            let fps = try await Self.frameRate(of: videoTrack) ?? 30
             let frameStepper = FrameStepper(track: videoTrack, segments: segments,
                                             duration: cmDuration, frameRate: fps, timescale: timescale)
-            let summary = await Self.describe(tracks: tracks, fps: fps)
+            let summary = await Self.describe(tracks: tracks)
             guard generation == loadGeneration else { return }
 
             keyframeTask?.cancel()
@@ -225,8 +215,28 @@ final class EditorModel: ObservableObject {
             scanKeyframes(asset: asset, track: videoTrack)
         } catch {
             guard generation == loadGeneration else { return }
-            reportError(error.localizedDescription)
+            switch (error as? AVError)?.code {
+            // Such as MKV, or a damaged file. The system only says "Cannot Open".
+            case .fileFormatNotRecognized, .fileFailedToParse:
+                reportError(EditorError.unsupported(url.lastPathComponent).localizedDescription)
+            default:
+                reportError(error.localizedDescription)
+            }
         }
+    }
+
+    /// Nil if the track doesn't say.
+    private static func frameRate(of track: AVAssetTrack) async throws -> Double? {
+        let (nominal, minFrame) = try await track.load(.nominalFrameRate, .minFrameDuration)
+        let minSeconds = minFrame.seconds
+        // `nominalFrameRate` is a Float; at a constant rate the frame duration is
+        // exact (24000/1001), so frame times don't drift in long videos.
+        if minSeconds > 0, nominal <= 0 || abs(Double(nominal) * minSeconds - 1) < 1e-5 {
+            return 1 / minSeconds
+        }
+        // Not the frame duration: on variable-frame-rate video the shortest frame
+        // interval can be much shorter than the typical one.
+        return nominal > 0 ? Double(nominal) : nil
     }
 
     /// The first enabled video track. A disabled one, such as chapter images, may come before it.
@@ -250,7 +260,7 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    private static func describe(tracks: [AVAssetTrack], fps: Double) async -> String {
+    private static func describe(tracks: [AVAssetTrack]) async -> String {
         var parts: [String] = []
         for track in tracks {
             guard let loaded = try? await track.load(.formatDescriptions, .naturalSize, .preferredTransform),
@@ -261,7 +271,12 @@ final class EditorModel: ObservableObject {
             switch track.mediaType {
             case .video:
                 let rect = CGRect(origin: .zero, size: size).applying(transform)
-                parts.append("\(codec) \(Int(abs(rect.width)))×\(Int(abs(rect.height))) \(String(format: "%.3g", fps)) fps")
+                var part = "\(codec) \(Int(abs(rect.width)))×\(Int(abs(rect.height)))"
+                if let fps = try? await frameRate(of: track) {
+                    // Three digits tell 23.976 from 24.
+                    part += " \(fps.formatted(.number.precision(.fractionLength(0...3)))) fps"
+                }
+                parts.append(part)
             case .audio:
                 parts.append(codec)
             default:
@@ -520,8 +535,9 @@ final class EditorModel: ObservableObject {
         guard canEdit else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if mods.contains(.command) || mods.contains(.control) { return false }
+        let characters = KeyboardLayout.shortcutCharacters(for: event)
         // Before ruling out Option: some keyboards, such as German ones, need it for brackets.
-        switch event.characters {
+        switch mods.contains(.option) ? event.characters : characters {
         case "[": jumpToSelectedEdge(start: true); return true
         case "]": jumpToSelectedEdge(start: false); return true
         default: break
@@ -545,7 +561,7 @@ final class EditorModel: ObservableObject {
         default: break
         }
 
-        switch event.charactersIgnoringModifiers?.lowercased() {
+        switch characters?.lowercased() {
         case "i": return once(setStart)
         case "o": return once(setEnd)
         case "n", "+": return once { addSegment() }
