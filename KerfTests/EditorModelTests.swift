@@ -1480,6 +1480,46 @@ final class EditorModelTests {
         #expect(model.open(source))
     }
 
+    @Test func cancellingShowsUntilTheExportHasStopped() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        startExport(of: model, to: folder)
+        #expect(!model.isCancellingExport)
+        model.cancelExport()
+        #expect(model.isExporting && model.isCancellingExport)
+        try await wait(for: "stop") { !model.isExporting }
+
+        startExport(of: model, to: folder)
+        #expect(!model.isCancellingExport)
+        try await stopExport(of: model)
+    }
+
+    @Test func theFileBeingOpenedIsKnownUntilItIsOpen() async throws {
+        var loading: [URL?] = []
+        let observation = model.$loadingURL.dropFirst().sink { loading.append($0) }
+        defer { observation.cancel() }
+        await model.load(source)
+        #expect(loading.contains(source))
+        #expect(model.loadingURL == nil)
+
+        let missing = URL(fileURLWithPath: "/nonexistent/missing.mp4")
+        await model.load(missing)
+        #expect(loading.contains(missing))
+        #expect(model.loadingURL == nil)
+
+        // An export gives up on a video that is still loading.
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let load = Task { await model.load(source) }
+        // `wait` could look too late.
+        await Task.yield()
+        #expect(model.loadingURL == source)
+        startExport(of: model, to: folder)
+        #expect(model.loadingURL == nil)
+        #expect(await !load.value)
+        try await stopExport(of: model)
+    }
+
     @Test func nothingChangesBehindTheExportOptions() async throws {
         model.presentExportSheet()
         #expect(!model.canEdit)

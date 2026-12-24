@@ -28,6 +28,11 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
         }
+        .overlay(alignment: .top) {
+            if let url = model.loadingURL {
+                LoadingView(name: url.lastPathComponent)
+            }
+        }
         .overlay {
             if model.isExporting {
                 ExportProgressView()
@@ -125,6 +130,36 @@ struct EditorView: View {
     }
 }
 
+/// Only appears if opening the file takes a while, as it would flicker otherwise.
+struct LoadingView: View {
+    let name: String
+    @State private var isShown = false
+
+    var body: some View {
+        ZStack {
+            if isShown {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Opening “\(name)”…")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+                .frame(maxWidth: 480)
+                .padding(.top, 12)
+            }
+        }
+        .allowsHitTesting(false)
+        .task {
+            try? await Task.sleep(for: .milliseconds(400))
+            isShown = !Task.isCancelled
+        }
+    }
+}
+
 struct ExportProgressView: View {
     @EnvironmentObject private var model: EditorModel
 
@@ -132,12 +167,19 @@ struct ExportProgressView: View {
         ZStack {
             Color.black.opacity(0.35).ignoresSafeArea()
             VStack(spacing: 14) {
-                Text(model.exportStatus)
-                    .font(.headline)
+                Group {
+                    if model.isCancellingExport {
+                        Text("Cancelling…")
+                    } else {
+                        Text(model.exportStatus)
+                    }
+                }
+                .font(.headline)
                 ProgressView(value: model.exportProgress)
                     .frame(width: 280)
                 Button("Cancel") { model.cancelExport() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(model.isCancellingExport)
             }
             .padding(24)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
