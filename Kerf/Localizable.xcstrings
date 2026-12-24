@@ -2,7 +2,6 @@
   "sourceLanguage" : "en",
   "strings" : {
     "“%@” can no longer be played. Its disk may have been disconnected, or the file may be damaged." : {
-      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {

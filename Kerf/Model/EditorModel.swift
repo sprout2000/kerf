@@ -5,14 +5,11 @@ import UniformTypeIdentifiers
 
 enum EditorError: LocalizedError {
     case unsupported(String)
-    case unplayable(String)
 
     var errorDescription: String? {
         switch self {
         case .unsupported(let name):
             return String(localized: "“\(name)” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V).")
-        case .unplayable(let name):
-            return String(localized: "“\(name)” can no longer be played. Its disk may have been disconnected, or the file may be damaged.")
         }
     }
 }
@@ -76,6 +73,8 @@ final class EditorModel: ObservableObject {
     private var unmountObservation: AnyCancellable?
     /// Where the disk with the video is mounted.
     private var volume: URL?
+    /// The video can't be played from then on, even once its disk is back.
+    private var isDisconnected = false
 
     // MARK: Segments
     @Published var segments: [Segment] = []
@@ -165,7 +164,8 @@ final class EditorModel: ObservableObject {
             .sink { [weak self] unmounted in
                 MainActor.assumeIsolated {
                     guard let self, unmounted.path == self.volume?.path else { return }
-                    self.playbackFailed()
+                    self.isDisconnected = true
+                    self.playbackFailed(of: self.player.currentItem)
                 }
             }
     }
@@ -348,6 +348,7 @@ final class EditorModel: ObservableObject {
             self.asset = asset
             self.url = url
             self.volume = volume
+            self.isDisconnected = false
             self.duration = seconds
             self.assetDuration = cmDuration
             self.timescale = timescale
@@ -475,21 +476,19 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Playback
 
-    private func playbackFailed(of item: AVPlayerItem) {
+    private func playbackFailed(of item: AVPlayerItem?) {
         // Another video may have been opened in the meantime.
-        if item === player.currentItem { playbackFailed() }
-    }
-
-    private func playbackFailed() {
-        guard let url else { return }
+        guard item === player.currentItem, let name = url?.lastPathComponent else { return }
         // Its time would go on.
         player.pause()
-        reportError(EditorError.unplayable(url.lastPathComponent).localizedDescription)
+        reportError(String(localized: "“\(name)” can no longer be played. Its disk may have been disconnected, or the file may be damaged."))
     }
 
     func togglePlay() {
         guard hasVideo else { return }
-        if player.timeControlStatus == .paused {
+        if isDisconnected {
+            playbackFailed(of: player.currentItem)
+        } else if player.timeControlStatus == .paused {
             // Interrupts a running seek, so playback never starts from an older position.
             if currentTime >= duration - 0.01 {
                 playhead.time = 0
