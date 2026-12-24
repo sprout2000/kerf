@@ -1,9 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "" : {
-
-    },
     "“%@” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V)." : {
       "localizations" : {
         "de" : {
@@ -1698,6 +1695,46 @@
         }
       }
     },
+    "Include in / exclude from export" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "In Export einschließen / vom Export ausschließen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Incluir en la exportación / excluir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Inclure dans l’exportation / exclure"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "書き出しに含める / 除外"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Incluir na exportação / excluir"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "包含在导出中 / 从导出中排除"
+          }
+        }
+      }
+    },
     "Include in export" : {
       "localizations" : {
         "de" : {
@@ -1774,6 +1811,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "包含在导出中"
+          }
+        }
+      }
+    },
+    "Include in Export    E" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "In Export einschließen    E"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Incluir en la exportación    E"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Inclure dans l’exportation    E"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "書き出しに含める    E"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Incluir na exportação    E"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "包含在导出中    E"
           }
         }
       }
