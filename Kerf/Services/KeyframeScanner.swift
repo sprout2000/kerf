@@ -9,9 +9,9 @@ import AVFoundation
 /// Times are on the asset's timeline, with edit lists applied, and are kept as `CMTime`:
 /// rounding one to just before its keyframe would pull the previous GOP into an export.
 enum KeyframeScanner {
-    /// Nonisolated async, so it runs off the main actor and is cancelled with its caller.
+    /// Runs off the main actor. Cancelling it doesn't wait for a volume that doesn't respond.
     static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> [CMTime] {
-        do {
+        try await BlockingRead.run { read in
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
@@ -24,7 +24,8 @@ enum KeyframeScanner {
             var times: [CMTime] = []
             var hasKeyframes = false
             while let sample = output.copyNextSampleBuffer() {
-                if Task.isCancelled {
+                if read.isCancelled {
+                    // Not from another thread: that isn't allowed during `copyNextSampleBuffer`.
                     reader.cancelReading()
                     throw CancellationError()
                 }
