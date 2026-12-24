@@ -40,7 +40,8 @@ final class EditorModel: ObservableObject {
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var isPlaying = false
     /// The latest seek, until it finishes. The player still reports older times meanwhile.
-    private var pendingSeek: UUID?
+    private var pendingSeek: (id: UUID, time: CMTime)?
+    private var itemObservation: NSKeyValueObservation?
 
     // MARK: Segments
     @Published var segments: [Segment] = []
@@ -175,7 +176,11 @@ final class EditorModel: ObservableObject {
             self.segments = []
             addSegment(start: 0, end: seconds)
 
-            player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+            let item = AVPlayerItem(asset: asset)
+            itemObservation = item.observe(\.status) { [weak self] _, _ in
+                Task { @MainActor in self?.finishEarlySeek() }
+            }
+            player.replaceCurrentItem(with: item)
 
             scanKeyframes(asset: asset, track: videoTrack)
         } catch {
@@ -283,20 +288,25 @@ final class EditorModel: ObservableObject {
 
     private func seek(to time: CMTime, seconds: Double) {
         currentTime = seconds
-        // An item that isn't ready yet can't take a completion handler.
+        let id = UUID()
+        pendingSeek = (id, time)
+        // An item that isn't ready yet can't take a completion handler; see `finishEarlySeek`.
         guard player.currentItem?.status == .readyToPlay else {
-            pendingSeek = nil
             player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
             return
         }
-        let id = UUID()
-        pendingSeek = id
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
                 // A newer seek interrupts this one, and is then the one to wait for.
-                if let self, self.pendingSeek == id { self.pendingSeek = nil }
+                if let self, self.pendingSeek?.id == id { self.pendingSeek = nil }
             }
         }
+    }
+
+    /// Repeats a seek made before the item was ready, to learn when it finishes.
+    private func finishEarlySeek() {
+        guard let pendingSeek, player.currentItem?.status == .readyToPlay else { return }
+        seek(to: pendingSeek.time, seconds: currentTime)
     }
 
     func seek(by delta: Double) {
@@ -404,11 +414,15 @@ final class EditorModel: ObservableObject {
 
     func moveEdge(of id: Segment.ID, start: Double? = nil, end: Double? = nil) {
         guard let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        // A segment may already be slightly under the minimum; see `isLongEnough`. Its edges
+        // then stay put, instead of being pushed out, maybe past the ends of the video.
         if let start {
-            segments[i].start = min(max(0, start), segments[i].end - minimumSegmentLength)
+            let latest = max(segments[i].start, segments[i].end - minimumSegmentLength)
+            segments[i].start = min(max(0, start), latest)
         }
         if let end {
-            segments[i].end = max(min(duration, end), segments[i].start + minimumSegmentLength)
+            let earliest = min(segments[i].end, segments[i].start + minimumSegmentLength)
+            segments[i].end = max(min(duration, end), earliest)
         }
     }
 
