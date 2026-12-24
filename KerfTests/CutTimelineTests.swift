@@ -65,6 +65,15 @@ struct CutTimelineTests {
         #expect(clicked(12, spans) == "a")
     }
 
+    /// Less than a pixel apart, such as after trimming one by a few frames.
+    @Test(arguments: [CGFloat(500), 14])
+    func ofSegmentsThatLookTheSameTheSelectedOneIsClicked(endX: CGFloat) {
+        let spans = [(id: "a", startX: CGFloat(10), endX: endX), (id: "b", startX: 10, endX: endX - 0.5)]
+        #expect(clicked(11, spans, selected: "a") == "a")
+        #expect(clicked(11, spans, selected: "b") == "b")
+        #expect(clicked(11, spans + [(id: "c", startX: 10, endX: endX - 2)], selected: "a") == "c")
+    }
+
     @Test func theSelectedSegmentDoesNotHideANarrowerOne() {
         let spans = [(id: "long", startX: CGFloat(10), endX: CGFloat(500)), (id: "inner", startX: 100, endX: 200)]
         #expect(clicked(150, spans, selected: "long") == "inner")
