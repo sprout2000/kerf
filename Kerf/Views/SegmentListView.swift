@@ -45,10 +45,7 @@ struct SegmentListView: View {
                             .tag(segment.id)
                             .contextMenu {
                                 Button("Go to Start") { model.selectSegment(segment.id, seek: true) }
-                                Button("Go to End") {
-                                    model.selectSegment(segment.id, seek: false)
-                                    model.jumpToSelectedEdge(start: false)
-                                }
+                                Button("Go to End") { model.jumpToEnd(of: segment.id) }
                                 Divider()
                                 Button {
                                     toggle(segment.id)
@@ -59,10 +56,7 @@ struct SegmentListView: View {
                                         Text("Include in Export")
                                     }
                                 }
-                                Button("Delete", role: .destructive) {
-                                    model.selectSegment(segment.id, seek: false)
-                                    model.deleteSelectedSegment()
-                                }
+                                Button("Delete", role: .destructive) { model.deleteSegment(segment.id) }
                             }
                     }
                 }
