@@ -296,7 +296,8 @@ final class EditorModelTests {
         // Long enough for a second message.
         try await Task.sleep(for: .milliseconds(100))
         #expect(model.errorMessage?.contains(damaged.lastPathComponent) == true)
-        #expect(model.errorMessage?.contains("\n\n") == false)
+        model.dismissError()
+        #expect(model.errorMessage == nil)
     }
 
     /// Views that don't show the time would be updated 30 times a second.
@@ -345,6 +346,23 @@ final class EditorModelTests {
         player.addSubview(overlay)
         #expect(!isFocused(player))
         #expect(!isFocused(overlay))
+    }
+
+    /// Behind an export, only these are kept from the video.
+    @Test func theVideosOwnKeysAreRecognized() throws {
+        let player = AVPlayerView()
+        let inside = NSView()
+        player.addSubview(inside)
+        let space = try #require(keyEvent(" ", keyCode: 49))
+        #expect(AppDelegate.isForPlayer(space, focus: player))
+        #expect(AppDelegate.isForPlayer(space, focus: inside))
+        #expect(!AppDelegate.isForPlayer(space, focus: NSButton()))
+        #expect(!AppDelegate.isForPlayer(space, focus: nil))
+
+        let tab = try #require(keyEvent("\t", keyCode: 48))
+        let escape = try #require(keyEvent("\u{1B}", keyCode: 53))
+        let quit = try #require(keyEvent("q", keyCode: 12, modifiers: .command))
+        for event in [tab, escape, quit] { #expect(!AppDelegate.isForPlayer(event, focus: player)) }
     }
 
     @Test func webLinksAreRefused() throws {
@@ -1507,16 +1525,20 @@ final class EditorModelTests {
         #expect(files.count == 1)
         #expect(model.exportedBeforeError.map(\.lastPathComponent) == files)
 
-        // Another error doesn't take the place of this one.
+        // Another error waits until this one is dismissed: an open alert doesn't change.
         let failure = try #require(model.errorMessage)
         let bogus = folder.appendingPathComponent("bogus.mov")
         setPermissions(0o700)
         try Data("not a movie".utf8).write(to: bogus)
         await model.load(bogus)
-        let both = try #require(model.errorMessage)
-        #expect(both.hasPrefix(failure) && both.count > failure.count)
+        // The same again isn't repeated.
+        await model.load(bogus)
+        #expect(model.errorMessage == failure)
         #expect(model.exportedBeforeError.map(\.lastPathComponent) == files)
 
+        model.dismissError()
+        #expect(model.errorMessage?.contains(bogus.lastPathComponent) == true)
+        #expect(model.exportedBeforeError.isEmpty)
         model.dismissError()
         #expect(model.errorMessage == nil)
         #expect(model.exportedBeforeError.isEmpty)

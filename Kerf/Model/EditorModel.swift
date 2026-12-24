@@ -101,9 +101,15 @@ final class EditorModel: ObservableObject {
     /// Kept until another video is loaded. Without one, exports go next to the video.
     @Published var chosenExportFolder: URL?
     var exportFolder: URL? { chosenExportFolder ?? url?.deletingLastPathComponent() }
-    @Published private(set) var errorMessage: String?
-    /// Files saved before an export failed, offered along with `errorMessage`.
-    @Published private(set) var exportedBeforeError: [URL] = []
+    private struct ErrorReport: Equatable {
+        let message: String
+        /// Files saved before an export failed, offered along with the message.
+        let savedFiles: [URL]
+    }
+    /// The first one is on screen until it's dismissed. An open alert wouldn't show any changes.
+    @Published private var errors: [ErrorReport] = []
+    var errorMessage: String? { errors.first?.message }
+    var exportedBeforeError: [URL] { errors.first?.savedFiles ?? [] }
     @Published private(set) var isExporting = false
     @Published private var isConfirmingDiscard = false
     /// Nothing new can be started then, as quitting wouldn't wait for it.
@@ -739,17 +745,16 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Errors
 
-    /// Shows an error. One that is still on screen stays there, along with its files.
+    /// Shows an error, after those that haven't been dismissed yet.
     private func reportError(_ message: String, savedFiles: [URL] = []) {
-        exportedBeforeError += savedFiles
-        guard let current = errorMessage else { errorMessage = message; return }
+        let report = ErrorReport(message: message, savedFiles: savedFiles)
         // Trying the same thing again doesn't repeat the message.
-        if !current.components(separatedBy: "\n\n").contains(message) { errorMessage = current + "\n\n" + message }
+        if !errors.contains(report) { errors.append(report) }
     }
 
+    /// Goes on to the next one, if any.
     func dismissError() {
-        errorMessage = nil
-        exportedBeforeError = []
+        if !errors.isEmpty { errors.removeFirst() }
     }
 
     // MARK: - Export
