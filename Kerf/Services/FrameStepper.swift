@@ -35,7 +35,7 @@ struct FrameStepper {
     func frameStart(at time: CMTime) -> CMTime? {
         let shown = time + tolerance
         guard let edit = edits.last(where: { $0.target.containsTime(shown) }) else { return nil }
-        let mediaTime = CMTimeMapTimeFromRangeToRange(shown, fromRange: edit.target, toRange: edit.source)
+        let mediaTime = self.mediaTime(shown, in: edit)
         guard let cursor = track.makeSampleCursor(presentationTimeStamp: mediaTime) else { return nil }
         let start = timelineTime(cursor.presentationTimeStamp, in: edit)
         return CMTimeAbsoluteValue(start - time) <= tolerance ? start : nil
@@ -73,7 +73,7 @@ struct FrameStepper {
             let nextStart = edits.map(\.target.start).first { $0 > time } ?? duration
             return min(time - tolerance + typicalFrame, nextStart)
         }
-        let mediaTime = CMTimeMapTimeFromRangeToRange(time, fromRange: edit.target, toRange: edit.source)
+        let mediaTime = self.mediaTime(time, in: edit)
         guard let cursor = track.makeSampleCursor(presentationTimeStamp: mediaTime) else {
             return time - tolerance + typicalFrame
         }
@@ -86,7 +86,7 @@ struct FrameStepper {
     private func previous(before time: CMTime) -> CMTime {
         var time = time + tolerance
         if let edit = edits.last(where: { $0.target.containsTime(time) }) {
-            let mediaTime = CMTimeMapTimeFromRangeToRange(time, fromRange: edit.target, toRange: edit.source)
+            let mediaTime = self.mediaTime(time, in: edit)
             guard let cursor = track.makeSampleCursor(presentationTimeStamp: mediaTime) else {
                 return time - tolerance - typicalFrame
             }
@@ -98,8 +98,9 @@ struct FrameStepper {
             time = edit.target.start + tolerance
         }
         guard let edit = edits.last(where: { $0.target.end <= time }) else { return .zero }
-        // No frames between that edit and this time.
-        if time - edit.target.end > tolerance {
+        // No frames between that edit and this time. Its end may have been rounded up, on top of
+        // the tolerance already added.
+        if time - edit.target.end > tolerance + tolerance {
             return max(time - tolerance - typicalFrame, edit.target.end)
         }
         return lastFrame(of: edit) ?? time - tolerance - typicalFrame
@@ -110,8 +111,16 @@ struct FrameStepper {
             .map { timelineTime($0.presentationTimeStamp, in: edit) }
     }
 
+    /// The time of the sample shown at `time`. A freeze frame shows the same one all along: its
+    /// source has no length, which can't be mapped to or from.
+    private func mediaTime(_ time: CMTime, in edit: CMTimeMapping) -> CMTime {
+        guard edit.source.duration > .zero else { return edit.source.start }
+        return CMTimeMapTimeFromRangeToRange(time, fromRange: edit.target, toRange: edit.source)
+    }
+
     /// An edit may start in the middle of a frame, which is then shown from the edit's start.
     private func timelineTime(_ mediaTime: CMTime, in edit: CMTimeMapping) -> CMTime {
+        guard edit.source.duration > .zero else { return edit.target.start }
         let time = CMTimeMapTimeFromRangeToRange(max(mediaTime, edit.source.start),
                                                  fromRange: edit.source, toRange: edit.target)
         return undoingRounding(of: time, in: edit)
