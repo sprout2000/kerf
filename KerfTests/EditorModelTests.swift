@@ -877,7 +877,7 @@ final class EditorModelTests {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let output = folder.appendingPathComponent("frame").appendingPathExtension(pathExtension)
-        await model.saveSnapshot(of: try #require(model.asset), at: .zero, to: output)
+        await model.saveSnapshot(of: try #require(model.asset), at: .zero, to: output).value
 
         #expect(model.errorMessage == nil)
         let image = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
@@ -887,7 +887,7 @@ final class EditorModelTests {
 
     @Test func aSnapshotThatCannotBeSavedIsReported() async throws {
         let output = URL(fileURLWithPath: "/missing-\(UUID().uuidString)/frame.png")
-        await model.saveSnapshot(of: try #require(model.asset), at: .zero, to: output)
+        await model.saveSnapshot(of: try #require(model.asset), at: .zero, to: output).value
         #expect(model.errorMessage != nil)
     }
 
@@ -897,7 +897,7 @@ final class EditorModelTests {
         let volume = StuckVolume()
         defer { volume.release() }
         model.writeSnapshot = { _, _ in volume.block() }
-        Task { [model] in await model.saveSnapshot(of: asset, at: .zero, to: URL(fileURLWithPath: "/frame.png")) }
+        model.saveSnapshot(of: asset, at: .zero, to: URL(fileURLWithPath: "/frame.png"))
         try await wait(for: "write") { volume.wasAsked }
         #expect(!volume.hasAnswered)
     }
@@ -916,7 +916,7 @@ final class EditorModelTests {
             }
         }
         func save(_ name: String) {
-            Task { [model] in await model.saveSnapshot(of: asset, at: .zero, to: URL(fileURLWithPath: "/\(name)")) }
+            model.saveSnapshot(of: asset, at: .zero, to: URL(fileURLWithPath: "/\(name)"))
         }
         save("same.png")
         try await wait(for: "first write") { volume.wasAsked }
@@ -1251,6 +1251,68 @@ final class EditorModelTests {
         #expect(asked == 1)
         #expect(delegate.model.isExporting)
         await delegate.model.stopExport()
+    }
+
+    @Test func quittingWaitsForASnapshot() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let output = folder.appendingPathComponent("frame.png")
+        let delegate = AppDelegate()
+        await delegate.model.load(source)
+        delegate.confirmQuitWhileExporting = { Issue.record("Asked without an export"); return false }
+        var wasSaved: Bool?
+        delegate.replyToQuit = { _ in wasSaved = FileManager.default.fileExists(atPath: output.path) }
+
+        delegate.model.saveSnapshot(of: try #require(delegate.model.asset), at: .zero, to: output)
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateLater)
+        try await wait(for: "quit") { wasSaved != nil }
+        #expect(wasSaved == true)
+        #expect(!delegate.model.isSavingSnapshots)
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
+    }
+
+    @Test(arguments: [false, true])
+    func quittingAsksAboutAnExportStartedWhileItWaits(stop: Bool) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let snapshotVolume = StuckVolume(), exportVolume = StuckVolume()
+        defer { snapshotVolume.release(); exportVolume.release() }
+        let delegate = AppDelegate()
+        let model = delegate.model
+        await model.load(source)
+        model.writeSnapshot = { _, _ in snapshotVolume.block() }
+        model.findUniqueURL = { folder, _, _, _ in
+            exportVolume.block()
+            return folder.appendingPathComponent("cut.mov")
+        }
+        var asked = 0
+        delegate.confirmQuitWhileExporting = { asked += 1; return stop }
+        var reply: Bool?
+        delegate.replyToQuit = { reply = $0 }
+
+        model.saveSnapshot(of: try #require(model.asset), at: .zero, to: URL(fileURLWithPath: "/frame.png"))
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateLater)
+        try await wait(for: "write") { snapshotVolume.wasAsked }
+        startExport(of: model, to: folder)
+        #expect(asked == 0)
+        snapshotVolume.release()
+        try await wait(for: "reply") { reply != nil }
+        #expect(reply == stop)
+        #expect(asked == 1)
+        #expect(model.isExporting == !stop)
+        await model.stopExport()
+    }
+
+    @Test func aSnapshotThatIsStuckDoesNotPreventQuitting() async throws {
+        let volume = StuckVolume()
+        defer { volume.release() }
+        model.writeSnapshot = { _, _ in volume.block() }
+        model.saveSnapshot(of: try #require(model.asset), at: .zero, to: URL(fileURLWithPath: "/frame.png"))
+        try await wait(for: "write") { volume.wasAsked }
+
+        await model.finishSnapshots(within: .milliseconds(100))
+        #expect(!volume.hasAnswered)
+        #expect(model.isSavingSnapshots)
     }
 
     // MARK: Keyboard

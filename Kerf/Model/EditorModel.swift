@@ -90,8 +90,10 @@ final class EditorModel: ObservableObject {
     /// Bumped by each `load` and export, so a slower, older load can't replace the video.
     private var loadGeneration = 0
     private var exportTask: Task<Void, Never>?
-    /// The latest snapshot being saved in each file.
+    /// The latest snapshot saved in each file, kept until all are done.
     private var snapshotTasks: [URL: Task<Void, Never>] = [:]
+    private var unsavedSnapshots = 0
+    var isSavingSnapshots: Bool { unsavedSnapshots > 0 }
 
     init() {
         player.actionAtItemEnd = .pause
@@ -591,15 +593,29 @@ final class EditorModel: ObservableObject {
                                                        suffix: "-\(TimeFormat.fileStamp(time.seconds)).png")
         guard panel.runModal() == .OK, let output = panel.url else { return }
 
-        Task { await saveSnapshot(of: asset, at: time, to: output) }
+        saveSnapshot(of: asset, at: time, to: output)
     }
 
-    func saveSnapshot(of asset: AVAsset, at time: CMTime, to output: URL) async {
+    /// Counts as being saved right away, so that quitting can't miss it.
+    @discardableResult
+    func saveSnapshot(of asset: AVAsset, at time: CMTime, to output: URL) -> Task<Void, Never> {
         let previous = snapshotTasks[output]
-        let task = Task { await saveSnapshot(of: asset, at: time, to: output, after: previous) }
+        unsavedSnapshots += 1
+        let task = Task {
+            await saveSnapshot(of: asset, at: time, to: output, after: previous)
+            unsavedSnapshots -= 1
+            if !isSavingSnapshots { snapshotTasks = [:] }
+        }
         snapshotTasks[output] = task
-        await task.value
-        if snapshotTasks[output] == task { snapshotTasks[output] = nil }
+        return task
+    }
+
+    /// Waits until all snapshots are saved, but no longer than `limit`: their volume may not respond.
+    func finishSnapshots(within limit: Duration) async {
+        let deadline = ContinuousClock.now + limit
+        while isSavingSnapshots, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     /// Waits for `previous`, which saves an older frame in the same file, so that it can't replace this one.

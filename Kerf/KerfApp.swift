@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: String(localized: "Stop and Quit"))
         return alert.runModal() == .alertSecondButtonReturn
     }
+    /// Quits, or stays open, after `.terminateLater`. Tests replace it.
+    var replyToQuit: (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Single-key shortcuts (Space, I, O, arrows …) are handled here so that
@@ -64,11 +66,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard model.isExporting else { return .terminateNow }
-        guard confirmQuitWhileExporting() else { return .terminateCancel }
+        guard model.isExporting || model.isSavingSnapshots else { return .terminateNow }
+        if model.isExporting, !confirmQuitWhileExporting() { return .terminateCancel }
         Task {
             await model.stopExport()
-            sender.reply(toApplicationShouldTerminate: true)
+            // One that fails now isn't reported: an alert could hold up a logout or shutdown.
+            await model.finishSnapshots(within: .seconds(5))
+            // The window can be used during the wait, so another export may have started.
+            while model.isExporting {
+                guard confirmQuitWhileExporting() else { return replyToQuit(false) }
+                await model.stopExport()
+            }
+            replyToQuit(true)
         }
         return .terminateLater
     }
