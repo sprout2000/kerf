@@ -2,11 +2,20 @@ import AVFoundation
 import CoreVideo
 import Foundation
 import os
+import Testing
 @testable import Kerf
 
 enum TestSupportError: Error {
     case writerFailed(Error?)
     case noPixelBuffer
+}
+
+@MainActor
+func wait(for what: Comment, until condition: () -> Bool) async throws {
+    for _ in 0..<250 where !condition() {
+        try await Task.sleep(nanoseconds: 20_000_000)
+    }
+    try #require(condition(), what)
 }
 
 /// Creates small H.264 test videos on disk.
