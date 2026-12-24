@@ -2765,6 +2765,46 @@
         }
       }
     },
+    "Only one video can be open at a time. The others were ignored." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Es kann nur ein Video gleichzeitig geöffnet sein. Die anderen wurden ignoriert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Solo puede haber un vídeo abierto a la vez. Los demás se han ignorado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Une seule vidéo peut être ouverte à la fois. Les autres ont été ignorées."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "一度に開ける動画は1本だけです。ほかの動画は開きませんでした。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Só é possível abrir um vídeo por vez. Os outros foram ignorados."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "一次只能打开一个视频。其他视频已被忽略。"
+          }
+        }
+      }
+    },
     "Open Video…" : {
       "localizations" : {
         "de" : {

@@ -1,3 +1,4 @@
+import AVKit
 import Combine
 import SwiftUI
 
@@ -58,9 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if let url = urls.first {
-            model.open(url)
-        }
+        model.open(urls)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -87,7 +86,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         else { return false }
         // Let text fields receive their own keystrokes.
         if window.firstResponder is NSText { return false }
-        return true
+        let isSpace = event.keyCode == 49
+        return !(isSpace && Self.isControlFocused(window.firstResponder,
+                                                  keyboardNavigation: NSApp.isFullKeyboardAccessEnabled))
+    }
+
+    /// Whether Space should press the focused control, such as a button reached with Tab. That
+    /// needs the system's keyboard navigation. SwiftUI uses several kinds of views for controls,
+    /// so this rules out what has the focus otherwise: the window, the segment list or the video.
+    static func isControlFocused(_ responder: NSResponder?, keyboardNavigation: Bool) -> Bool {
+        guard keyboardNavigation, let responder else { return false }
+        if responder is NSWindow || responder is NSTableView { return false }
+        let ancestors = sequence(first: responder as? NSView, next: { $0?.superview }).prefix { $0 != nil }
+        return !ancestors.contains { $0 is AVPlayerView }
     }
 }
 
