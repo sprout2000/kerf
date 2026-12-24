@@ -5,6 +5,11 @@ import AppKit
 /// videos could otherwise stay for good in a hidden folder.
 struct WorkFolders {
     var defaults = UserDefaults.standard
+    /// Tells the folders of this launch from those of earlier ones. The process ID doesn't: it can be
+    /// the same again.
+    var launch = currentLaunch
+
+    private static let currentLaunch = UUID().uuidString
 
     /// Followed by the path of the folder. With a key for each folder, several copies of the app
     /// don't overwrite each other's.
@@ -18,40 +23,59 @@ struct WorkFolders {
                                                  appropriateFor: target.appendingPathComponent(url.lastPathComponent),
                                                  create: true)
         try? Data().write(to: Self.marker(in: folder))
-        remember(folder, volume: Self.volume(of: folder))
+        remember(folder, volume: Self.volume(of: folder), root: Self.root(of: folder))
         return folder
     }
 
-    /// Remembers that this process uses the folder.
-    func remember(_ folder: URL, volume: String?) {
-        var entry: [String: Any] = ["process": Int(getpid())]
+    /// Remembers that this process uses the folder. `root` is where its volume is mounted.
+    func remember(_ folder: URL, volume: String?, root: String? = nil) {
+        var entry: [String: Any] = ["process": Int(getpid()), "launch": launch]
         entry["volume"] = volume
+        entry["root"] = root
         defaults.set(entry, forKey: Self.keyPrefix + folder.path)
     }
 
     /// Removes the folder with its contents, and forgets it unless that failed.
     func remove(_ folder: URL) {
-        let marker = Self.marker(in: folder)
+        remove(folder, at: folder)
+    }
+
+    /// `location` is where the folder is now.
+    private func remove(_ folder: URL, at location: URL) {
+        let marker = Self.marker(in: location)
         do {
             // The marker goes last: without it, the next launch wouldn't remove what is left.
-            for item in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            for item in try FileManager.default.contentsOfDirectory(at: location, includingPropertiesForKeys: nil)
             where item.lastPathComponent != marker.lastPathComponent {
                 try FileManager.default.removeItem(at: item)
             }
-            try FileManager.default.removeItem(at: folder)
+            try FileManager.default.removeItem(at: location)
         } catch {}
-        if Self.isMissing(folder) { forget(folder) }
+        if Self.isMissing(location) { forget(folder, at: location) }
     }
 
     /// Like `remove`, but only if `make` made the folder: nothing else may be removed because of what
     /// the defaults say. The name doesn't tell, as it can depend on the language.
     func removeLeftover(_ folder: URL) {
-        let marker = Self.marker(in: folder)
+        // An export may have started to use the same path in the meantime.
+        guard let entry = entry(for: folder), !isOfThisLaunch(entry) else { return }
+        let location = Self.location(of: folder, entry: entry)
+        let marker = Self.marker(in: location)
         if FileManager.default.fileExists(atPath: marker.path) {
-            remove(folder)
+            remove(folder, at: location)
         } else if Self.isMissing(marker) {
-            forget(folder)
+            forget(folder, at: location)
         }
+    }
+
+    /// Finds the folder if its disk has been renamed, or is mounted somewhere else.
+    private static func location(of folder: URL, entry: [String: Any]) -> URL {
+        guard let volume = entry["volume"] as? String, volume != self.volume(of: folder),
+              let root = entry["root"] as? String, folder.path.hasPrefix(root + "/"),
+              let disk = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeUUIDStringKey])?
+                .first(where: { (try? $0.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString == volume })
+        else { return folder }
+        return disk.appendingPathComponent(String(folder.path.dropFirst(root.count + 1)), isDirectory: true)
     }
 
     /// Unlike `!fileExists`, this is false if the volume can't be read right now.
@@ -66,18 +90,27 @@ struct WorkFolders {
 
     /// Does nothing without the folder's disk, or with another one in its place: then the folder only
     /// seems to be gone.
-    private func forget(_ folder: URL) {
-        let key = Self.keyPrefix + folder.path
-        let volume = defaults.dictionary(forKey: key)?["volume"] as? String
-        if volume == nil || volume == Self.volume(of: folder) { defaults.removeObject(forKey: key) }
+    private func forget(_ folder: URL, at location: URL) {
+        let volume = entry(for: folder)?["volume"] as? String
+        if volume == nil || volume == Self.volume(of: location) {
+            defaults.removeObject(forKey: Self.keyPrefix + folder.path)
+        }
     }
 
-    /// The folders that are no longer in use. Only for the launch: later, those of this process are.
+    private func entry(for folder: URL) -> [String: Any]? {
+        defaults.dictionary(forKey: Self.keyPrefix + folder.path)
+    }
+
+    private func isOfThisLaunch(_ entry: [String: Any]) -> Bool { entry["launch"] as? String == launch }
+
+    /// The folders that are no longer in use.
     func leftovers(isInUse: (pid_t) -> Bool = isOtherCopyRunning) -> [URL] {
         defaults.dictionaryRepresentation().compactMap { key, value in
-            guard key.hasPrefix(Self.keyPrefix), let process = (value as? [String: Any])?["process"] as? Int,
-                  !isInUse(pid_t(process))
+            guard key.hasPrefix(Self.keyPrefix), let entry = value as? [String: Any], !isOfThisLaunch(entry),
+                  let process = entry["process"] as? Int
             else { return nil }
+            // Damaged defaults may have a number that can't be a process.
+            if let process = pid_t(exactly: process), isInUse(process) { return nil }
             return URL(fileURLWithPath: String(key.dropFirst(Self.keyPrefix.count)), isDirectory: true)
         }
     }
@@ -89,6 +122,14 @@ struct WorkFolders {
     }
 
     private static func marker(in folder: URL) -> URL { folder.appendingPathComponent(".kerf-export") }
+
+    /// Where the volume of an existing folder is mounted. Not for the startup disk, which doesn't move.
+    private static func root(of folder: URL) -> String? {
+        guard let root = try? folder.resourceValues(forKeys: [.volumeURLKey]).volume?.path, root != "/",
+              folder.path.hasPrefix(root + "/")
+        else { return nil }
+        return root
+    }
 
     /// Identifies the volume the folder is on, or would be on if it's gone.
     static func volume(of folder: URL) -> String? {
