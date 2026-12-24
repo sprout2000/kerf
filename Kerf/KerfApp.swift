@@ -104,26 +104,32 @@ struct KerfCommands: Commands {
                 .disabled(!model.hasVideo)
         }
         CommandMenu("Playback") {
-            Button("Play / Pause    Space") { model.togglePlay() }
-            Divider()
-            Button("Previous Frame    ←") { model.stepFrame(-1) }
-            Button("Next Frame    →") { model.stepFrame(1) }
-            Button("Back 1 Second    ⇧←") { model.seek(by: -1) }
-            Button("Forward 1 Second    ⇧→") { model.seek(by: 1) }
-            Divider()
-            Button("Previous Keyframe    ↑") { model.jumpToKeyframe(forward: false) }
-            Button("Next Keyframe    ↓") { model.jumpToKeyframe(forward: true) }
+            Group {
+                Button("Play / Pause    Space") { model.togglePlay() }
+                Divider()
+                Button("Previous Frame    ←") { model.stepFrame(-1) }
+                Button("Next Frame    →") { model.stepFrame(1) }
+                Button("Back 1 Second    ⇧←") { model.seek(by: -1) }
+                Button("Forward 1 Second    ⇧→") { model.seek(by: 1) }
+                Divider()
+                Button("Previous Keyframe    ↑") { model.jumpToKeyframe(forward: false) }
+                Button("Next Keyframe    ↓") { model.jumpToKeyframe(forward: true) }
+            }
+            .disabled(!model.canEdit)
         }
         CommandMenu("Segment") {
-            Button("Set Cut Start    I") { model.setStart() }
-            Button("Set Cut End    O") { model.setEnd() }
-            Divider()
-            Button("New Segment at Playhead    N") { model.addSegment() }
-            Button("Split Segment at Playhead    S") { model.splitSelectedSegment() }
-            Button("Delete Segment    ⌫") { model.deleteSelectedSegment() }
-            Divider()
-            Button("Go to Segment Start    [") { model.jumpToSelectedEdge(start: true) }
-            Button("Go to Segment End    ]") { model.jumpToSelectedEdge(start: false) }
+            Group {
+                Button("Set Cut Start    I") { model.setStart() }
+                Button("Set Cut End    O") { model.setEnd() }
+                Divider()
+                Button("New Segment at Playhead    N") { model.addSegment() }
+                Button("Split Segment at Playhead    S") { model.splitSelectedSegment() }
+                Button("Delete Segment    ⌫") { model.deleteSelectedSegment() }
+                Divider()
+                Button("Go to Segment Start    [") { model.jumpToSelectedEdge(start: true) }
+                Button("Go to Segment End    ]") { model.jumpToSelectedEdge(start: false) }
+            }
+            .disabled(!model.canEdit)
         }
     }
 }
