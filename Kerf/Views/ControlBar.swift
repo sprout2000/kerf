@@ -38,6 +38,7 @@ struct ControlBar: View {
                 transportButton("Previous Frame", symbol: "backward.frame.fill", help: "Previous Frame (←)") {
                     model.stepFrame(-1)
                 }
+                // The names of these symbols are right: "Play" and "Pause".
                 Button { model.togglePlay() } label: {
                     Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 20))
