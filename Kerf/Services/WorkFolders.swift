@@ -31,17 +31,36 @@ struct WorkFolders {
 
     /// Removes the folder with its contents, and forgets it unless that failed.
     func remove(_ folder: URL) {
-        try? FileManager.default.removeItem(at: folder)
-        if !FileManager.default.fileExists(atPath: folder.path) { forget(folder) }
+        let marker = Self.marker(in: folder)
+        do {
+            // The marker goes last: without it, the next launch wouldn't remove what is left.
+            for item in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            where item.lastPathComponent != marker.lastPathComponent {
+                try FileManager.default.removeItem(at: item)
+            }
+            try FileManager.default.removeItem(at: folder)
+        } catch {}
+        if Self.isMissing(folder) { forget(folder) }
     }
 
     /// Like `remove`, but only if `make` made the folder: nothing else may be removed because of what
     /// the defaults say. The name doesn't tell, as it can depend on the language.
     func removeLeftover(_ folder: URL) {
-        if FileManager.default.fileExists(atPath: Self.marker(in: folder).path) {
+        let marker = Self.marker(in: folder)
+        if FileManager.default.fileExists(atPath: marker.path) {
             remove(folder)
-        } else {
+        } else if Self.isMissing(marker) {
             forget(folder)
+        }
+    }
+
+    /// Unlike `!fileExists`, this is false if the volume can't be read right now.
+    private static func isMissing(_ url: URL) -> Bool {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            return false
+        } catch {
+            return (error as? CocoaError)?.code == .fileReadNoSuchFile
         }
     }
 
