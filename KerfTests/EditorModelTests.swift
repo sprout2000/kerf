@@ -74,7 +74,7 @@ final class EditorModelTests {
             let folder = try TestVideo.makeTemporaryFolder()
             defer { try? FileManager.default.removeItem(at: folder) }
             model.exportResult = nil
-            model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
+            startExport(of: model, to: folder, mode: mode, container: container)
             try await wait(for: "export") { !model.isExporting }
             let files = try #require(model.exportResult).files
             try #require(files.count == (mode == .merge ? 1 : 2))
@@ -83,6 +83,30 @@ final class EditorModelTests {
                 #expect(timecodes.isEmpty == (loss != nil))
             }
         }
+    }
+
+    /// Compares what the export sheet says with what the exported file has, for a video named
+    /// `video.<pathExtension>`.
+    @Test(arguments: ["mov", "m4v", "mp4"], [ContainerFormat.source, .mov, .mp4])
+    func theChapterNoteMatchesTheExport(pathExtension: String, container: ContainerFormat) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = folder.appendingPathComponent("video.\(pathExtension)")
+        try FileManager.default.moveItem(at: try await TestVideo.make(seconds: 1, withChapters: true), to: video)
+        await model.load(video)
+
+        for mode in [ExportMode.separate, .merge] {
+            model.exportResult = nil
+            startExport(of: model, to: folder, mode: mode, container: container)
+            try await wait(for: "export") { !model.isExporting }
+            let file = try #require(model.exportResult?.files.first)
+            let hasChapters = try await !AVURLAsset(url: file).load(.availableChapterLocales).isEmpty
+            #expect(hasChapters != model.losesChapters(container: container))
+        }
+    }
+
+    @Test func videosWithoutChaptersHaveNoChapterNote() {
+        #expect(!model.losesChapters(container: .mp4))
     }
 
     @Test func videosWithoutTimecodeHaveNoTimecodeNote() {
@@ -1256,8 +1280,9 @@ final class EditorModelTests {
 
     // MARK: Interrupting an export
 
-    private func startExport(of model: EditorModel, to folder: URL, mode: ExportMode = .merge) {
-        model.export(with: ExportOptions(mode: mode, container: .mov, cutMode: .precise, folder: folder))
+    private func startExport(of model: EditorModel, to folder: URL, mode: ExportMode = .merge,
+                             container: ContainerFormat = .mov) {
+        model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
     }
 
     private func stopExport(of model: EditorModel) async throws {

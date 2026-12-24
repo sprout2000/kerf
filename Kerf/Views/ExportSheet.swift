@@ -24,12 +24,14 @@ struct ExportSheet: View {
                     .pickerStyle(.radioGroup)
 
                     Picker("Format", selection: $container) {
-                        Text("Same as source").tag(ContainerFormat.source)
+                        Text("Same as source (.\(sourceExtension))").tag(ContainerFormat.source)
                         Text("QuickTime (.mov)").tag(ContainerFormat.mov)
                         Text("MPEG-4 (.mp4)").tag(ContainerFormat.mp4)
                     }
                 } footer: {
-                    if let timecodeNote { footnote(timecodeNote) }
+                    let notes = [timecodeNote, chapterNote].compactMap { $0 }
+                    // Even an empty footer would take up space.
+                    if !notes.isEmpty { footnote(notes.joined(separator: "\n")) }
                 }
 
                 Section {
@@ -93,6 +95,11 @@ struct ExportSheet: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// Not always that of the source: other formats, such as 3GP, are saved as QuickTime files.
+    private var sourceExtension: String {
+        model.url.map { Exporter.fileType(for: .source, source: $0).1 } ?? ""
+    }
+
     private var timecodeNote: String? {
         switch model.timecodeLoss(mode: mode, container: container, cutMode: cutMode) {
         case .gapsOrOverlaps:
@@ -106,6 +113,11 @@ struct ExportSheet: View {
 
     private var merge: EditorModel.Merge? {
         mode == .merge ? model.merge(model.enabledSegments, cutMode: cutMode) : nil
+    }
+
+    private var chapterNote: String? {
+        guard model.losesChapters(container: container) else { return nil }
+        return String(localized: "This video's chapters will be left out. QuickTime (.mov) files keep them.")
     }
 
     private var keptPartsWarning: String? {

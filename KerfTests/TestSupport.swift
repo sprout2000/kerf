@@ -28,6 +28,7 @@ enum TestVideo {
                      frameDuration: CMTime = CMTime(value: 1, timescale: 30),
                      frameTimes: [Int64]? = nil,
                      withTimecode: Bool = false,
+                     withChapters: Bool = false,
                      codec: AVVideoCodecType = .h264) async throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("kerf-test-\(UUID().uuidString)")
@@ -62,11 +63,16 @@ enum TestVideo {
             writer.add(timecode.input)
             input.addTrackAssociation(withTrackOf: timecode.input, type: AVAssetTrack.AssociationType.timecode.rawValue)
         }
+        let chapters = withChapters ? try chapterTrack(seconds: seconds) : nil
+        if let chapters {
+            writer.add(chapters.input)
+            input.addTrackAssociation(withTrackOf: chapters.input, type: AVAssetTrack.AssociationType.chapterList.rawValue)
+        }
         guard writer.startWriting() else { throw TestSupportError.writerFailed(writer.error) }
         writer.startSession(atSourceTime: .zero)
-        if let timecode {
-            timecode.input.append(timecode.sample)
-            timecode.input.markAsFinished()
+        for track in [timecode, chapters].compactMap({ $0 }) {
+            track.input.append(track.sample)
+            track.input.markAsFinished()
         }
 
         let frameCount = frameTimes?.count ?? Int(seconds / frameDuration.seconds)
@@ -102,13 +108,39 @@ enum TestVideo {
         let format = try CMTimeCodeFormatDescription(timeCodeFormatType: .timeCode32,
                                                      frameDuration: CMTime(value: 1, timescale: 30),
                                                      frameQuanta: 30, flags: .twentyFourHourMax)
-        let block = try CMBlockBuffer(length: 4, flags: .assureMemoryNow)
-        try withUnsafeBytes(of: Int32(108_000).bigEndian) { try block.replaceDataBytes(with: $0) }
+        let frame = withUnsafeBytes(of: Int32(108_000).bigEndian) { Array($0) }
+        return (AVAssetWriterInput(mediaType: .timecode, outputSettings: nil, sourceFormatHint: format),
+                try singleSample(frame, format: format, seconds: seconds))
+    }
+
+    /// A text track with one chapter that covers the whole video.
+    private static func chapterTrack(seconds: Double) throws -> (input: AVAssetWriterInput, sample: CMSampleBuffer) {
+        // A QuickTime text sample description: size, type, 6 reserved bytes, data reference 1, and
+        // 43 bytes of styles, for which 0 will do.
+        let description: [UInt8] = [0, 0, 0, 59] + Array("text".utf8) + [0, 0, 0, 0, 0, 0, 0, 1]
+            + [UInt8](repeating: 0, count: 43)
+        var created: CMFormatDescription?
+        CMTextFormatDescriptionCreateFromBigEndianTextDescriptionData(
+            allocator: nil, bigEndianTextDescriptionData: description, size: description.count, flavor: nil,
+            mediaType: kCMMediaType_Text, formatDescriptionOut: &created)
+        guard let format = created else { throw TestSupportError.writerFailed(nil) }
+        let input = AVAssetWriterInput(mediaType: .text, outputSettings: nil, sourceFormatHint: format)
+        input.languageCode = "eng"
+        input.marksOutputTrackAsEnabled = false
+        // The length of the title, then the title.
+        let title: [UInt8] = [0, 5] + Array("Intro".utf8)
+        return (input, try singleSample(title, format: format, seconds: seconds))
+    }
+
+    /// A sample that covers the whole video.
+    private static func singleSample(_ data: [UInt8], format: CMFormatDescription,
+                                     seconds: Double) throws -> CMSampleBuffer {
+        let block = try CMBlockBuffer(length: data.count, flags: .assureMemoryNow)
+        try data.withUnsafeBytes { try block.replaceDataBytes(with: $0) }
         let timing = CMSampleTimingInfo(duration: CMTime(seconds: seconds, preferredTimescale: 600),
                                         presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
-        let sample = try CMSampleBuffer(dataBuffer: block, formatDescription: format, numSamples: 1,
-                                        sampleTimings: [timing], sampleSizes: [4])
-        return (AVAssetWriterInput(mediaType: .timecode, outputSettings: nil, sourceFormatHint: format), sample)
+        return try CMSampleBuffer(dataBuffer: block, formatDescription: format, numSamples: 1,
+                                  sampleTimings: [timing], sampleSizes: [data.count])
     }
 
     static func metadataItem(_ identifier: AVMetadataIdentifier, _ value: String) -> AVMetadataItem {
