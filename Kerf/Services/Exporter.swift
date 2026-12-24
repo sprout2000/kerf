@@ -98,7 +98,7 @@ enum Exporter {
             let (language, languageTag) = try await track.load(.languageCode, .extendedLanguageTag)
             guard let target = composition.addMutableTrack(withMediaType: track.mediaType,
                                                            preferredTrackID: kCMPersistentTrackID_Invalid)
-            else { continue }
+            else { throw ExportError.failed }
             target.preferredTransform = transform
             target.preferredVolume = volume
             target.isEnabled = isEnabled
@@ -160,13 +160,12 @@ enum Exporter {
         guard session.supportedFileTypes.contains(fileType) else {
             throw ExportError.unsupportedFileType(fileType)
         }
+        try checkCanCreateFile(at: url)
         // Write to a private folder on the same volume and move the finished file into place.
         // A cancelled session can still create its file late, and `url` may have been taken by
         // another app in the meantime; neither may leave or delete anything at `url`.
-        let fm = FileManager.default
-        let workFolder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                    appropriateFor: url, create: true)
-        defer { try? fm.removeItem(at: workFolder) }
+        let workFolder = try makeWorkFolder(for: url)
+        defer { try? FileManager.default.removeItem(at: workFolder) }
         let workURL = workFolder.appendingPathComponent(url.lastPathComponent)
         session.outputURL = workURL
         session.outputFileType = fileType
@@ -207,6 +206,29 @@ enum Exporter {
             }
             throw session.error ?? ExportError.failed
         }
+    }
+
+    /// Throws if the folder of `url` can't be written to, which would otherwise only show once
+    /// a long export has finished. Creates a file to find out: permission bits alone don't tell,
+    /// for example on network volumes or in folders protected by the system.
+    private static func checkCanCreateFile(at url: URL) throws {
+        let probe = url.deletingLastPathComponent().appendingPathComponent(".kerf-\(UUID().uuidString)")
+        do {
+            try Data().write(to: probe, options: .withoutOverwriting)
+        } catch let error as CocoaError {
+            // The message names the file, which should be the one being exported.
+            throw CocoaError(error.code, userInfo: [NSFilePathErrorKey: url.path, NSUnderlyingErrorKey: error])
+        }
+        try? FileManager.default.removeItem(at: probe)
+    }
+
+    /// Creates a temporary folder on the volume `url` is on. The system doesn't follow a
+    /// symbolic link to another volume by itself.
+    static func makeWorkFolder(for url: URL) throws -> URL {
+        let folder = url.deletingLastPathComponent().resolvingSymlinksInPath()
+        return try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                           appropriateFor: folder.appendingPathComponent(url.lastPathComponent),
+                                           create: true)
     }
 
     /// Moves a finished export to `url` without overwriting, taking another name if needed.
