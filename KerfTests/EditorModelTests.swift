@@ -1553,17 +1553,39 @@ final class EditorModelTests {
     }
 
     /// Its place then changes, and another disk can take the old one.
-    @Test func renamingTheDiskOfTheVideoIsNoticed() async throws {
+    @Test(arguments: [false, true])
+    func renamingTheDiskOfTheVideoIsNoticed(isStillOpening: Bool) async throws {
         let volume = try #require(try source.resourceValues(forKeys: [.volumeURLKey]).volume)
         let renamed = URL(fileURLWithPath: "/Volumes/Renamed-\(UUID().uuidString)", isDirectory: true)
-        let center = NSWorkspace.shared.notificationCenter
         // Only for this model: others in the tests have their videos on the same disk.
-        model.volumeWasRenamed(from: volume, to: renamed)
-        model.volumeWasUnmounted(volume)
+        if isStillOpening {
+            model.seek(to: 1)
+            model.splitSelectedSegment()
+            model.confirmDiscardingSegments = { [model] _ in
+                model.volumeChanged(from: volume, to: renamed)
+                return true
+            }
+            try #require(await model.load(source))
+        } else {
+            model.volumeChanged(from: volume, to: renamed)
+        }
+        model.volumeChanged(from: volume, to: nil)
         #expect(model.errorMessage == nil)
-        center.post(name: NSWorkspace.didUnmountNotification, object: nil,
-                    userInfo: [NSWorkspace.volumeURLUserInfoKey: renamed])
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didUnmountNotification, object: nil,
+                                                   userInfo: [NSWorkspace.volumeURLUserInfoKey: renamed])
         #expect(model.errorMessage != nil)
+    }
+
+    @Test func playingAFailedVideoSaysSoAgain() async throws {
+        let missing = AVPlayerItem(url: URL(fileURLWithPath: "/nonexistent/missing.mov"))
+        model.player.replaceCurrentItem(with: missing)
+        try await wait(for: "the failure") { missing.status == .failed }
+        for _ in 0..<2 {
+            #expect(model.errorMessage == nil)
+            model.togglePlay()
+            #expect(model.errorMessage != nil)
+            model.dismissError()
+        }
     }
 
     @Test func aVideoThatStopsPlayingIsReportedOnce() async throws {

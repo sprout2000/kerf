@@ -75,8 +75,8 @@ final class EditorModel: ObservableObject {
     private var volume: URL?
     /// The video can't be played from then on, even once its disk is back.
     private var isDisconnected = false
-    /// All since the launch, for a video that is still being opened.
-    private var unmountedVolumes: [String] = []
+    /// All since the launch, for a video that is still being opened. See `volumeChanged`.
+    private var volumeChanges: [(old: URL, new: URL?)] = []
 
     // MARK: Segments
     @Published var segments: [Segment] = []
@@ -162,13 +162,13 @@ final class EditorModel: ObservableObject {
         let center = NSWorkspace.shared.notificationCenter
         center.publisher(for: NSWorkspace.didUnmountNotification)
             .compactMap { $0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL }
-            .sink { [weak self] volume in MainActor.assumeIsolated { self?.volumeWasUnmounted(volume) } }
+            .sink { [weak self] volume in MainActor.assumeIsolated { self?.volumeChanged(from: volume, to: nil) } }
             .store(in: &volumeObservations)
         center.publisher(for: NSWorkspace.didRenameVolumeNotification)
             .sink { [weak self] notification in
                 guard let old = notification.userInfo?[NSWorkspace.oldVolumeURLUserInfoKey] as? URL,
                       let new = notification.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
-                MainActor.assumeIsolated { self?.volumeWasRenamed(from: old, to: new) }
+                MainActor.assumeIsolated { self?.volumeChanged(from: old, to: new) }
             }
             .store(in: &volumeObservations)
     }
@@ -308,8 +308,8 @@ final class EditorModel: ObservableObject {
         loadingURL = url
         do {
             let url = try await Self.original(of: url)
-            let earlierUnmounts = unmountedVolumes.count
-            let volume = try await BlockingIO.run { _ in
+            let earlierChanges = volumeChanges.count
+            var volume = try await BlockingIO.run { _ in
                 try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeURLKey]).volume
             }
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -345,9 +345,12 @@ final class EditorModel: ObservableObject {
                 defer { isConfirmingDiscard = false }
                 guard await confirmDiscardingSegments(url), generation == loadGeneration else { return false }
             }
-            if let volume, unmountedVolumes[earlierUnmounts...].contains(volume.path) {
-                reportUnplayable(url)
-                return false
+            for change in volumeChanges[earlierChanges...] where change.old.path == volume?.path {
+                volume = change.new
+                if volume == nil {
+                    reportUnplayable(url)
+                    return false
+                }
             }
 
             keyframeTask?.cancel()
@@ -484,16 +487,15 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Playback
 
-    /// The player itself doesn't notice: its time goes on without a picture.
-    func volumeWasUnmounted(_ unmounted: URL) {
-        unmountedVolumes.append(unmounted.path)
-        guard unmounted.path == volume?.path else { return }
+    /// A disk was renamed, which changes where it's mounted, or disconnected: then `new` is nil.
+    func volumeChanged(from old: URL, to new: URL?) {
+        volumeChanges.append((old, new))
+        guard old.path == volume?.path else { return }
+        volume = new
+        guard new == nil else { return }
+        // The player itself doesn't notice: its time goes on without a picture.
         isDisconnected = true
         playbackFailed(of: player.currentItem)
-    }
-
-    func volumeWasRenamed(from old: URL, to new: URL) {
-        if old.path == volume?.path { volume = new }
     }
 
     private func playbackFailed(of item: AVPlayerItem?) {
@@ -511,7 +513,7 @@ final class EditorModel: ObservableObject {
 
     func togglePlay() {
         guard hasVideo else { return }
-        if isDisconnected {
+        if isDisconnected || player.currentItem?.status == .failed {
             playbackFailed(of: player.currentItem)
         } else if player.timeControlStatus == .paused {
             // Interrupts a running seek, so playback never starts from an older position.
