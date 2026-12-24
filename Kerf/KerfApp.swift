@@ -13,7 +13,7 @@ struct KerfApp: App {
         }
         .defaultSize(width: 1200, height: 780)
         .commands {
-            KerfCommands(model: appDelegate.model)
+            KerfCommands(model: appDelegate.model, state: appDelegate.menuState)
         }
     }
 }
@@ -21,6 +21,7 @@ struct KerfApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = EditorModel()
+    private(set) lazy var menuState = MenuState(model: model)
     private var keyMonitor: Any?
     private var exportObservation: AnyCancellable?
     /// Windows that can't be closed until the export ends.
@@ -104,22 +105,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// What the menus show. They don't observe the model itself: during playback its time changes
+/// 30 times a second, and each change would rebuild them.
+@MainActor
+final class MenuState: ObservableObject {
+    struct Values: Equatable {
+        var canOpen, canEdit, canExport, canSaveSnapshot, isSelectedSegmentEnabled: Bool
+
+        @MainActor
+        init(_ model: EditorModel) {
+            canOpen = model.canOpen
+            canEdit = model.canEdit
+            canExport = model.canExport
+            canSaveSnapshot = model.canSaveSnapshot
+            isSelectedSegmentEnabled = model.selectedSegment?.isEnabled ?? false
+        }
+    }
+
+    @Published private(set) var values: Values
+    private var observation: AnyCancellable?
+
+    init(model: EditorModel) {
+        values = Values(model)
+        // Sent before a change: the new values can be read only afterwards.
+        observation = model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in
+            guard let self else { return }
+            let values = Values(model)
+            if values != self.values { self.values = values }
+        }
+    }
+}
+
 struct KerfCommands: Commands {
-    @ObservedObject var model: EditorModel
+    /// For actions only: what the menus show must come from `state`.
+    let model: EditorModel
+    @ObservedObject var state: MenuState
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("Open…") { model.presentOpenPanel() }
                 .keyboardShortcut("o")
-                .disabled(!model.canOpen)
+                .disabled(!state.values.canOpen)
             Divider()
             // Not in place of `.saveItem`, which has the standard Close command.
             Button("Export…") { model.presentExportSheet() }
                 .keyboardShortcut("e")
-                .disabled(!model.canExport)
+                .disabled(!state.values.canExport)
             Button("Save Snapshot…") { model.saveSnapshot() }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(!model.canSaveSnapshot)
+                .disabled(!state.values.canSaveSnapshot)
         }
         CommandMenu("Playback") {
             Group {
@@ -133,7 +167,7 @@ struct KerfCommands: Commands {
                 Button("Previous Keyframe    ↑") { model.jumpToKeyframe(forward: false) }
                 Button("Next Keyframe    ↓") { model.jumpToKeyframe(forward: true) }
             }
-            .disabled(!model.canEdit)
+            .disabled(!state.values.canEdit)
         }
         CommandMenu("Segment") {
             Group {
@@ -143,13 +177,13 @@ struct KerfCommands: Commands {
                 Button("New Segment at Playhead    N") { model.addSegment() }
                 Button("Split Segment at Playhead    S") { model.splitSelectedSegment() }
                 Button("Delete Segment    ⌫") { model.deleteSelectedSegment() }
-                Toggle("Include in Export    E", isOn: Binding(get: { model.selectedSegment?.isEnabled ?? false },
+                Toggle("Include in Export    E", isOn: Binding(get: { state.values.isSelectedSegmentEnabled },
                                                                set: { _ in model.toggleSelectedSegment() }))
                 Divider()
                 Button("Go to Segment Start    [") { model.jumpToSelectedEdge(start: true) }
                 Button("Go to Segment End    ]") { model.jumpToSelectedEdge(start: false) }
             }
-            .disabled(!model.canEdit)
+            .disabled(!state.values.canEdit)
         }
     }
 }
