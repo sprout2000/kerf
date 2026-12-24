@@ -203,10 +203,13 @@ final class EditorModel: ObservableObject {
     @discardableResult
     func open(_ urls: [URL]) -> Bool {
         // By name only, as reading the files could take long. So an alias among other files isn't recognized.
-        let videos = urls.filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .movie) == true }
-        let candidates = videos.isEmpty ? urls : videos
-        guard let url = candidates.first else { return false }
-        return open(url, ignoringOthers: candidates.count > 1)
+        func isVideo(_ url: URL) -> Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true }
+        // Aliases have no usable extension. The system doesn't know MKV, just like subtitles.
+        func mayBeVideo(_ url: URL) -> Bool {
+            isVideo(url) || UTType(filenameExtension: url.pathExtension) == nil || url.pathExtension.lowercased() == "mkv"
+        }
+        guard let url = urls.first(where: isVideo) ?? urls.first else { return false }
+        return open(url, ignoringOthers: urls.filter(mayBeVideo).count > 1)
     }
 
     /// Refused while `canOpen` is false, and for web links.
@@ -250,7 +253,9 @@ final class EditorModel: ObservableObject {
     private static func original(of url: URL) async throws -> URL {
         try await BlockingIO.run { _ in
             let values = try? url.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey])
-            guard values?.isAliasFile == true, values?.isSymbolicLink != true else { return url }
+            guard values?.isAliasFile == true, values?.isSymbolicLink != true,
+                  // An alias that was overwritten with a video is still marked as one.
+                  (try? URL.bookmarkData(withContentsOf: url)) != nil else { return url }
             return try URL(resolvingAliasFileAt: url)
         }
     }
