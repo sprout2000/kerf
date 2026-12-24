@@ -228,6 +228,13 @@ enum TestVideo {
         return Int(pixel[0])
     }
 
+    /// A file that is named like a video but can't be opened.
+    static func makeDamaged() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("kerf-test-\(UUID().uuidString).mp4")
+        try Data("not a video".utf8).write(to: url)
+        return url
+    }
+
     static func makeTemporaryFolder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("kerf-test-\(UUID().uuidString)", isDirectory: true)
