@@ -22,6 +22,7 @@ final class EditorModel: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var frameRate: Double = 30
     @Published private(set) var mediaSummary: String = ""
+    private var hasTimecode = false
     /// Exact keyframe times, in order. `keyframes` has the same times in seconds.
     @Published private(set) var keyframeTimes: [CMTime] = [] {
         didSet { keyframes = keyframeTimes.map(\.seconds) }
@@ -189,6 +190,7 @@ final class EditorModel: ObservableObject {
             self.frameStepper = frameStepper
             self.frameRate = fps
             self.mediaSummary = summary
+            self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
             self.keyframeTimes = []
             self.isScanningKeyframes = false
             self.pendingSeek = nil
@@ -594,6 +596,17 @@ final class EditorModel: ObservableObject {
             }
         }
         return ranges
+    }
+
+    /// Why an export with these options would leave out the video's timecode, or nil if it has none
+    /// or keeps it.
+    func timecodeLoss(mode: ExportMode, container: ContainerFormat, cutMode: CutMode) -> TimecodeLoss? {
+        guard hasTimecode, let url else { return nil }
+        // First, because another format wouldn't help then.
+        if mode == .merge, Exporter.hasGaps(between: mergeRanges(for: enabledSegments, cutMode: cutMode)) {
+            return .gaps
+        }
+        return Exporter.fileType(for: container, source: url).0 == .mov ? nil : .format
     }
 
     func export(with options: ExportOptions) {

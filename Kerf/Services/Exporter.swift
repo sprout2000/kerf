@@ -25,6 +25,14 @@ struct ExportOptions {
     var folder: URL
 }
 
+/// Why an export leaves out the timecode of a video.
+enum TimecodeLoss {
+    /// It would be wrong after the gaps between merged segments.
+    case gaps
+    /// Only QuickTime files keep it.
+    case format
+}
+
 enum ExportError: LocalizedError {
     case sessionUnavailable
     case unsupportedFileType(AVFileType)
@@ -81,6 +89,10 @@ enum Exporter {
         return url
     }
 
+    static func hasGaps(between ranges: [CMTimeRange]) -> Bool {
+        zip(ranges, ranges.dropFirst()).contains { $0.end != $1.start }
+    }
+
     /// Builds a composition that plays the given ranges back to back, with every track of the
     /// source: subtitles too, and alternate audio stays disabled.
     ///
@@ -88,7 +100,7 @@ enum Exporter {
     /// video, so the export would count on through a gap and show wrong times after it.
     static func makeComposition(asset: AVAsset, ranges: [CMTimeRange]) async throws -> AVMutableComposition {
         let composition = AVMutableComposition()
-        let hasGaps = zip(ranges, ranges.dropFirst()).contains { $0.end != $1.start }
+        let hasGaps = hasGaps(between: ranges)
         let tracks = try await asset.load(.tracks).filter { !hasGaps || $0.mediaType != .timecode }
 
         var pairs: [(source: AVAssetTrack, target: AVMutableCompositionTrack, range: CMTimeRange)] = []

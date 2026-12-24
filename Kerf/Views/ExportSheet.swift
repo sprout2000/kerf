@@ -33,6 +33,13 @@ struct ExportSheet: View {
                         Text("QuickTime (.mov)").tag(ContainerFormat.mov)
                         Text("MPEG-4 (.mp4)").tag(ContainerFormat.mp4)
                     }
+                } footer: {
+                    if let timecodeNote {
+                        Text(timecodeNote)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 Section {
@@ -80,6 +87,17 @@ struct ExportSheet: View {
             .padding(20)
         }
         .frame(width: 520)
+    }
+
+    private var timecodeNote: String? {
+        switch model.timecodeLoss(mode: mode, container: container, cutMode: cutMode) {
+        case .gaps:
+            return String(localized: "This video's timecode will be left out, because it would be wrong after the gaps between the merged segments.")
+        case .format:
+            return String(localized: "This video's timecode will be left out. Only QuickTime (.mov) files keep it.")
+        case nil:
+            return nil
+        }
     }
 
     private var cutModeDescription: String {
