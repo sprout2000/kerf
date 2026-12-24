@@ -732,7 +732,7 @@ final class EditorModel: ObservableObject {
 
     /// What a merged export joins, and how that differs from what was marked.
     struct Merge {
-        var ranges: [CMTimeRange] = []
+        var ranges: [CMTimeRange]
         /// How much between the segments stays in the file, in seconds.
         var keptBetweenSegments: Double = 0
         /// A keyframe cut starts some segments where marked, as moving them back would repeat frames.
@@ -749,23 +749,25 @@ final class EditorModel: ObservableObject {
         guard cutMode == .keyframe else {
             return Merge(ranges: segments.map { exportRange(for: $0, cutMode: cutMode) })
         }
-        var merge = Merge()
+        var ranges: [CMTimeRange] = []
+        var kept = 0.0
+        var startsSomeWhereMarked = false
         for segment in segments {
             let range = exportRange(for: segment, cutMode: .keyframe)
             let markedStart = mediaTime(segment.start)
-            let latestEnd = merge.ranges.map(\.end).max() ?? .zero
-            if let last = merge.ranges.last, last.end == latestEnd, range.start <= last.end, last.end <= markedStart {
+            let latestEnd = ranges.map(\.end).max() ?? .zero
+            if let last = ranges.last, last.end == latestEnd, range.start <= last.end, last.end <= markedStart {
                 // Keep the start: moving it back could repeat a range before the last one.
-                merge.ranges[merge.ranges.count - 1] = CMTimeRange(start: last.start, end: range.end)
-                merge.keptBetweenSegments += (markedStart - last.end).seconds
+                ranges[ranges.count - 1] = CMTimeRange(start: last.start, end: range.end)
+                kept += (markedStart - last.end).seconds
             } else if range.start < markedStart, range.start < latestEnd {
-                merge.ranges.append(exportRange(for: segment, cutMode: .precise))
-                merge.startsSomeWhereMarked = true
+                ranges.append(exportRange(for: segment, cutMode: .precise))
+                startsSomeWhereMarked = true
             } else {
-                merge.ranges.append(range)
+                ranges.append(range)
             }
         }
-        return merge
+        return Merge(ranges: ranges, keptBetweenSegments: kept, startsSomeWhereMarked: startsSomeWhereMarked)
     }
 
     /// Why an export with these options would leave out the video's timecode, or nil if it has none
