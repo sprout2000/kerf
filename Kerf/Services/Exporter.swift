@@ -89,7 +89,15 @@ enum Exporter {
         return url
     }
 
-    static func hasGaps(between ranges: [CMTimeRange]) -> Bool {
+    /// Why a file of this type would have no timecode, or nil if it keeps it. `ranges` are those
+    /// joined in one file, if any.
+    static func timecodeLoss(merging ranges: [CMTimeRange], fileType: AVFileType) -> TimecodeLoss? {
+        // Gaps come first: with them, choosing QuickTime wouldn't keep the timecode either.
+        if hasGaps(between: ranges) { return .gaps }
+        return fileType == .mov ? nil : .format
+    }
+
+    private static func hasGaps(between ranges: [CMTimeRange]) -> Bool {
         zip(ranges, ranges.dropFirst()).contains { $0.end != $1.start }
     }
 
