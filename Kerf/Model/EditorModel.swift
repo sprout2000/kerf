@@ -202,7 +202,7 @@ final class EditorModel: ObservableObject {
     /// Opens the first video, and says so if there are more. Without any, an error names the first file.
     @discardableResult
     func open(_ urls: [URL]) -> Bool {
-        // By name only: reading the files could take long.
+        // By name only, as reading the files could take long. So an alias among other files isn't recognized.
         let videos = urls.filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .movie) == true }
         let candidates = videos.isEmpty ? urls : videos
         guard let url = candidates.first else { return false }
