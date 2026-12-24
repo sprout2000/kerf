@@ -240,7 +240,7 @@ final class EditorModel: ObservableObject {
     private func askToDiscardSegments(for newURL: URL) async -> Bool {
         restoreWindows()
         // Not `canBecomeMain`: it's false while the app is hidden or the window leaves the Dock.
-        guard let window = NSApp.windows.first(where: { $0.styleMask.contains(.miniaturizable) })
+        guard let window = NSApp.windows.first(where: \.isEditorWindow)
         else { return false }
         let alert = discardAlert(title: String(localized: "Discard your segments and open “\(newURL.lastPathComponent)”?"),
                                  button: String(localized: "Discard and Open"))

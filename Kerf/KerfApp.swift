@@ -68,13 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowObservation = NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)
             .compactMap { $0.object as? NSWindow }
             .merge(with: NSApp.windows.publisher)
-            .filter { $0.styleMask.contains(.miniaturizable) && !($0.delegate is WindowCloseGuard) }
+            .filter { $0.isEditorWindow && !($0.delegate is WindowCloseGuard) }
             .sink { [weak self] window in
-                self?.closeGuard = WindowCloseGuard(window) {
-                    guard self?.model.hasSegmentsToLose == true else { return true }
-                    NSApp.terminate(nil)
-                    return false
-                }
+                self?.closeGuard = WindowCloseGuard(window) { NSApp.terminate(nil) }
             }
         // Closing the window quits the app. Keep it open during an export, so the progress and
         // Cancel stay in reach; quitting asks first.
@@ -147,22 +143,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// Decides whether a window may close. SwiftUI has its own delegate for the window, which still gets
-/// everything else.
+/// Does something else when the user closes a window. SwiftUI has its own delegate for the window,
+/// which still gets everything else.
 final class WindowCloseGuard: NSObject, NSWindowDelegate {
     private weak var original: NSWindowDelegate?
-    private let mayClose: () -> Bool
+    private let onClose: () -> Void
 
     /// The window doesn't keep its delegate, so the caller must.
-    init(_ window: NSWindow, mayClose: @escaping () -> Bool) {
+    init(_ window: NSWindow, onClose: @escaping () -> Void) {
         original = window.delegate
-        self.mayClose = mayClose
+        self.onClose = onClose
         super.init()
         window.delegate = self
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        mayClose() && original?.windowShouldClose?(sender) ?? true
+        onClose()
+        return false
     }
 
     override func responds(to selector: Selector!) -> Bool {
@@ -170,6 +167,12 @@ final class WindowCloseGuard: NSObject, NSWindowDelegate {
     }
 
     override func forwardingTarget(for selector: Selector!) -> Any? { original }
+}
+
+extension NSWindow {
+    /// Whether this is the app's own window, not a panel or an alert. A window that is minimized or
+    /// hidden can't become main, but still counts.
+    var isEditorWindow: Bool { styleMask.contains(.miniaturizable) }
 }
 
 /// What the menus show. They don't observe the model itself: it changes all the time while an edge
