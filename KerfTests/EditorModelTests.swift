@@ -30,6 +30,10 @@ final class EditorModelTests {
         try #require(condition(), what)
     }
 
+    private func waitForPlayer() async throws {
+        try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
+    }
+
     private func waitForKeyframes() async throws {
         try await wait(for: "keyframe scan") { !model.isScanningKeyframes }
     }
@@ -75,7 +79,7 @@ final class EditorModelTests {
     // MARK: Cut points
 
     @Test func cutPointsDuringPlaybackUseThePlayersOwnTime() async throws {
-        try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
+        try await waitForPlayer()
         model.togglePlay()
         try await wait(for: "playback") { model.currentTime >= 0.2 }
         // Let the player run on without its time being reported.
@@ -280,7 +284,7 @@ final class EditorModelTests {
     @Test func seekingRightAfterOpeningIsKept() async throws {
         await model.load(source)
         model.seek(to: 1)
-        try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
+        try await waitForPlayer()
         try await Task.sleep(nanoseconds: 300_000_000)
         #expect(isApproximately(model.currentTime, 1, tolerance: 0.001))
         #expect(isApproximately(model.player.currentTime().seconds, 1, tolerance: 0.001))
@@ -292,7 +296,7 @@ final class EditorModelTests {
     }
 
     @Test func scrubbingEndsAtTheLastPosition() async throws {
-        try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
+        try await waitForPlayer()
         for i in 1...30 {
             model.scrub(to: Double(i) * 0.05)
             #expect(isApproximately(model.currentTime, Double(i) * 0.05, tolerance: 0.0001))
@@ -306,7 +310,7 @@ final class EditorModelTests {
 
     /// Pausing reports the time before the seek, which must not replace the new one.
     @Test func seekingDuringPlaybackNeverGoesBackToTheOldTime() async throws {
-        try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
+        try await waitForPlayer()
         model.togglePlay()
         try await wait(for: "playback") { model.currentTime >= 0.2 }
 
