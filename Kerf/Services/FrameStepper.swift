@@ -17,10 +17,25 @@ struct FrameStepper {
     init(track: AVAssetTrack, segments: [AVAssetTrackSegment], duration: CMTime,
          frameRate: Double, timescale: CMTimeScale) {
         self.track = track
-        self.edits = segments.filter { !$0.isEmpty }.map(\.timeMapping)
+        let tolerance = CMTime(value: 1, timescale: timescale)
+        // An edit that only starts right at the end is never shown.
+        self.edits = segments.filter { !$0.isEmpty && $0.timeMapping.target.start + tolerance < duration }
+            .map { Self.trimmed($0.timeMapping, to: duration) }
         self.duration = duration
         self.typicalFrame = CMTime(seconds: 1 / frameRate, preferredTimescale: timescale)
-        self.tolerance = CMTime(value: 1, timescale: timescale)
+        self.tolerance = tolerance
+    }
+
+    /// The video may end a little before its track does.
+    private static func trimmed(_ edit: CMTimeMapping, to duration: CMTime) -> CMTimeMapping {
+        guard edit.target.end > duration else { return edit }
+        let target = CMTimeRange(start: edit.target.start, end: duration)
+        // A freeze frame's source has no length to trim.
+        guard edit.source.duration > .zero else { return CMTimeMapping(source: edit.source, target: target) }
+        // Equal lengths stay exactly equal: they mean that the speed is unchanged.
+        let length = edit.source.duration == edit.target.duration ? target.duration
+            : CMTimeMapDurationFromRangeToRange(target.duration, fromRange: edit.target, toRange: edit.source)
+        return CMTimeMapping(source: CMTimeRange(start: edit.source.start, duration: length), target: target)
     }
 
     /// Frame starts read from the asset, moved off the frame before if they were rounded down.
@@ -73,9 +88,10 @@ struct FrameStepper {
             return min(time + typicalFrame, nextStart)
         }
         guard let cursor = cursor(at: shown, in: edit) else { return time + typicalFrame }
-        guard cursor.stepInPresentationOrder(byCount: 1) == 1,
-              cursor.presentationTimeStamp < edit.source.end
-        else { return edit.target.end }
+        // Before the first frame, the cursor is already on the next one.
+        if cursor.presentationTimeStamp <= mediaTime(shown, in: edit),
+           cursor.stepInPresentationOrder(byCount: 1) != 1 { return edit.target.end }
+        guard cursor.presentationTimeStamp < edit.source.end else { return edit.target.end }
         return timelineTime(cursor.presentationTimeStamp, in: edit)
     }
 
@@ -91,12 +107,11 @@ struct FrameStepper {
             // Already on the first frame of this edit.
             time = edit.target.start
         }
-        guard let edit = edits.last(where: { $0.target.end <= time + tolerance }) else { return .zero }
-        // No frames between that edit and this time.
-        if time - edit.target.end > tolerance {
-            return max(time - typicalFrame, edit.target.end)
-        }
-        return lastFrame(of: edit) ?? time - typicalFrame
+        let edit = edits.last { $0.target.end <= time + tolerance }
+        // No frames between that edit, or the start of the video, and this time.
+        let gapStart = edit?.target.end ?? .zero
+        if time - gapStart > tolerance { return max(time - typicalFrame, gapStart) }
+        return edit.flatMap(lastFrame) ?? time - typicalFrame
     }
 
     private func lastFrame(of edit: CMTimeMapping) -> CMTime? {
@@ -104,13 +119,16 @@ struct FrameStepper {
             .map { timelineTime($0.presentationTimeStamp, in: edit) }
     }
 
-    /// A cursor on the sample shown at `time`. A freeze frame shows the same one all along: its
-    /// source has no length, which can't be mapped to or from.
+    /// A cursor on the sample shown at `time`, or on the first one if there's none yet.
     private func cursor(at time: CMTime, in edit: CMTimeMapping) -> AVSampleCursor? {
-        let mediaTime = edit.source.duration > .zero
-            ? CMTimeMapTimeFromRangeToRange(time, fromRange: edit.target, toRange: edit.source)
-            : edit.source.start
-        return track.makeSampleCursor(presentationTimeStamp: mediaTime)
+        track.makeSampleCursor(presentationTimeStamp: mediaTime(time, in: edit))
+    }
+
+    /// A freeze frame shows the same sample all along: its source has no length, which can't be
+    /// mapped to or from.
+    private func mediaTime(_ time: CMTime, in edit: CMTimeMapping) -> CMTime {
+        guard edit.source.duration > .zero else { return edit.source.start }
+        return CMTimeMapTimeFromRangeToRange(time, fromRange: edit.target, toRange: edit.source)
     }
 
     /// An edit may start in the middle of a frame, which is then shown from the edit's start.
