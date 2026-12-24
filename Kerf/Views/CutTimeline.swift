@@ -16,21 +16,39 @@ struct CutTimeline: View {
     }
 
     struct EdgeDrag {
-        let edge: Edge
-        /// The edge's time and the time under the pointer when the drag began. They differ when
-        /// a handle is grabbed slightly off-centre, which must not move the edge.
-        let edgeTime: Double
+        /// The nearest edge at first. If the handles overlap, the direction of the drag decides.
+        private(set) var edge: Edge
+        let handlesOverlap: Bool
+        /// The segment's edges and the time under the pointer when the drag began. The pointer
+        /// may be slightly off the handle's centre, which must not move the edge.
+        let start: Double
+        let end: Double
         let startPointerTime: Double
         private(set) var isMoving = false
 
+        var edgeTime: Double { edge == .start ? start : end }
+
+        init(edge: Edge, handlesOverlap: Bool = false, start: Double, end: Double, startPointerTime: Double) {
+            self.edge = edge
+            self.handlesOverlap = handlesOverlap
+            self.start = start
+            self.end = end
+            self.startPointerTime = startPointerTime
+        }
+
         /// Where to move the edge, or nil until the pointer has moved sideways enough to trim.
         mutating func newTime(pointerTime: Double, translation: CGFloat) -> Double? {
-            if abs(translation) >= CutTimeline.clickDistance { isMoving = true }
+            if !isMoving, abs(translation) >= CutTimeline.clickDistance {
+                isMoving = true
+                // Outwards: such a narrow segment can hardly be meant to get shorter.
+                if handlesOverlap { edge = translation < 0 ? .start : .end }
+            }
             return isMoving ? pointerTime + (edgeTime - startPointerTime) : nil
         }
     }
 
     private let inset: CGFloat = 10
+    private static let handleWidth: CGFloat = 5
     private static let handleHitWidth: CGFloat = 7
     /// Moving less than this is a click.
     private static let clickDistance: CGFloat = 3
@@ -83,7 +101,8 @@ struct CutTimeline: View {
                     if isSelected {
                         ctx.stroke(path, with: .color(Color.primary.opacity(0.9)), lineWidth: 1.5)
                         for hx in [rect.minX, rect.maxX] {
-                            let handle = CGRect(x: hx - 2.5, y: rect.midY - 10, width: 5, height: 20)
+                            let handle = CGRect(x: hx - Self.handleWidth / 2, y: rect.midY - 10,
+                                                width: Self.handleWidth, height: 20)
                             ctx.fill(Path(roundedRect: handle, cornerRadius: 2.5), with: .color(Color.primary))
                         }
                     }
@@ -144,8 +163,8 @@ struct CutTimeline: View {
     /// first, as they may be covered by a longer one; then the narrowest. If the selected one
     /// looks the same, the click keeps it. Nil on the ruler, where a click only moves the playhead.
     ///
-    /// On a handle of the selected segment, only another short segment counts: a longer one
-    /// can be clicked elsewhere.
+    /// On a handle of the selected segment, a longer one only counts if the handles leave no
+    /// other place to click it.
     static func clickedSegment<ID: Equatable>(at point: CGPoint,
                                               in spans: [(id: ID, startX: CGFloat, endX: CGFloat)],
                                               selected: ID?, onHandle: Bool) -> ID? {
@@ -158,10 +177,20 @@ struct CutTimeline: View {
             .filter { $0.endX - $0.startX < handleHitWidth * 2 }
             .filter { distance($0) <= max($0.endX - $0.startX, minimumClickWidth) / 2 }
             .min { distance($0) < distance($1) }
-        let long = onHandle ? nil : spans
+        let long = spans
             .filter { $0.startX <= x && x <= $0.endX }
             .min { $0.endX - $0.startX < $1.endX - $1.startX }
         guard let clicked = short ?? long else { return nil }
+        if onHandle, short == nil, clicked.id != selected {
+            guard let owner = spans.first(where: { $0.id == selected }) else { return nil }
+            let before = owner.startX - handleHitWidth - clicked.startX
+            let after = clicked.endX - (owner.endX + handleHitWidth)
+            // Between the handles, the narrower of the two is clicked.
+            let between = clicked.endX - clicked.startX < owner.endX - owner.startX
+                ? min(clicked.endX, owner.endX - handleHitWidth) - max(clicked.startX, owner.startX + handleHitWidth)
+                : 0
+            if max(before, after, between) >= minimumClickWidth { return nil }
+        }
 
         // Very short ones can be that close side by side too; those stay apart.
         let looksSelected = spans.contains {
@@ -184,14 +213,14 @@ struct CutTimeline: View {
     }
 
     private func beginDrag(at point: CGPoint, width: CGFloat) -> DragKind {
-        guard let segment = model.selectedSegment,
-              let edge = Self.handle(at: point,
-                                     startX: position(of: segment.start, width: width),
-                                     endX: position(of: segment.end, width: width))
-        else { return .scrub }
-        let edgeTime = edge == .start ? segment.start : segment.end
-        let pointerTime = unclampedTime(at: point.x, width: width)
-        return .edge(EdgeDrag(edge: edge, edgeTime: edgeTime, startPointerTime: pointerTime), of: segment.id)
+        guard let segment = model.selectedSegment else { return .scrub }
+        let startX = position(of: segment.start, width: width)
+        let endX = position(of: segment.end, width: width)
+        guard let edge = Self.handle(at: point, startX: startX, endX: endX) else { return .scrub }
+        return .edge(EdgeDrag(edge: edge, handlesOverlap: endX - startX < Self.handleWidth,
+                              start: segment.start, end: segment.end,
+                              startPointerTime: unclampedTime(at: point.x, width: width)),
+                     of: segment.id)
     }
 
     private func dragGesture(width: CGFloat) -> some Gesture {

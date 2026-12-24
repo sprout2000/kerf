@@ -17,16 +17,39 @@ struct CutTimelineTests {
     }
 
     @Test func aShakyClickOnAHandleLeavesTheEdgeAlone() {
-        var drag = CutTimeline.EdgeDrag(edge: .start, edgeTime: 100, startPointerTime: 99)
+        var drag = CutTimeline.EdgeDrag(edge: .start, start: 100, end: 200, startPointerTime: 99)
         #expect(drag.newTime(pointerTime: 99, translation: 0) == nil)
         #expect(drag.newTime(pointerTime: 106, translation: 1) == nil)
         #expect(drag.newTime(pointerTime: 85, translation: -2) == nil)
     }
 
     @Test func aHandleDragFollowsThePointerEvenBackToItsStart() {
-        var drag = CutTimeline.EdgeDrag(edge: .end, edgeTime: 100, startPointerTime: 99)
+        var drag = CutTimeline.EdgeDrag(edge: .end, start: 0, end: 100, startPointerTime: 99)
         #expect(drag.newTime(pointerTime: 120, translation: 3) == 121)
         #expect(drag.newTime(pointerTime: 106, translation: 1) == 107)
+    }
+
+    /// Whichever half is grabbed, a segment too narrow to tell its handles apart gets longer.
+    @Test(arguments: [CutTimeline.Edge.start, .end])
+    func overlappingHandlesAreDraggedOutwards(nearest: CutTimeline.Edge) {
+        var right = CutTimeline.EdgeDrag(edge: nearest, handlesOverlap: true, start: 100, end: 101, startPointerTime: 100)
+        #expect(right.newTime(pointerTime: 110, translation: 2) == nil)
+        #expect(right.edge == nearest)
+        #expect(right.newTime(pointerTime: 130, translation: 5) == 131)
+        #expect(right.edge == .end)
+        // Going back doesn't switch to the other edge.
+        #expect(right.newTime(pointerTime: 70, translation: -5) == 71)
+        #expect(right.edge == .end)
+
+        var left = CutTimeline.EdgeDrag(edge: nearest, handlesOverlap: true, start: 100, end: 101, startPointerTime: 100)
+        #expect(left.newTime(pointerTime: 70, translation: -5) == 70)
+        #expect(left.edge == .start)
+    }
+
+    @Test func separateHandlesCanBeDraggedInwards() {
+        var drag = CutTimeline.EdgeDrag(edge: .start, start: 100, end: 200, startPointerTime: 100)
+        #expect(drag.newTime(pointerTime: 130, translation: 5) == 130)
+        #expect(drag.edge == .start)
     }
 
     @MainActor @Test func theControlBarFitsTheSmallestWindow() {
@@ -107,5 +130,25 @@ struct CutTimelineTests {
         #expect(clicked(203, [selected, (id: "short", startX: 200, endX: 206)], onHandle: true) == "short")
         #expect(clicked(203, [selected, (id: "long", startX: 200, endX: 400)], onHandle: true) == nil)
         #expect(clicked(203, [selected, (id: "long", startX: 200, endX: 400)]) == "long")
+    }
+    @Test func aHandleYieldsToASegmentItsHandlesHide() {
+        // The handles of the selected one reach from 93 to 109.
+        let selected = (id: "selected", startX: CGFloat(100), endX: CGFloat(102))
+        let around = [selected, (id: "around", startX: 94, endX: 108)]
+        #expect(clicked(95, around, selected: "selected", onHandle: true) == "around")
+        #expect(clicked(107, around, selected: "selected", onHandle: true) == "around")
+        #expect(clicked(101, around, selected: "selected", onHandle: true) == "selected")
+
+        let wide = [selected, (id: "wide", startX: 94, endX: 118)]
+        #expect(clicked(95, wide, selected: "selected", onHandle: true) == nil)
+        #expect(clicked(112, wide, selected: "selected") == "wide")
+    }
+
+    @Test func aHandleDoesNotYieldToASegmentWithRoomBetweenTheHandles() {
+        let selected = (id: "selected", startX: CGFloat(100), endX: CGFloat(200))
+        #expect(clicked(104, [selected, (id: "inner", startX: 101, endX: 150)],
+                        selected: "selected", onHandle: true) == nil)
+        #expect(clicked(104, [selected, (id: "hidden", startX: 95, endX: 111)],
+                        selected: "selected", onHandle: true) == "hidden")
     }
 }
