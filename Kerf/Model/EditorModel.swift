@@ -40,7 +40,7 @@ final class EditorModel: ObservableObject {
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var isPlaying = false
     /// The latest seek, until it finishes. The player still reports older times meanwhile.
-    /// `time` is where to end up; a scrub may move it on while the seek is running.
+    /// `time` is where to end up; newer seeks move it on while this one is running.
     private var pendingSeek: (id: UUID, time: CMTime)?
     private var itemObservation: NSKeyValueObservation?
 
@@ -112,8 +112,8 @@ final class EditorModel: ObservableObject {
     }
     /// Where the player is or, during a seek, where it will be.
     var playerTime: CMTime { pendingSeek?.time ?? player.currentTime() }
-    /// The time for cut points. During playback `currentTime` lags behind by up to 1/30 s.
-    private var cutTime: Double {
+    /// The time for cut points and steps. During playback `currentTime` lags behind by up to 1/30 s.
+    private var playheadTime: Double {
         guard player.timeControlStatus != .paused, pendingSeek == nil else { return currentTime }
         let seconds = player.currentTime().seconds
         return seconds.isFinite ? clamped(seconds) : currentTime
@@ -276,6 +276,8 @@ final class EditorModel: ObservableObject {
         guard hasVideo else { return }
         if player.timeControlStatus == .paused {
             if currentTime >= duration - 0.01 { seek(to: 0) }
+            // Go straight to the latest position, so playback never starts from an older one.
+            if let pendingSeek { startSeek(to: pendingSeek.time) }
             player.play()
         } else {
             player.pause()
@@ -307,8 +309,14 @@ final class EditorModel: ObservableObject {
         seek(to: mediaTime(time), seconds: time)
     }
 
+    /// Lets a running seek finish first. Interrupting each seek with the next would show no
+    /// frames of a slow video until the pointer stops or the key is released.
     private func seek(to time: CMTime, seconds: Double) {
         currentTime = seconds
+        if pendingSeek == nil { startSeek(to: time) } else { pendingSeek?.time = time }
+    }
+
+    private func startSeek(to time: CMTime) {
         let id = UUID()
         pendingSeek = (id, time)
         // An item that isn't ready yet can't take a completion handler; see `finishEarlySeek`.
@@ -318,12 +326,12 @@ final class EditorModel: ObservableObject {
         }
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
-                // A newer seek interrupts this one, and is then the one to wait for.
+                // Another seek may have interrupted this one, and is then the one to wait for.
                 guard let self, let pending = self.pendingSeek, pending.id == id else { return }
                 if pending.time == time {
                     self.pendingSeek = nil
                 } else {
-                    self.seek(to: pending.time, seconds: self.currentTime)
+                    self.startSeek(to: pending.time)
                 }
             }
         }
@@ -332,39 +340,37 @@ final class EditorModel: ObservableObject {
     /// Repeats a seek made before the item was ready, to learn when it finishes.
     private func finishEarlySeek() {
         guard let pendingSeek, player.currentItem?.status == .readyToPlay else { return }
-        seek(to: pendingSeek.time, seconds: currentTime)
+        startSeek(to: pendingSeek.time)
     }
 
     func seek(by delta: Double) {
+        let time = playheadTime
         player.pause()
-        seek(to: currentTime + delta)
+        seek(to: time + delta)
     }
 
-    /// Like `seek`, but lets a running seek finish first. Interrupting each seek with the next
-    /// would show no frames of a slow video until the pointer stops.
     func scrub(to time: Double) {
-        guard hasVideo else { return }
         player.pause()
-        guard pendingSeek != nil else { seek(to: time); return }
-        currentTime = clamped(time)
-        pendingSeek?.time = mediaTime(currentTime)
+        seek(to: time)
     }
 
     func stepFrame(_ count: Int) {
         guard let frameStepper else { return }
+        let start = playheadTime
         player.pause()
         // Seeks to the exact time: edit lists can shift frames off the grid of `mediaTime`.
-        let time = frameStepper.time(from: mediaTime(currentTime), by: count)
+        let time = frameStepper.time(from: mediaTime(start), by: count)
         seek(to: time, seconds: time.seconds)
     }
 
     func jumpToKeyframe(forward: Bool) {
         guard hasVideo else { return }
+        let time = playheadTime
         player.pause()
         let epsilon = 0.0005
         let target = forward
-            ? keyframes.first { $0 > currentTime + epsilon }
-            : keyframes.last { $0 < currentTime - epsilon }
+            ? keyframes.first { $0 > time + epsilon }
+            : keyframes.last { $0 < time - epsilon }
         if let target { seek(to: target) } else { beep() }
     }
 
@@ -388,7 +394,7 @@ final class EditorModel: ObservableObject {
 
     func addSegment() {
         guard hasVideo else { return }
-        let start = cutTime
+        let start = playheadTime
         guard isLongEnough(from: start, to: duration) else { beep(); return }
         let nextStart = segments.map(\.start).sorted().first { isLongEnough(from: start, to: $0) }
         addSegment(start: start, end: nextStart ?? duration)
@@ -397,7 +403,7 @@ final class EditorModel: ObservableObject {
     func setStart() {
         guard hasVideo else { return }
         guard let i = selectedIndex else { addSegment(); return }
-        let t = cutTime
+        let t = playheadTime
         guard isLongEnough(from: t, to: segments[i].end) else { beep(); return }
         segments[i].start = t
         sortSegments()
@@ -406,14 +412,14 @@ final class EditorModel: ObservableObject {
     func setEnd() {
         guard hasVideo else { return }
         guard let i = selectedIndex else { beep(); return }
-        let t = cutTime
+        let t = playheadTime
         guard isLongEnough(from: segments[i].start, to: t) else { beep(); return }
         segments[i].end = t
     }
 
     func splitSelectedSegment() {
         guard let i = selectedIndex else { beep(); return }
-        let t = cutTime
+        let t = playheadTime
         let original = segments[i]
         guard isLongEnough(from: original.start, to: t), isLongEnough(from: t, to: original.end) else {
             beep(); return
