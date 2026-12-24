@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import AVKit
 import Combine
 import Foundation
 import Testing
@@ -157,6 +158,47 @@ final class EditorModelTests {
         try #require(parts.count == 2)
         #expect(parts[0].hasSuffix(" 10 fps"), "\(parts[0])")
         #expect(parts[1].hasSuffix(" 30 fps"), "\(parts[1])")
+    }
+
+    @Test func onlyTheFirstOfSeveralVideosIsOpened() async throws {
+        let other = try await TestVideo.make(seconds: 1)
+        defer { try? FileManager.default.removeItem(at: other) }
+        #expect(model.open([other]))
+        #expect(model.errorMessage == nil)
+        try await wait(for: "other video") { model.url == other }
+
+        #expect(model.open([source, other]))
+        try await wait(for: "first video") { model.url == source }
+        try await wait(for: "message") { model.errorMessage != nil }
+
+        #expect(!model.open([]))
+    }
+
+    @Test func aFailedFirstVideoIsTheOnlyThingReported() async throws {
+        let damaged = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
+        try Data("not a video".utf8).write(to: damaged)
+        defer { try? FileManager.default.removeItem(at: damaged) }
+        #expect(model.open([damaged, source]))
+        try await wait(for: "message") { model.errorMessage != nil }
+        // Long enough for a second message.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.errorMessage?.contains(damaged.lastPathComponent) == true)
+        #expect(model.errorMessage?.contains("\n\n") == false)
+    }
+
+    @Test func spacePressesOnlyAFocusedControl() {
+        func isFocused(_ responder: NSResponder, keyboardNavigation: Bool = true) -> Bool {
+            AppDelegate.isControlFocused(responder, keyboardNavigation: keyboardNavigation)
+        }
+        #expect(isFocused(NSButton()))
+        #expect(!isFocused(NSButton(), keyboardNavigation: false))
+        // These have the focus otherwise, and Space plays or pauses.
+        #expect(!isFocused(NSOutlineView()))
+        #expect(!isFocused(NSWindow()))
+        let player = AVPlayerView(), overlay = NSView()
+        player.addSubview(overlay)
+        #expect(!isFocused(player))
+        #expect(!isFocused(overlay))
     }
 
     @Test func webLinksAreRefused() throws {
