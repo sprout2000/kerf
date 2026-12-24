@@ -338,6 +338,37 @@ final class ExporterExportTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), 0.8, tolerance: 0.1))
     }
 
+    /// Some tools write track names as plain bytes in a `name` atom.
+    @Test(arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4")])
+    func mergedExportKeepsPlainTrackNames(type: AVFileType, ext: String) async throws {
+        let input = folder.appendingPathComponent("input.\(ext)")
+        try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil, to: input, fileType: type) { _ in }
+        let identifier = AVMetadataIdentifier(type == .mov ? "udta/name" : "uiso/name")
+        let item = AVMutableMetadataItem()
+        item.identifier = identifier
+        item.dataType = (type == .mov ? kCMMetadataBaseDataType_UTF8 : kCMMetadataBaseDataType_RawData) as String
+        item.value = type == .mov ? "QWXZQW" as NSString : Data("QWXZQW".utf8) as NSData
+        let movie = AVMutableMovie(url: input)
+        let video = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        video.metadata = [item]
+        try movie.writeHeader(to: input, fileType: type, options: .addMovieHeaderToDestination)
+        // AVFoundation only writes ASCII here, so put in a name of the same length, 6 bytes.
+        var bytes = try Data(contentsOf: input)
+        let placeholder = try #require(bytes.range(of: Data("QWXZQW".utf8), options: .backwards))
+        bytes.replaceSubrange(placeholder, with: Data("解説".utf8))
+        try bytes.write(to: input)
+        let written = try #require(try await AVURLAsset(url: input).loadTracks(withMediaType: .video).first)
+        try #require(try await written.load(.metadata).map(\.identifier) == [identifier])
+
+        for (outputType, outputExt) in [(AVFileType.mov, "mov"), (.mp4, "mp4"), (.m4v, "m4v")] {
+            let output = folder.appendingPathComponent("merged.\(outputExt)")
+            try await Exporter.exportMerged(asset: AVURLAsset(url: input), ranges: [range(0.2, 0.6), range(0.8, 1.2)],
+                                            to: output, fileType: outputType) { _ in }
+            let track = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .video).first)
+            #expect(try await track.load(.metadata).first?.load(.stringValue) == "解説")
+        }
+    }
+
     /// The first audio track is silent in the merged ranges, so it's left out of the export.
     @Test func mergedExportKeepsNamesBesideATrackWithAGap() async throws {
         let silence = folder.appendingPathComponent("silence.caf")
