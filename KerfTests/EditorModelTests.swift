@@ -4,6 +4,7 @@ import Combine
 import Foundation
 import os
 import Testing
+import UniformTypeIdentifiers
 @testable import Kerf
 
 @MainActor
@@ -871,6 +872,43 @@ final class EditorModelTests {
     }
 
     // MARK: Snapshots
+
+    @Test(arguments: [("png", UTType.png), ("jpg", .jpeg)])
+    func snapshotsAreSavedInTheChosenFormat(pathExtension: String, type: UTType) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let output = folder.appendingPathComponent("frame").appendingPathExtension(pathExtension)
+        await model.saveSnapshot(of: try #require(model.asset), at: .zero, to: output)
+
+        #expect(model.errorMessage == nil)
+        let image = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
+        #expect(CGImageSourceGetType(image) as String? == type.identifier)
+        #expect(CGImageSourceCreateImageAtIndex(image, 0, nil)?.width == 64)
+    }
+
+    @Test func aSnapshotThatCannotBeSavedIsReported() async throws {
+        let output = URL(fileURLWithPath: "/missing-\(UUID().uuidString)/frame.png")
+        await model.saveSnapshot(of: try #require(model.asset), at: .zero, to: output)
+        #expect(model.errorMessage != nil)
+    }
+
+    /// Such as one on a network volume that lost its connection.
+    @Test func savingASnapshotToAFolderThatDoesNotRespondDoesNotFreezeTheApp() async throws {
+        let asset = try #require(model.asset)
+        let volume = DispatchSemaphore(value: 0)
+        defer { volume.signal() }
+        let wasAsked = OSAllocatedUnfairLock(initialState: false)
+        let hasAnswered = OSAllocatedUnfairLock(initialState: false)
+        model.writeSnapshot = { _, _ in
+            wasAsked.withLock { $0 = true }
+            // Answers in the end, so that a frozen app fails the test instead of hanging it.
+            _ = volume.wait(timeout: .now() + 3)
+            hasAnswered.withLock { $0 = true }
+        }
+        Task { [model] in await model.saveSnapshot(of: asset, at: .zero, to: URL(fileURLWithPath: "/frame.png")) }
+        try await wait(for: "write") { wasAsked.withLock { $0 } }
+        #expect(!hasAnswered.withLock { $0 })
+    }
 
     @Test func snapshotsAfterTheLastFrameShowThatFrame() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
