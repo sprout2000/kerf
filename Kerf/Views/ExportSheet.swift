@@ -107,6 +107,8 @@ struct ExportSheet: View {
                 text += " " + String(localized: "Keyframes are still being scanned; segments will start exactly where marked until the scan finishes.")
             } else if model.areKeyframesUnavailable {
                 text += " " + String(localized: "The keyframes of this video couldn't be read, so segments will start exactly where marked, as in a precise cut.")
+            } else if model.hasSegmentsWithoutKeyframe {
+                text += " " + String(localized: "Segments with no keyframe before them will start exactly where marked, as in a precise cut.")
             }
             return text
         case .precise:

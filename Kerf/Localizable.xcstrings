@@ -3587,6 +3587,46 @@
         }
       }
     },
+    "Segments with no keyframe before them will start exactly where marked, as in a precise cut." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Segmente ohne vorhergehendes Schlüsselbild beginnen wie beim genauen Schnitt exakt an der markierten Stelle."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Los segmentos sin ningún fotograma clave anterior empezarán exactamente donde se marcaron, como en un corte preciso."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Les segments sans image clé avant eux commenceront exactement à l’endroit marqué, comme avec une coupe précise."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "前にキーフレームがないセグメントは、正確なカットと同じように、指定した位置からそのまま始まります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Os segmentos sem nenhum quadro-chave anterior começarão exatamente onde foram marcados, como em um corte preciso."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "之前没有关键帧的片段将像精确剪切一样从标记位置精确开始。"
+          }
+        }
+      }
+    },
     "Segments: %lld · Streams are copied without re-encoding" : {
       "localizations" : {
         "de" : {

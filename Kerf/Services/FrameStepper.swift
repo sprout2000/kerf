@@ -38,6 +38,13 @@ struct FrameStepper {
         return CMTimeMapping(source: CMTimeRange(start: edit.source.start, duration: length), target: target)
     }
 
+    /// When the first frame appears.
+    var firstFrame: CMTime? {
+        edits.first.flatMap { edit in
+            cursor(at: edit.target.start, in: edit).map { timelineTime($0.presentationTimeStamp, in: edit) }
+        }
+    }
+
     /// Frame starts read from the asset, moved off the frame before if they were rounded down.
     func undoingRounding(of times: [CMTime]) -> [CMTime] {
         guard edits.contains(where: { $0.source.duration != $0.target.duration }) else { return times }
