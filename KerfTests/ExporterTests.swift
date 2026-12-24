@@ -265,6 +265,59 @@ final class ExporterExportTests {
         #expect(recorder.last == nil)
     }
 
+    /// The video starts with a silent track that ends before the merged ranges, so tracks are
+    /// numbered differently in the export.
+    @Test(arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4")])
+    func mergedExportKeepsTrackNamesAndLanguageChoices(type: AVFileType, ext: String) async throws {
+        let silence = folder.appendingPathComponent("silence.caf")
+        try TestVideo.writeSilence(to: silence)
+        let movieURL = folder.appendingPathComponent("languages.mov")
+        try await TestVideo.combine([(silence, .audio), (source, .video), (silence, .audio), (silence, .audio)],
+                                    to: movieURL) { i, track in
+            if i == 0 { track.removeTimeRange(range(0.1, 1)) }
+            track.languageCode = i == 3 ? "jpn" : "eng"
+            track.isEnabled = i != 3
+        }
+        func item(_ identifier: AVMetadataIdentifier, _ value: String) -> AVMetadataItem {
+            let item = AVMutableMetadataItem()
+            item.identifier = identifier
+            item.dataType = kCMMetadataBaseDataType_UTF8 as String
+            item.value = value as NSString
+            return item
+        }
+        let movie = AVMutableMovie(url: movieURL)
+        let audio = try await movie.loadTracks(withMediaType: .audio)
+        try #require(audio.count == 3)
+        for track in audio.dropFirst() { track.alternateGroupID = 1 }
+        audio[0].metadata = [item(.quickTimeUserDataTrackName, "Intro")]
+        audio[1].metadata = [item(.quickTimeUserDataTrackName, "Main")]
+        audio[2].metadata = [item(.quickTimeUserDataTrackName, "Commentary"),
+                             item(.quickTimeUserDataTaggedCharacteristic, "public.auxiliary-content")]
+        try movie.writeHeader(to: movieURL, fileType: .mov, options: .addMovieHeaderToDestination)
+
+        // Also from the format just written, whose names are stored differently.
+        var input = movieURL
+        for (name, outputType, outputExt) in [("first", type, ext), ("second", .mov, "mov")] {
+            let output = folder.appendingPathComponent("\(name).\(outputExt)")
+            let ranges = name == "first" ? [range(0.2, 0.6), range(0.7, 0.9)] : [range(0, 0.2), range(0.3, 0.5)]
+            try await Exporter.exportMerged(asset: AVURLAsset(url: input), ranges: ranges,
+                                            to: output, fileType: outputType) { _ in }
+            let merged = AVURLAsset(url: output)
+            let tracks = try await merged.loadTracks(withMediaType: .audio)
+            #expect(tracks.count == 2)
+            var names: [String?] = []
+            for track in tracks { names.append(try await track.load(.metadata).first?.load(.stringValue)) }
+            #expect(names == ["Main", "Commentary"])
+            #expect(tracks.map { $0.hasMediaCharacteristic(.isAuxiliaryContent) } == [false, true])
+            #expect(try await merged.loadMediaSelectionGroup(for: .audible)?.options.count == 2)
+            #expect(try await merged.loadTracks(withMediaType: .video).count == 1)
+            #expect(isApproximately(try await TestVideo.duration(of: output), name == "first" ? 0.6 : 0.4, tolerance: 0.1))
+            // The frames can still be decoded.
+            _ = try await TestVideo.grayLevel(of: output, at: CMTime(value: 3, timescale: 10))
+            input = output
+        }
+    }
+
     /// Shared folders may let files be added but not deleted.
     @Test func anAddOnlyFolderOnlyGetsTheExport() async throws {
         func chmod(_ arguments: String...) throws {

@@ -139,19 +139,51 @@ enum Exporter {
         let composition = try await makeComposition(asset: asset, ranges: ranges)
         // A composition has no metadata of its own.
         return try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
-                                to: url, fileType: fileType, progress: progress)
+                                to: url, fileType: fileType, progress: progress) { file in
+            try await copyTrackDetails(from: asset, through: composition, to: file, fileType: fileType)
+        }
+    }
+
+    /// Adds what composition tracks can't hold to an exported composition: names, tags such as
+    /// the one for commentary, and which tracks are alternatives, such as audio languages.
+    /// Only the movie header is written again.
+    private static func copyTrackDetails(from source: AVAsset, through composition: AVComposition,
+                                         to file: URL, fileType: AVFileType) async throws {
+        let groups = try await source.load(.trackGroups).map { $0.trackIDs.map(\.int32Value) }
+        var details: [AVMediaType: [(group: Int, metadata: [AVMetadataItem])]] = [:]
+        for track in composition.tracks {
+            // Tracks with nothing in the exported ranges aren't in the file.
+            guard let id = track.segments.first(where: { !$0.isEmpty })?.sourceTrackID,
+                  let original = try await source.loadTrack(withTrackID: id) else { continue }
+            let group = groups.firstIndex { $0.contains(id) }.map { $0 + 1 } ?? 0
+            details[track.mediaType, default: []].append((group, try await original.load(.metadata)))
+        }
+        guard details.values.joined().contains(where: { $0.group != 0 || !$0.metadata.isEmpty }) else { return }
+
+        let movie = AVMutableMovie(url: file)
+        for (type, details) in details {
+            // The export numbers tracks anew but keeps their order. Some types don't fit every format.
+            let tracks = try await movie.loadTracks(withMediaType: type)
+            guard tracks.count == details.count else { continue }
+            for (track, detail) in zip(tracks, details) {
+                track.alternateGroupID = detail.group
+                track.metadata = detail.metadata
+            }
+        }
+        try movie.writeHeader(to: file, fileType: fileType, options: .addMovieHeaderToDestination)
     }
 
     /// Exports to `url`, or to a free name beside it if `url` is taken by the time the export
     /// finishes. Returns where the file was saved. The asset's own metadata is kept unless
-    /// `metadata` replaces it.
+    /// `metadata` replaces it. `finish` can change the exported file before it's moved to `url`.
     @discardableResult
     static func export(asset: AVAsset,
                        timeRange: CMTimeRange?,
                        metadata: [AVMetadataItem]? = nil,
                        to url: URL,
                        fileType: AVFileType,
-                       progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+                       progress: @escaping @Sendable (Double) -> Void,
+                       finish: (URL) async throws -> Void = { _ in }) async throws -> URL {
         // Don't start a session for a task that's already cancelled.
         try Task.checkCancellation()
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
@@ -190,6 +222,7 @@ enum Exporter {
 
         switch session.status {
         case .completed:
+            try await finish(workURL)
             let saved = try moveIntoPlace(workURL, url)
             progress(1)
             return saved
