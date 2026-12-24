@@ -2,6 +2,7 @@ import AVFoundation
 import CoreVideo
 import Foundation
 import os
+import SwiftUI
 import Testing
 @testable import Kerf
 
@@ -16,6 +17,23 @@ func wait(for what: Comment, until condition: () -> Bool) async throws {
         try await Task.sleep(nanoseconds: 20_000_000)
     }
     try #require(condition(), what)
+}
+
+/// A window with a SwiftUI view, not on screen yet. Close it at the end of the test.
+@MainActor
+func makeWindow(showing view: some View, width: CGFloat, height: CGFloat) -> (window: NSWindow, view: NSView) {
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: height),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let hosting = NSHostingView(rootView: view)
+    window.contentView = hosting
+    return (window, hosting)
+}
+
+/// All views inside `view`, at any depth.
+@MainActor
+func subviews(under view: NSView) -> [NSView] {
+    view.subviews.flatMap { [$0] + subviews(under: $0) }
 }
 
 /// Creates small H.264 test videos on disk.

@@ -16,20 +16,13 @@ struct SegmentListViewTests {
         }
         model.selectSegment(model.segments[0].id, seek: false)
 
-        let view = NSHostingView(rootView: SegmentListView().environmentObject(model))
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 400),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let (window, view) = makeWindow(showing: SegmentListView().environmentObject(model), width: 300, height: 400)
         defer { window.close() }
-        window.contentView = view
         // The list isn't updated while its window is hidden.
         window.orderFront(nil)
         view.layoutSubtreeIfNeeded()
 
-        func tables(in view: NSView) -> [NSTableView] {
-            (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap(tables)
-        }
-        let table = try #require(tables(in: view).first)
+        let table = try #require(subviews(under: view).compactMap { $0 as? NSTableView }.first)
         try #require(table.numberOfRows == 20)
         func isVisible(_ row: Int) -> Bool { table.visibleRect.contains(table.rect(ofRow: row)) }
         #expect(isVisible(0) && !isVisible(19))

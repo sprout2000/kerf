@@ -1,6 +1,5 @@
 import AppKit
 import AVFoundation
-import AVFoundation
 import Combine
 import Foundation
 import Testing
