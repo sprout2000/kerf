@@ -119,6 +119,52 @@ final class EditorModelTests {
         #expect(!fresh.hasVideo)
     }
 
+    /// The system's own message for these is only "Cannot Open".
+    @Test(arguments: ["mkv", "mp4"])
+    func filesInOtherFormatsNameTheSupportedOnes(pathExtension: String) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("other.\(pathExtension)")
+        try Data([0x1A, 0x45, 0xDF, 0xA3] + [UInt8](repeating: 7, count: 2000)).write(to: file)
+
+        await model.load(file)
+        #expect(model.errorMessage == EditorError.unsupported("other.\(pathExtension)").localizedDescription)
+        #expect(model.url == source)
+    }
+
+    @Test func missingFilesAreNotCalledUnsupported() async throws {
+        await model.load(URL(fileURLWithPath: "/nonexistent/missing.mp4"))
+        #expect(model.errorMessage != nil)
+        #expect(model.errorMessage != EditorError.unsupported("missing.mp4").localizedDescription)
+    }
+
+    @Test(arguments: [(CMTime(value: 1001, timescale: 24000), 23.976), (CMTime(value: 1001, timescale: 30000), 29.97),
+                      (CMTime(value: 1, timescale: 25), 25)])
+    func theSummaryShowsFractionalFrameRates(frameDuration: CMTime, fps: Double) async throws {
+        let url = try await TestVideo.make(seconds: 1, frameDuration: frameDuration)
+        defer { try? FileManager.default.removeItem(at: url) }
+        await model.load(url)
+        #expect(model.mediaSummary.hasSuffix(" \(fps.formatted()) fps"), "\(model.mediaSummary)")
+    }
+
+    @Test func theSummaryShowsEachTracksOwnFrameRate() async throws {
+        let slow = try await TestVideo.make(seconds: 2, frameDuration: CMTime(value: 1, timescale: 10))
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer {
+            try? FileManager.default.removeItem(at: slow)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let output = folder.appendingPathComponent("two-tracks.mov")
+        try await TestVideo.combine([(slow, .video), (source, .video)], to: output) { i, track in
+            track.isEnabled = i == 1
+        }
+        await model.load(output)
+        let parts = model.mediaSummary.components(separatedBy: " · ")
+        try #require(parts.count == 2)
+        #expect(parts[0].hasSuffix(" 10 fps"), "\(parts[0])")
+        #expect(parts[1].hasSuffix(" 30 fps"), "\(parts[1])")
+    }
+
     @Test func webLinksAreRefused() throws {
         #expect(!model.open(try #require(URL(string: "https://example.invalid/a.mp4"))))
         #expect(beepCount == 1)
@@ -1112,6 +1158,29 @@ final class EditorModelTests {
         #expect(model.currentTime == model.duration)
         #expect(model.handleKey(try #require(keyEvent("[", keyCode: 23, modifiers: .option, ignoringModifiers: "5"))))
         #expect(model.currentTime == 0)
+    }
+
+    /// The key that types `character` in the Latin layout of this Mac.
+    private func keyCode(for character: String) throws -> UInt16 {
+        try #require((0..<128).first { KeyboardLayout.latinCharacters(keyCode: $0, shift: false) == character })
+    }
+
+    /// The characters are those of the Russian layout and Japanese kana.
+    @Test(arguments: [("ш", "щ"), ("に", "ら")])
+    func lettersWorkInNonLatinLayouts(i: String, o: String) throws {
+        model.seek(to: 0.5)
+        #expect(model.handleKey(try #require(keyEvent(i, keyCode: try keyCode(for: "i")))))
+        model.seek(to: 1.5)
+        #expect(model.handleKey(try #require(keyEvent(o, keyCode: try keyCode(for: "o")))))
+        #expect(isApproximately(model.segments[0].start, 0.5, tolerance: 0.001))
+        #expect(isApproximately(model.segments[0].end, 1.5, tolerance: 0.001))
+
+        // With Option they type something else.
+        #expect(!model.handleKey(try #require(keyEvent(i, keyCode: try keyCode(for: "i"), modifiers: .option))))
+    }
+
+    @Test func otherKeysInNonLatinLayoutsAreNotConsumed() throws {
+        #expect(!model.handleKey(try #require(keyEvent("й", keyCode: try keyCode(for: "q")))))
     }
 
     @Test func theFileMenuCanCloseTheWindow() throws {
