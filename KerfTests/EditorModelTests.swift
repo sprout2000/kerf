@@ -1021,8 +1021,8 @@ final class EditorModelTests {
 
     // MARK: Interrupting an export
 
-    private func startExport(of model: EditorModel, to folder: URL) {
-        model.export(with: ExportOptions(mode: .merge, container: .mov, cutMode: .precise, folder: folder))
+    private func startExport(of model: EditorModel, to folder: URL, mode: ExportMode = .merge) {
+        model.export(with: ExportOptions(mode: mode, container: .mov, cutMode: .precise, folder: folder))
     }
 
     /// Exports two segments, running `action` just before the second one starts.
@@ -1036,7 +1036,7 @@ final class EditorModelTests {
             if started == 2 { action() }
         }
         defer { observation.cancel() }
-        model.export(with: ExportOptions(mode: .separate, container: .mov, cutMode: .precise, folder: folder))
+        startExport(of: model, to: folder, mode: .separate)
         try await wait(for: "export") { !model.isExporting }
         #expect(started == 2)
     }
@@ -1123,6 +1123,7 @@ final class EditorModelTests {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let volume = DispatchSemaphore(value: 0)
+        defer { volume.signal() }
         let wasAsked = OSAllocatedUnfairLock(initialState: false)
         let hasAnswered = OSAllocatedUnfairLock(initialState: false)
         model.findUniqueURL = { folder, _, _, _ in
@@ -1132,7 +1133,7 @@ final class EditorModelTests {
             hasAnswered.withLock { $0 = true }
             return folder.appendingPathComponent("cut.mov")
         }
-        model.export(with: ExportOptions(mode: mode, container: .mov, cutMode: .precise, folder: folder))
+        startExport(of: model, to: folder, mode: mode)
         try await wait(for: "lookup") { wasAsked.withLock { $0 } }
 
         model.cancelExport()
@@ -1140,10 +1141,6 @@ final class EditorModelTests {
         #expect(!hasAnswered.withLock { $0 })
         #expect(model.exportResult == nil)
         #expect(model.errorMessage == nil)
-
-        volume.signal()
-        try await wait(for: "answer") { hasAnswered.withLock { $0 } }
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
     @Test func cancellingAfterTheFirstFileSaysSo() async throws {

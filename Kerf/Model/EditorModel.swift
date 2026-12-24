@@ -692,10 +692,9 @@ final class EditorModel: ObservableObject {
             ? mergeRanges(for: selected, cutMode: options.cutMode)
             : selected.map { exportRange(for: $0, cutMode: options.cutMode) }
 
-        let findUniqueURL = findUniqueURL
         /// Not on the main thread: if the folder's volume doesn't respond, this waits for it.
         func uniqueURL(suffix: String) async throws -> URL {
-            try await BlockingRead.run { _ in findUniqueURL(options.folder, baseName, suffix, ext) }
+            try await BlockingRead.run { [findUniqueURL] _ in findUniqueURL(options.folder, baseName, suffix, ext) }
         }
 
         loadGeneration += 1
