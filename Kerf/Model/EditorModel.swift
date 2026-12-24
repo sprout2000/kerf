@@ -837,7 +837,8 @@ final class EditorModel: ObservableObject {
     func presentExportSheet() {
         restoreWindows()
         // Such as an alert. The options might never be shown, but everything would wait for them.
-        guard !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { beep(); return }
+        // Between two errors, no alert is open for a moment.
+        guard errors.isEmpty, !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { beep(); return }
         // It couldn't be stopped behind the sheet.
         player.pause()
         isExportSheetPresented = true
