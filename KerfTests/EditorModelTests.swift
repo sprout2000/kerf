@@ -1151,6 +1151,57 @@ final class EditorModelTests {
         #expect(model.open(source))
     }
 
+    @Test func nothingChangesBehindTheExportOptions() async throws {
+        model.presentExportSheet()
+        #expect(!model.canEdit)
+        #expect(!model.handleKey(try #require(keyEvent("i", keyCode: 34))))
+        #expect(!model.open(source))
+        #expect(beepCount == 1)
+
+        model.isExportSheetPresented = false
+        #expect(model.canEdit)
+        #expect(model.open(source))
+    }
+
+    @Test func theExportOptionsPausePlayback() {
+        model.togglePlay()
+        #expect(model.player.timeControlStatus != .paused)
+        model.presentExportSheet()
+        #expect(model.player.timeControlStatus == .paused)
+    }
+
+    @Test func theExportOptionsAreNotOpenedOverAnAlert() {
+        func makeWindow() -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                                  styleMask: .titled, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        let window = makeWindow(), alert = makeWindow()
+        window.orderFront(nil)
+        defer { window.close() }
+        window.beginSheet(alert)
+        model.presentExportSheet()
+        #expect(!model.isExportSheetPresented)
+        #expect(beepCount == 1)
+
+        window.endSheet(alert)
+        model.presentExportSheet()
+        #expect(model.isExportSheetPresented)
+    }
+
+    /// The options were opened for the previous video.
+    @Test func aPendingLoadClosesTheExportOptions() async throws {
+        let other = try await TestVideo.make(seconds: 1)
+        defer { try? FileManager.default.removeItem(at: other) }
+        let loading = Task { await model.load(other) }
+        await Task.yield()
+        model.presentExportSheet()
+        await loading.value
+        #expect(model.url == other)
+        #expect(!model.isExportSheetPresented)
+    }
+
     /// The open passed its check before the export began, but its load finishes during it.
     @Test func aPendingLoadDoesNotInterruptAnExport() async throws {
         let other = try await TestVideo.make(seconds: 1)
