@@ -318,9 +318,14 @@ struct CutTimeline: View {
             }
             .onEnded { value in
                 // A click (not a drag) selects the segment under it.
-                if let clickTarget, Self.isClick(value.translation) {
-                    model.selectSegment(clickTarget, seek: false)
-                    model.scrub(to: time(at: value.location.x, width: width))
+                if Self.isClick(value.translation) {
+                    if let clickTarget {
+                        model.selectSegment(clickTarget, seek: false)
+                        model.scrub(to: time(at: value.location.x, width: width))
+                    } else if case .edge(_, let id) = beginDrag(at: value.startLocation, width: width) {
+                        // It already is selected, but the list scrolls back to it.
+                        model.selectSegment(id, seek: false)
+                    }
                 }
                 clickTarget = nil
                 finishDrag()

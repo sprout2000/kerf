@@ -61,7 +61,9 @@ final class EditorModel: ObservableObject {
 
     // MARK: Segments
     @Published var segments: [Segment] = []
-    @Published var selectedSegmentID: Segment.ID?
+    @Published var selectedSegmentID: Segment.ID? { didSet { selectionCount += 1 } }
+    /// Also counts selecting the segment that already was. Not published: `selectedSegmentID` is each time.
+    private(set) var selectionCount = 0
     private var nextColorIndex = 0
 
     /// Called when an action can't be performed. Tests replace it to stay silent.

@@ -24,13 +24,6 @@ final class EditorModelTests {
 
     private var frame: Double { 1.0 / model.frameRate }
 
-    private func wait(for what: Comment, until condition: () -> Bool) async throws {
-        for _ in 0..<250 where !condition() {
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        try #require(condition(), what)
-    }
-
     private func waitForPlayer() async throws {
         try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
     }

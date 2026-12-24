@@ -39,28 +39,34 @@ struct SegmentListView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(selection: selection) {
-                    ForEach(Array(model.segments.enumerated()), id: \.element.id) { index, segment in
-                        SegmentRow(index: index, segment: segment)
-                            .tag(segment.id)
-                            .contextMenu {
-                                Button("Go to Start") { model.selectSegment(segment.id, seek: true) }
-                                Button("Go to End") { model.jumpToEnd(of: segment.id) }
-                                Divider()
-                                Button {
-                                    model.setEnabled(!segment.isEnabled, for: segment.id)
-                                } label: {
-                                    if segment.isEnabled {
-                                        Text("Exclude from Export")
-                                    } else {
-                                        Text("Include in Export")
+                ScrollViewReader { list in
+                    List(selection: selection) {
+                        ForEach(Array(model.segments.enumerated()), id: \.element.id) { index, segment in
+                            SegmentRow(index: index, segment: segment)
+                                .tag(segment.id)
+                                .contextMenu {
+                                    Button("Go to Start") { model.selectSegment(segment.id, seek: true) }
+                                    Button("Go to End") { model.jumpToEnd(of: segment.id) }
+                                    Divider()
+                                    Button {
+                                        model.setEnabled(!segment.isEnabled, for: segment.id)
+                                    } label: {
+                                        if segment.isEnabled {
+                                            Text("Exclude from Export")
+                                        } else {
+                                            Text("Include in Export")
+                                        }
                                     }
+                                    Button("Delete", role: .destructive) { model.deleteSegment(segment.id) }
                                 }
-                                Button("Delete", role: .destructive) { model.deleteSegment(segment.id) }
-                            }
+                        }
+                    }
+                    .listStyle(.inset)
+                    // Not of the ID: clicking the selected segment in the timeline scrolls back to it.
+                    .onChange(of: model.selectionCount) {
+                        if let id = model.selectedSegmentID { list.scrollTo(id) }
                     }
                 }
-                .listStyle(.inset)
             }
 
             Divider()
@@ -131,23 +137,47 @@ private struct SegmentRow: View {
                 .labelsHidden()
                 .toggleStyle(.checkbox)
                 .help("Include in export")
-            RoundedRectangle(cornerRadius: 3)
-                .fill(segment.color.opacity(segment.isEnabled ? 1 : 0.3))
-                .frame(width: 6, height: 34)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(verbatim: "#\(index + 1)")
-                        .font(.callout.weight(.semibold))
-                    Spacer()
-                    Text(TimeFormat.string(segment.duration))
+            HStack(spacing: 10) {
+                ColorBar(segment: segment)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(verbatim: "#\(index + 1)")
+                            .font(.callout.weight(.semibold))
+                        Spacer()
+                        Text(TimeFormat.string(segment.duration))
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(verbatim: "\(TimeFormat.string(segment.start)) → \(TimeFormat.string(segment.end))")
                         .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(segment.isEnabled ? .primary : .tertiary)
                 }
-                Text(verbatim: "\(TimeFormat.string(segment.start)) → \(TimeFormat.string(segment.end))")
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(segment.isEnabled ? .primary : .tertiary)
             }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+            // The list reports only a changed selection. Not on the checkbox, which doesn't seek.
+            .simultaneousGesture(TapGesture().onEnded {
+                guard segment.id == model.selectedSegmentID else { return }
+                model.selectSegment(segment.id, seek: true)
+            })
         }
-        .padding(.vertical, 3)
+    }
+}
+
+/// Reads the prominence itself: outside the row's stack, it's that of the whole list.
+private struct ColorBar: View {
+    @Environment(\.backgroundProminence) private var backgroundProminence
+    let segment: Segment
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 3)
+            .fill(segment.color.opacity(segment.isEnabled ? 1 : 0.3))
+            .frame(width: 6, height: 34)
+            .background {
+                // Blue would be invisible on a selected row.
+                if backgroundProminence == .increased {
+                    RoundedRectangle(cornerRadius: 4.5).fill(.white).padding(-1.5)
+                }
+            }
     }
 }
