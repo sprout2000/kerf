@@ -512,6 +512,46 @@ final class EditorModelTests {
         #expect(model.selectedSegmentID == model.segments[1].id)
     }
 
+    /// Side by side, they would look like one.
+    @Test func newSegmentsDoNotHaveTheColorOfTheirNeighbors() throws {
+        func split(_ i: Int) {
+            let segment = model.segments[i]
+            model.selectSegment(segment.id, seek: false)
+            model.seek(to: (segment.start + segment.end) / 2)
+            model.splitSelectedSegment()
+        }
+        // More segments than colors, in an order that would put the same ones side by side.
+        for _ in 0..<4 { split(0) }
+        for i in [4, 4, 4, 4, 3, 3, 2, 2, 0, 0, 0] { split(i) }
+        try #require(model.segments.count > Segment.palette.count)
+        for (left, right) in zip(model.segments, model.segments.dropFirst()) {
+            #expect(left.color != right.color)
+        }
+    }
+
+    /// The other part isn't next to it in the list when another segment starts in between.
+    @Test func splittingAnOverlappedSegmentGivesTheNewPartAnotherColor() throws {
+        // The color that comes next, after the one of the segment made on opening.
+        let next = 1
+        let end = model.duration
+        model.segments = [Segment(start: 0, end: end, colorIndex: next),
+                          Segment(start: end / 4, end: end, colorIndex: 5)]
+        model.selectSegment(model.segments[0].id, seek: false)
+        model.seek(to: end / 2)
+        model.splitSelectedSegment()
+
+        try #require(model.segments.count == 3)
+        #expect(model.segments[0].color != model.segments[2].color)
+        #expect(model.segments[1].color != model.segments[2].color)
+    }
+
+    /// There aren't enough colors then.
+    @Test func segmentsCanOverlapMoreThanThereAreColors() {
+        model.segments = Segment.palette.indices.map { Segment(start: 0, end: model.duration, colorIndex: $0) }
+        model.addSegment()
+        #expect(model.segments.count == Segment.palette.count + 1)
+    }
+
     @Test func splittingAtAnEdgeDoesNothing() {
         model.seek(to: 0)
         model.splitSelectedSegment()
