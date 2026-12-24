@@ -582,10 +582,14 @@ final class EditorModel: ObservableObject {
 
     @discardableResult
     private func addSegment(start: Double, end: Double) -> Segment {
-        let segment = Segment(start: start, end: end, colorIndex: nextColorIndex)
-        nextColorIndex += 1
-        segments.append(segment)
-        segments.sort { $0.start < $1.start }
+        sortSegments()
+        let i = segments.firstIndex { $0.start > start } ?? segments.endIndex
+        // Side by side, two segments of the same color would look like one.
+        let neighbors = segments[max(0, i - 1)..<min(i + 1, segments.endIndex)]
+        var segment = Segment(start: start, end: end, colorIndex: nextColorIndex)
+        while neighbors.contains(where: { $0.color == segment.color }) { segment.colorIndex += 1 }
+        nextColorIndex = segment.colorIndex + 1
+        segments.insert(segment, at: i)
         selectedSegmentID = segment.id
         return segment
     }
