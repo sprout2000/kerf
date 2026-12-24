@@ -1285,8 +1285,7 @@ final class EditorModelTests {
         startExport(of: model, to: folder, mode: mode)
         try await wait(for: "lookup") { volume.wasAsked }
 
-        model.cancelExport()
-        try await wait(for: "cancel") { !model.isExporting }
+        try await stopExport(of: model)
         #expect(!volume.hasAnswered)
         #expect(model.exportResult == nil)
         #expect(model.errorMessage == nil)

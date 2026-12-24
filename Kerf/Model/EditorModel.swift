@@ -121,7 +121,7 @@ final class EditorModel: ObservableObject {
         segments.filter { $0.isEnabled && $0.duration > 0 }.sorted { $0.start < $1.start }
     }
     /// Opening, playback and edits wait while an export's options or progress cover the window:
-    /// what is exported must not change unseen.
+    /// what is exported must not change unseen. Nor can anything be started while quitting.
     var canOpen: Bool { !isExporting && !isExportSheetPresented && !isQuitting }
     var canEdit: Bool { hasVideo && canOpen }
     var canExport: Bool { canEdit && !enabledSegments.isEmpty }
@@ -814,6 +814,7 @@ final class EditorModel: ObservableObject {
     /// saved, but no longer than `limit`: their volumes may not respond.
     func finishForQuitting(within limit: Duration) async {
         isQuitting = true
+        // Its Export button would still start one.
         isExportSheetPresented = false
         cancelExport()
         let deadline = ContinuousClock.now + limit
