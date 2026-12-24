@@ -1,14 +1,18 @@
 import AVFoundation
 import AppKit
+import Combine
 import UniformTypeIdentifiers
 
 enum EditorError: LocalizedError {
     case unsupported(String)
+    case unplayable(String)
 
     var errorDescription: String? {
         switch self {
         case .unsupported(let name):
             return String(localized: "“\(name)” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V).")
+        case .unplayable(let name):
+            return String(localized: "“\(name)” can no longer be played. Its disk may have been disconnected, or the file may be damaged.")
         }
     }
 }
@@ -68,6 +72,10 @@ final class EditorModel: ObservableObject {
     /// `time` is where to end up; newer seeks move it on meanwhile.
     private var pendingSeek: (id: UUID, time: CMTime)?
     private var itemObservation: NSKeyValueObservation?
+    private var failureObservation: AnyCancellable?
+    private var unmountObservation: AnyCancellable?
+    /// Where the disk with the video is mounted.
+    private var volume: URL?
 
     // MARK: Segments
     @Published var segments: [Segment] = []
@@ -150,6 +158,16 @@ final class EditorModel: ObservableObject {
             let playing = player.timeControlStatus != .paused
             Task { @MainActor in self?.isPlaying = playing }
         }
+        // The player itself doesn't notice: its time goes on without a picture.
+        unmountObservation = NSWorkspace.shared.notificationCenter
+            .publisher(for: NSWorkspace.didUnmountNotification)
+            .compactMap { $0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL }
+            .sink { [weak self] unmounted in
+                MainActor.assumeIsolated {
+                    guard let self, unmounted.path == self.volume?.path else { return }
+                    self.playbackFailed()
+                }
+            }
     }
 
     // MARK: - Derived
@@ -287,6 +305,9 @@ final class EditorModel: ObservableObject {
         loadingURL = url
         do {
             let url = try await Self.original(of: url)
+            let volume = try await BlockingIO.run { _ in
+                try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeURLKey]).volume
+            }
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             let (isPlayable, cmDuration, tracks) = try await asset.load(.isPlayable, .duration, .tracks)
             let seconds = cmDuration.seconds
@@ -326,6 +347,7 @@ final class EditorModel: ObservableObject {
 
             self.asset = asset
             self.url = url
+            self.volume = volume
             self.duration = seconds
             self.assetDuration = cmDuration
             self.timescale = timescale
@@ -343,9 +365,16 @@ final class EditorModel: ObservableObject {
             self.settledSegments = self.segments
 
             let item = AVPlayerItem(asset: asset)
-            itemObservation = item.observe(\.status) { [weak self] _, _ in
-                Task { @MainActor in self?.finishEarlySeek() }
+            itemObservation = item.observe(\.status) { [weak self] item, _ in
+                Task { @MainActor in
+                    if item.status == .failed { self?.playbackFailed(of: item) } else { self?.finishEarlySeek() }
+                }
             }
+            failureObservation = NotificationCenter.default
+                .publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+                .sink { [weak self] _ in
+                    Task { @MainActor in self?.playbackFailed(of: item) }
+                }
             player.replaceCurrentItem(with: item)
 
             scanKeyframes(asset: asset, track: videoTrack)
@@ -445,6 +474,18 @@ final class EditorModel: ObservableObject {
     }
 
     // MARK: - Playback
+
+    private func playbackFailed(of item: AVPlayerItem) {
+        // Another video may have been opened in the meantime.
+        if item === player.currentItem { playbackFailed() }
+    }
+
+    private func playbackFailed() {
+        guard let url else { return }
+        // Its time would go on.
+        player.pause()
+        reportError(EditorError.unplayable(url.lastPathComponent).localizedDescription)
+    }
 
     func togglePlay() {
         guard hasVideo else { return }

@@ -1457,6 +1457,69 @@ final class EditorModelTests {
         #expect(zip(model.keyframes, expected).allSatisfy { isApproximately($0, $1, tolerance: 0.002) })
     }
 
+    // MARK: Videos that stop playing
+
+    /// The player doesn't report this itself.
+    @Test(arguments: [false, true])
+    func disconnectingTheDiskOfTheVideoIsReported(isLink: Bool) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let (volume, other) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("other"))
+        defer {
+            for url in [volume, other] where FileManager.default.fileExists(atPath: url.path) {
+                try? hdiutil("detach", url.path, "-force")
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try hdiutil("attach", makeDisk("disk", in: folder).path, "-nobrowse", "-mountpoint", volume.path)
+        try hdiutil("attach", makeDisk("other", in: folder).path, "-nobrowse", "-mountpoint", other.path)
+        var video = volume.appendingPathComponent("holiday.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        if isLink {
+            let link = folder.appendingPathComponent("holiday.mov")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: video)
+            video = link
+        }
+        try #require(await model.load(video))
+        try await waitForPlayer()
+
+        var unmounted: [String] = []
+        let observation = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)
+            .compactMap { ($0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)?.lastPathComponent }
+            .sink { unmounted.append($0) }
+        defer { observation.cancel() }
+        try hdiutil("detach", other.path, "-force")
+        try await wait(for: "the other disk") { unmounted.contains("other") }
+        #expect(model.errorMessage == nil)
+
+        model.player.play()
+        try hdiutil("detach", volume.path, "-force")
+        try await wait(for: "the message") { model.errorMessage != nil }
+        #expect(model.errorMessage?.contains("holiday.mov") == true)
+        #expect(model.player.timeControlStatus == .paused)
+        // The segments are still there to look at.
+        #expect(model.segments.count == 1)
+    }
+
+    @Test func aVideoThatStopsPlayingIsReportedOnce() async throws {
+        let old = try #require(model.player.currentItem)
+        try #require(await model.load(source))
+        try await waitForPlayer()
+        func fail(_ item: AVPlayerItem?) async throws {
+            NotificationCenter.default.post(name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await fail(old)
+        #expect(model.errorMessage == nil)
+
+        model.player.play()
+        try await fail(model.player.currentItem)
+        #expect(model.errorMessage?.contains(source.lastPathComponent) == true)
+        #expect(model.player.timeControlStatus == .paused)
+        try await fail(model.player.currentItem)
+        model.dismissError()
+        #expect(model.errorMessage == nil)
+    }
+
     // MARK: Export folder
 
     @Test func theChosenExportFolderIsKeptUntilAnotherVideoIsOpened() async throws {

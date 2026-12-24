@@ -36,6 +36,27 @@ func subviews(under view: NSView) -> [NSView] {
     view.subviews.flatMap { [$0] + subviews(under: $0) }
 }
 
+/// Runs `hdiutil`, whose disk images stand in for external disks.
+func hdiutil(_ arguments: String...) throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+    process.arguments = arguments
+    process.standardOutput = FileHandle.nullDevice
+    let errors = Pipe()
+    process.standardError = errors
+    try process.run()
+    let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+    try #require(process.terminationStatus == 0, "hdiutil \(arguments.joined(separator: " ")): \(message)")
+}
+
+/// Creates a disk image to use with `hdiutil`.
+func makeDisk(_ name: String, in folder: URL) throws -> URL {
+    let image = folder.appendingPathComponent(name + ".dmg")
+    try hdiutil("create", "-size", "10m", "-fs", "HFS+", "-volname", "KerfTest", image.path)
+    return image
+}
+
 /// Creates small H.264 test videos on disk.
 enum TestVideo {
     /// Writes a 64×64 QuickTime movie, H.264 by default, with a keyframe at least every
