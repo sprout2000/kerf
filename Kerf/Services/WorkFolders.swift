@@ -70,14 +70,26 @@ struct WorkFolders {
     }
 
     /// Where the folder is now: its disk may have been renamed, or be mounted somewhere else. Nil if
-    /// the disk isn't connected.
+    /// it isn't found there. It may still exist then, as a copy of a disk can have the same UUID.
     private static func location(of folder: URL, entry: [String: Any]) -> URL? {
         guard let volume = entry["volume"] as? String, volume != self.volume(of: folder) else { return folder }
-        guard let path = entry["pathOnVolume"] as? String,
-              let disk = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeUUIDStringKey])?
-                .first(where: { (try? $0.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString == volume })
-        else { return nil }
-        return disk.appendingPathComponent(path, isDirectory: true)
+        guard let path = entry["pathOnVolume"] as? String else { return nil }
+        return localVolumes().lazy
+            .filter { (try? $0.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString == volume }
+            .map { $0.appendingPathComponent(path, isDirectory: true) }
+            .first { FileManager.default.fileExists(atPath: marker(in: $0).path) }
+    }
+
+    /// Unlike `FileManager`, this asks no volume for its properties: one on the network may not respond.
+    private static func localVolumes() -> [URL] {
+        var list: UnsafeMutablePointer<statfs>?
+        let count = getmntinfo_r_np(&list, MNT_NOWAIT)
+        defer { free(list) }
+        return UnsafeBufferPointer(start: list, count: Int(max(0, count))).compactMap { volume in
+            guard volume.f_flags & UInt32(MNT_LOCAL) != 0 else { return nil }
+            let path = withUnsafeBytes(of: volume.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
     }
 
     /// Unlike `!fileExists`, this is false if the volume can't be read right now.
