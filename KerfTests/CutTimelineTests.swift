@@ -16,14 +16,14 @@ struct CutTimelineTests {
     }
 
     @Test func aShakyClickOnAHandleLeavesTheEdgeAlone() {
-        var drag = CutTimeline.EdgeDrag(edge: .start, edgeTime: 100, pointerTime: 99)
+        var drag = CutTimeline.EdgeDrag(edge: .start, edgeTime: 100, startPointerTime: 99)
         #expect(drag.newTime(pointerTime: 99, translation: 0) == nil)
         #expect(drag.newTime(pointerTime: 106, translation: 1) == nil)
         #expect(drag.newTime(pointerTime: 85, translation: -2) == nil)
     }
 
     @Test func aHandleDragFollowsThePointerEvenBackToItsStart() {
-        var drag = CutTimeline.EdgeDrag(edge: .end, edgeTime: 100, pointerTime: 99)
+        var drag = CutTimeline.EdgeDrag(edge: .end, edgeTime: 100, startPointerTime: 99)
         #expect(drag.newTime(pointerTime: 120, translation: 3) == 121)
         #expect(drag.newTime(pointerTime: 106, translation: 1) == 107)
     }

@@ -39,7 +39,6 @@ final class EditorModel: ObservableObject {
     // MARK: Playback
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var isPlaying = false
-    private var isScrubbing = false
     /// The latest seek, until it finishes. The player still reports older times meanwhile.
     private var pendingSeek: UUID?
 
@@ -74,7 +73,7 @@ final class EditorModel: ObservableObject {
         player.actionAtItemEnd = .pause
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
-                guard let self, !self.isScrubbing, self.pendingSeek == nil else { return }
+                guard let self, self.pendingSeek == nil else { return }
                 let seconds = time.seconds
                 if seconds.isFinite { self.currentTime = seconds }
             }
@@ -306,13 +305,8 @@ final class EditorModel: ObservableObject {
     }
 
     func scrub(to time: Double) {
-        isScrubbing = true
         player.pause()
         seek(to: time)
-    }
-
-    func endScrub() {
-        isScrubbing = false
     }
 
     func stepFrame(_ count: Int) {
@@ -511,16 +505,17 @@ final class EditorModel: ObservableObject {
     /// later one starts where marked instead. Segments the user made overlap still play in full,
     /// one by one.
     func mergeRanges(for segments: [Segment], cutMode: CutMode) -> [CMTimeRange] {
+        guard cutMode == .keyframe else { return segments.map { exportRange(for: $0, cutMode: cutMode) } }
         var ranges: [CMTimeRange] = []
         for (i, segment) in segments.enumerated() {
-            let range = exportRange(for: segment, cutMode: cutMode)
-            if cutMode == .keyframe, let last = ranges.last, range.start <= last.end,
-               mediaTime(segments[i - 1].end) <= mediaTime(segment.start) {
-                ranges[ranges.count - 1] = last.union(range)
-            } else if cutMode == .keyframe, segments[..<i].contains(where: {
-                let end = mediaTime($0.end)
-                return end > range.start && end <= mediaTime(segment.start)
-            }) {
+            let range = exportRange(for: segment, cutMode: .keyframe)
+            let markedStart = mediaTime(segment.start)
+            // Ends of the earlier segments that don't overlap this one as marked.
+            let earlierEnds = segments[..<i].map { mediaTime($0.end) }.filter { $0 <= markedStart }
+            if let last = ranges.last, range.start <= last.end, mediaTime(segments[i - 1].end) <= markedStart {
+                // Keep the start: moving it back could repeat a range before the last one.
+                ranges[ranges.count - 1] = CMTimeRange(start: last.start, end: range.end)
+            } else if earlierEnds.contains(where: { $0 > range.start }) {
                 ranges.append(exportRange(for: segment, cutMode: .precise))
             } else {
                 ranges.append(range)
