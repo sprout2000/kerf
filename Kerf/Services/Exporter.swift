@@ -297,7 +297,9 @@ enum Exporter {
         await withTaskCancellationHandler {
             await run.start()
         } onCancel: {
-            run.cancel()
+            // Not on the caller's thread, often the main one: it could wait for a volume that
+            // doesn't respond.
+            DispatchQueue.global(qos: .userInitiated).async { run.cancel() }
         }
 
         switch session.status {
