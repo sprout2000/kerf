@@ -106,7 +106,8 @@ struct EditorView: View {
             VStack(spacing: 0) {
                 PlayerView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.black)
+                    // Not under the title bar, which would look gray there.
+                    .background(.black, ignoresSafeAreaEdges: [])
                 Divider()
                 CutTimeline()
                     .padding(.horizontal, 8)
