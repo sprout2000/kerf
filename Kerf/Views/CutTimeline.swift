@@ -17,7 +17,7 @@ struct CutTimeline: View {
 
     struct EdgeDrag {
         /// The edge being trimmed: the nearest one or, if the handles overlap, the one on the
-        /// side the drag first moves to.
+        /// side the drag first moves to, unless it is already at that end of the video.
         private(set) var edge: Edge
         private(set) var handlesOverlap = false
         /// The segment's edges and the time under the pointer when the drag began. The pointer
@@ -25,6 +25,8 @@ struct CutTimeline: View {
         let start: Double
         let end: Double
         let startPointerTime: Double
+        /// The length of the video.
+        let duration: Double
         private(set) var isMoving = false
 
         var edgeTime: Double { edge == .start ? start : end }
@@ -34,7 +36,10 @@ struct CutTimeline: View {
             if !isMoving, abs(translation) >= CutTimeline.clickDistance {
                 isMoving = true
                 // Drag outwards, as there is hardly any room to make the segment shorter.
-                if handlesOverlap { edge = translation < 0 ? .start : .end }
+                // At the end of the video there is no outwards, so the other edge moves.
+                if handlesOverlap {
+                    edge = translation < 0 ? (start > 0 ? .start : .end) : (end < duration ? .end : .start)
+                }
             }
             return isMoving ? pointerTime + (edgeTime - startPointerTime) : nil
         }
@@ -220,7 +225,8 @@ struct CutTimeline: View {
         guard let edge = Self.handle(at: point, startX: startX, endX: endX) else { return .scrub }
         return .edge(EdgeDrag(edge: edge, handlesOverlap: endX - startX < Self.handleWidth,
                               start: segment.start, end: segment.end,
-                              startPointerTime: unclampedTime(at: point.x, width: width)),
+                              startPointerTime: unclampedTime(at: point.x, width: width),
+                              duration: model.duration),
                      of: segment.id)
     }
 
