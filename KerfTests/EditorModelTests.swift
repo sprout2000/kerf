@@ -1179,6 +1179,15 @@ final class EditorModelTests {
         #expect(!model.handleKey(try #require(keyEvent(i, keyCode: try keyCode(for: "i"), modifiers: .option))))
     }
 
+    @Test(arguments: [("х", "ъ"), ("「", "」")])
+    func bracketsWorkInNonLatinLayouts(left: String, right: String) throws {
+        model.seek(to: 1)
+        #expect(model.handleKey(try #require(keyEvent(right, keyCode: try keyCode(for: "]")))))
+        #expect(model.currentTime == model.duration)
+        #expect(model.handleKey(try #require(keyEvent(left, keyCode: try keyCode(for: "[")))))
+        #expect(model.currentTime == 0)
+    }
+
     @Test func otherKeysInNonLatinLayoutsAreNotConsumed() throws {
         #expect(!model.handleKey(try #require(keyEvent("й", keyCode: try keyCode(for: "q")))))
     }

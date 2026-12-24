@@ -176,12 +176,11 @@ final class EditorModel: ObservableObject {
                 throw EditorError.unsupported(url.lastPathComponent)
             }
             var timescale: CMTimeScale = 90_000
-            let (nominal, minFrame, trackScale, segments) = try await videoTrack.load(
-                .nominalFrameRate, .minFrameDuration, .naturalTimeScale, .segments)
+            let (trackScale, segments) = try await videoTrack.load(.naturalTimeScale, .segments)
             if trackScale > 0 {
                 timescale = trackScale * max(1, 90_000 / trackScale)
             }
-            let fps = Self.frameRate(nominal: nominal, minFrameDuration: minFrame) ?? 30
+            let fps = try await Self.frameRate(of: videoTrack) ?? 30
             let frameStepper = FrameStepper(track: videoTrack, segments: segments,
                                             duration: cmDuration, frameRate: fps, timescale: timescale)
             let summary = await Self.describe(tracks: tracks)
@@ -227,8 +226,9 @@ final class EditorModel: ObservableObject {
     }
 
     /// Nil if the track doesn't say.
-    private static func frameRate(nominal: Float, minFrameDuration: CMTime) -> Double? {
-        let minSeconds = minFrameDuration.seconds
+    private static func frameRate(of track: AVAssetTrack) async throws -> Double? {
+        let (nominal, minFrame) = try await track.load(.nominalFrameRate, .minFrameDuration)
+        let minSeconds = minFrame.seconds
         // `nominalFrameRate` is a Float; at a constant rate the frame duration is
         // exact (24000/1001), so frame times don't drift in long videos.
         if minSeconds > 0, nominal <= 0 || abs(Double(nominal) * minSeconds - 1) < 1e-5 {
@@ -272,8 +272,7 @@ final class EditorModel: ObservableObject {
             case .video:
                 let rect = CGRect(origin: .zero, size: size).applying(transform)
                 var part = "\(codec) \(Int(abs(rect.width)))×\(Int(abs(rect.height)))"
-                if let (nominal, minFrame) = try? await track.load(.nominalFrameRate, .minFrameDuration),
-                   let fps = frameRate(nominal: nominal, minFrameDuration: minFrame) {
+                if let fps = try? await frameRate(of: track) {
                     // Three digits tell 23.976 from 24.
                     part += " \(fps.formatted(.number.precision(.fractionLength(0...3)))) fps"
                 }
@@ -536,18 +535,15 @@ final class EditorModel: ObservableObject {
         guard canEdit else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if mods.contains(.command) || mods.contains(.control) { return false }
-        let shift = mods.contains(.shift)
-        // Non-Latin layouts don't have the letters and brackets used here.
-        let latin = event.charactersIgnoringModifiers?.allSatisfy(\.isASCII) == false && !mods.contains(.option)
-            ? KeyboardLayout.latinCharacters(keyCode: event.keyCode, shift: shift)
-            : nil
+        let characters = KeyboardLayout.shortcutCharacters(for: event)
         // Before ruling out Option: some keyboards, such as German ones, need it for brackets.
-        switch latin ?? event.characters {
+        switch mods.contains(.option) ? event.characters : characters {
         case "[": jumpToSelectedEdge(start: true); return true
         case "]": jumpToSelectedEdge(start: false); return true
         default: break
         }
         if mods.contains(.option) { return false }
+        let shift = mods.contains(.shift)
         func once(_ action: () -> Void) -> Bool {
             if !event.isARepeat { action() }
             return true
@@ -565,7 +561,7 @@ final class EditorModel: ObservableObject {
         default: break
         }
 
-        switch (latin ?? event.charactersIgnoringModifiers)?.lowercased() {
+        switch characters?.lowercased() {
         case "i": return once(setStart)
         case "o": return once(setEnd)
         case "n", "+": return once { addSegment() }
