@@ -1527,17 +1527,16 @@ final class EditorModelTests {
 
         // Another error waits until this one is dismissed: an open alert doesn't change.
         let failure = try #require(model.errorMessage)
-        let bogus = folder.appendingPathComponent("bogus.mov")
-        setPermissions(0o700)
-        try Data("not a movie".utf8).write(to: bogus)
-        await model.load(bogus)
+        let damaged = try TestVideo.makeDamaged()
+        defer { try? FileManager.default.removeItem(at: damaged) }
+        await model.load(damaged)
         // The same again isn't repeated.
-        await model.load(bogus)
+        await model.load(damaged)
         #expect(model.errorMessage == failure)
         #expect(model.exportedBeforeError.map(\.lastPathComponent) == files)
 
         model.dismissError()
-        #expect(model.errorMessage?.contains(bogus.lastPathComponent) == true)
+        #expect(model.errorMessage?.contains(damaged.lastPathComponent) == true)
         #expect(model.exportedBeforeError.isEmpty)
         model.dismissError()
         #expect(model.errorMessage == nil)

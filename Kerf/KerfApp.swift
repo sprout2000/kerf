@@ -48,7 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, self.shouldHandle(event) else { return event }
             if self.model.handleKey(event) { return nil }
             // The video has its own keys, such as Space, which must not work behind an export.
-            return !self.model.canEdit && Self.isForPlayer(event, focus: event.window?.firstResponder) ? nil : event
+            if !self.model.canEdit, Self.isForPlayer(event, focus: event.window?.firstResponder) { return nil }
+            return event
         }
         // Closing the window quits the app. Keep it open during an export, so the progress and
         // Cancel stay in reach; quitting asks first.
@@ -109,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Whether the video would get the key. Command shortcuts, Tab and Escape do something else.
     static func isForPlayer(_ event: NSEvent, focus responder: NSResponder?) -> Bool {
         guard let responder, isInPlayer(responder) else { return false }
-        return !event.modifierFlags.contains(.command) && event.keyCode != 48 && event.keyCode != 53
+        return !event.modifierFlags.contains(.command) && ![48, 53].contains(event.keyCode)  // Tab, Escape
     }
 
     private static func isInPlayer(_ responder: NSResponder) -> Bool {
