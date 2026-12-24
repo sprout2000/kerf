@@ -137,34 +137,44 @@ enum Exporter {
                              fileType: AVFileType,
                              progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let composition = try await makeComposition(asset: asset, ranges: ranges)
+        let details = try await trackDetails(of: asset, in: composition)
         // A composition has no metadata of its own.
         return try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
                                 to: url, fileType: fileType, progress: progress) { file in
-            try await copyTrackDetails(from: asset, through: composition, to: file, fileType: fileType)
+            try await write(details, to: file, fileType: fileType)
         }
     }
 
-    /// Adds what composition tracks can't hold to an exported composition: names, tags such as
-    /// the one for commentary, and which tracks are alternatives, such as audio languages.
-    /// Only the movie header is written again.
-    private static func copyTrackDetails(from source: AVAsset, through composition: AVComposition,
-                                         to file: URL, fileType: AVFileType) async throws {
+    /// What composition tracks can't hold: names, tags such as the one for commentary, and which
+    /// tracks are alternatives, such as audio languages. Group 0 means no alternatives.
+    private typealias TrackDetails = (group: Int, metadata: [AVMetadataItem])
+
+    /// The details of the source tracks used in `composition`, in the order of its tracks.
+    private static func trackDetails(of source: AVAsset,
+                                     in composition: AVComposition) async throws -> [AVMediaType: [TrackDetails]] {
         let groups = try await source.load(.trackGroups).map { $0.trackIDs.map(\.int32Value) }
-        var details: [AVMediaType: [(group: Int, metadata: [AVMetadataItem])]] = [:]
+        var detailsByType: [AVMediaType: [TrackDetails]] = [:]
         for track in composition.tracks {
-            // Tracks with nothing in the exported ranges aren't in the file.
+            // Tracks with nothing in the exported ranges won't be in the file.
             guard let id = track.segments.first(where: { !$0.isEmpty })?.sourceTrackID,
                   let original = try await source.loadTrack(withTrackID: id) else { continue }
-            let group = groups.firstIndex { $0.contains(id) }.map { $0 + 1 } ?? 0
-            details[track.mediaType, default: []].append((group, try await original.load(.metadata)))
+            let group = (groups.firstIndex { $0.contains(id) } ?? -1) + 1
+            detailsByType[track.mediaType, default: []].append((group, try await original.load(.metadata)))
         }
-        guard details.values.joined().contains(where: { $0.group != 0 || !$0.metadata.isEmpty }) else { return }
+        return detailsByType
+    }
+
+    /// Adds the details to an exported composition. Only the movie header is written again.
+    private static func write(_ detailsByType: [AVMediaType: [TrackDetails]],
+                              to file: URL, fileType: AVFileType) async throws {
+        guard detailsByType.values.joined().contains(where: { $0.group != 0 || !$0.metadata.isEmpty }) else { return }
 
         let movie = AVMutableMovie(url: file)
-        for (type, details) in details {
-            // The export numbers tracks anew but keeps their order. Some types don't fit every format.
+        for (type, details) in detailsByType {
             let tracks = try await movie.loadTracks(withMediaType: type)
+            // Types that the format can't hold were left out.
             guard tracks.count == details.count else { continue }
+            // The export numbers tracks anew but keeps their order.
             for (track, detail) in zip(tracks, details) {
                 track.alternateGroupID = detail.group
                 track.metadata = detail.metadata
