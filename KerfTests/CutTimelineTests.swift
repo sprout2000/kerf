@@ -127,10 +127,13 @@ struct CutTimelineTests {
 
     @Test func aHandleOnlyYieldsToAShortSegment() {
         let selected = (id: "selected", startX: CGFloat(10), endX: CGFloat(200))
-        #expect(clicked(203, [selected, (id: "short", startX: 200, endX: 206)], onHandle: true) == "short")
-        #expect(clicked(203, [selected, (id: "long", startX: 200, endX: 400)], onHandle: true) == nil)
+        #expect(clicked(203, [selected, (id: "short", startX: 200, endX: 206)],
+                        selected: "selected", onHandle: true) == "short")
+        #expect(clicked(203, [selected, (id: "long", startX: 200, endX: 400)],
+                        selected: "selected", onHandle: true) == nil)
         #expect(clicked(203, [selected, (id: "long", startX: 200, endX: 400)]) == "long")
     }
+
     @Test func aHandleYieldsToASegmentItsHandlesHide() {
         // The handles of the selected one reach from 93 to 109.
         let selected = (id: "selected", startX: CGFloat(100), endX: CGFloat(102))
@@ -138,6 +141,10 @@ struct CutTimelineTests {
         #expect(clicked(95, around, selected: "selected", onHandle: true) == "around")
         #expect(clicked(107, around, selected: "selected", onHandle: true) == "around")
         #expect(clicked(101, around, selected: "selected", onHandle: true) == "selected")
+
+        // There is room to the right, but a third segment covers it.
+        let covered = [selected, (id: "covered", startX: 94, endX: 122), (id: "third", startX: 106, endX: 124)]
+        #expect(clicked(95, covered, selected: "selected", onHandle: true) == "covered")
 
         let wide = [selected, (id: "wide", startX: 94, endX: 118)]
         #expect(clicked(95, wide, selected: "selected", onHandle: true) == nil)

@@ -16,9 +16,10 @@ struct CutTimeline: View {
     }
 
     struct EdgeDrag {
-        /// The nearest edge at first. If the handles overlap, the direction of the drag decides.
+        /// The edge being trimmed: the nearest one or, if the handles overlap, the one on the
+        /// side the drag first moves to.
         private(set) var edge: Edge
-        let handlesOverlap: Bool
+        private(set) var handlesOverlap = false
         /// The segment's edges and the time under the pointer when the drag began. The pointer
         /// may be slightly off the handle's centre, which must not move the edge.
         let start: Double
@@ -28,19 +29,11 @@ struct CutTimeline: View {
 
         var edgeTime: Double { edge == .start ? start : end }
 
-        init(edge: Edge, handlesOverlap: Bool = false, start: Double, end: Double, startPointerTime: Double) {
-            self.edge = edge
-            self.handlesOverlap = handlesOverlap
-            self.start = start
-            self.end = end
-            self.startPointerTime = startPointerTime
-        }
-
         /// Where to move the edge, or nil until the pointer has moved sideways enough to trim.
         mutating func newTime(pointerTime: Double, translation: CGFloat) -> Double? {
             if !isMoving, abs(translation) >= CutTimeline.clickDistance {
                 isMoving = true
-                // Outwards: such a narrow segment can hardly be meant to get shorter.
+                // Drag outwards, as there is hardly any room to make the segment shorter.
                 if handlesOverlap { edge = translation < 0 ? .start : .end }
             }
             return isMoving ? pointerTime + (edgeTime - startPointerTime) : nil
@@ -103,7 +96,7 @@ struct CutTimeline: View {
                         for hx in [rect.minX, rect.maxX] {
                             let handle = CGRect(x: hx - Self.handleWidth / 2, y: rect.midY - 10,
                                                 width: Self.handleWidth, height: 20)
-                            ctx.fill(Path(roundedRect: handle, cornerRadius: 2.5), with: .color(Color.primary))
+                            ctx.fill(Path(roundedRect: handle, cornerRadius: Self.handleWidth / 2), with: .color(Color.primary))
                         }
                     }
                 }
@@ -181,16 +174,8 @@ struct CutTimeline: View {
             .filter { $0.startX <= x && x <= $0.endX }
             .min { $0.endX - $0.startX < $1.endX - $1.startX }
         guard let clicked = short ?? long else { return nil }
-        if onHandle, short == nil, clicked.id != selected {
-            guard let owner = spans.first(where: { $0.id == selected }) else { return nil }
-            let before = owner.startX - handleHitWidth - clicked.startX
-            let after = clicked.endX - (owner.endX + handleHitWidth)
-            // Between the handles, the narrower of the two is clicked.
-            let between = clicked.endX - clicked.startX < owner.endX - owner.startX
-                ? min(clicked.endX, owner.endX - handleHitWidth) - max(clicked.startX, owner.startX + handleHitWidth)
-                : 0
-            if max(before, after, between) >= minimumClickWidth { return nil }
-        }
+        if onHandle, short == nil, clicked.id != selected,
+           hasRoomOffHandles(clicked, at: point.y, in: spans, selected: selected) { return nil }
 
         // Very short ones can be that close side by side too; those stay apart.
         let looksSelected = spans.contains {
@@ -198,6 +183,22 @@ struct CutTimeline: View {
                 && $0.startX < clicked.endX && clicked.startX < $0.endX
         }
         return looksSelected ? selected : clicked.id
+    }
+
+    /// Whether `span` can be clicked somewhere off the handles of the selected segment.
+    private static func hasRoomOffHandles<ID: Equatable>(_ span: (id: ID, startX: CGFloat, endX: CGFloat),
+                                                         at y: CGFloat,
+                                                         in spans: [(id: ID, startX: CGFloat, endX: CGFloat)],
+                                                         selected: ID?) -> Bool {
+        guard let owner = spans.first(where: { $0.id == selected }) else { return true }
+        // Tries the actual clicks, a point apart, until there are enough.
+        let room = stride(from: span.startX, through: span.endX, by: 1).lazy.filter { x in
+            let point = CGPoint(x: x, y: y)
+            return handle(at: point, startX: owner.startX, endX: owner.endX) == nil
+                && clickedSegment(at: point, in: spans, selected: selected, onHandle: false) == span.id
+        }
+        let enough = Int(minimumClickWidth)
+        return Array(room.prefix(enough)).count == enough
     }
 
     /// Whether a gesture that moved this far, in any direction, is still a click.
