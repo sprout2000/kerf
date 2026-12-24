@@ -6,8 +6,8 @@ import AppKit
 struct WorkFolders {
     var defaults = UserDefaults.standard
 
-    /// Followed by the path of the folder. The value is the process that uses it. With a key for
-    /// each folder, several copies of the app don't overwrite each other's.
+    /// Followed by the path of the folder. With a key for each folder, several copies of the app
+    /// don't overwrite each other's.
     private static let keyPrefix = "exportFolder "
 
     /// Creates a temporary folder on the volume `url` is on. The system doesn't follow a
@@ -17,26 +17,49 @@ struct WorkFolders {
         let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                  appropriateFor: target.appendingPathComponent(url.lastPathComponent),
                                                  create: true)
-        if Self.isTemporary(folder) {
-            defaults.set(Int(getpid()), forKey: Self.keyPrefix + folder.path)
-        }
+        try? Data().write(to: Self.marker(in: folder))
+        remember(folder, volume: Self.volume(of: folder))
         return folder
     }
 
-    /// Removes the folder with its contents, and forgets it unless it may still be there.
+    /// Remembers that this process uses the folder.
+    func remember(_ folder: URL, volume: String?) {
+        var entry: [String: Any] = ["process": Int(getpid())]
+        entry["volume"] = volume
+        defaults.set(entry, forKey: Self.keyPrefix + folder.path)
+    }
+
+    /// Removes the folder with its contents, and forgets it unless that failed.
     func remove(_ folder: URL) {
         try? FileManager.default.removeItem(at: folder)
-        if !FileManager.default.fileExists(atPath: folder.path), Self.isVolumeMounted(of: folder) {
-            defaults.removeObject(forKey: Self.keyPrefix + folder.path)
+        if !FileManager.default.fileExists(atPath: folder.path) { forget(folder) }
+    }
+
+    /// Like `remove`, but only if `make` made the folder: nothing else may be removed because of what
+    /// the defaults say. The name doesn't tell, as it can depend on the language.
+    func removeLeftover(_ folder: URL) {
+        if FileManager.default.fileExists(atPath: Self.marker(in: folder).path) {
+            remove(folder)
+        } else {
+            forget(folder)
         }
+    }
+
+    /// Does nothing without the folder's disk, or with another one in its place: then the folder only
+    /// seems to be gone.
+    private func forget(_ folder: URL) {
+        let key = Self.keyPrefix + folder.path
+        let volume = defaults.dictionary(forKey: key)?["volume"] as? String
+        if volume == nil || volume == Self.volume(of: folder) { defaults.removeObject(forKey: key) }
     }
 
     /// The folders that are no longer in use. Only for the launch: later, those of this process are.
     func leftovers(isInUse: (pid_t) -> Bool = isOtherCopyRunning) -> [URL] {
         defaults.dictionaryRepresentation().compactMap { key, value in
-            guard key.hasPrefix(Self.keyPrefix), let process = value as? Int, !isInUse(pid_t(process)) else { return nil }
-            let folder = URL(fileURLWithPath: String(key.dropFirst(Self.keyPrefix.count)), isDirectory: true)
-            return Self.isTemporary(folder) ? folder : nil
+            guard key.hasPrefix(Self.keyPrefix), let process = (value as? [String: Any])?["process"] as? Int,
+                  !isInUse(pid_t(process))
+            else { return nil }
+            return URL(fileURLWithPath: String(key.dropFirst(Self.keyPrefix.count)), isDirectory: true)
         }
     }
 
@@ -46,16 +69,16 @@ struct WorkFolders {
             && NSRunningApplication(processIdentifier: process)?.bundleIdentifier == Bundle.main.bundleIdentifier
     }
 
-    /// Whether it's in one of the system's folders for temporary items. Nothing else may be removed
-    /// because of what the defaults say.
-    private static func isTemporary(_ folder: URL) -> Bool {
-        folder.standardizedFileURL.deletingLastPathComponent().lastPathComponent == "TemporaryItems"
-    }
+    private static func marker(in folder: URL) -> URL { folder.appendingPathComponent(".kerf-export") }
 
-    /// Without its disk, a folder only seems to be gone.
-    private static func isVolumeMounted(of folder: URL) -> Bool {
-        let parts = folder.pathComponents
-        guard parts.count > 2, parts[1] == "Volumes" else { return true }
-        return FileManager.default.fileExists(atPath: "/Volumes/" + parts[2])
+    /// Identifies the volume the folder is on, or would be on if it's gone.
+    static func volume(of folder: URL) -> String? {
+        var url = folder
+        while !FileManager.default.fileExists(atPath: url.path), url.pathComponents.count > 1 {
+            url.deleteLastPathComponent()
+        }
+        // Not every volume has a UUID.
+        let values = try? url.resourceValues(forKeys: [.volumeUUIDStringKey, .volumeURLKey])
+        return values?.volumeUUIDString ?? values?.volume?.path
     }
 }
