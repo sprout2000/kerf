@@ -1,4 +1,4 @@
-import AVKit
+import AppKit
 import Combine
 import SwiftUI
 
@@ -67,14 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // they work no matter which view currently has focus.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.shouldHandle(event) else { return event }
-            if self.model.handleKey(event) { return nil }
-            // The video has its own keys, such as Space, which must not work behind an export.
-            if !self.model.canEdit, Self.isForPlayer(event, focus: event.window?.firstResponder) {
-                // Some menu shortcuts have no Command key, such as Globe-F for full screen.
-                _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
-                return nil
-            }
-            return event
+            return self.model.handleKey(event) ? nil : event
         }
         // SwiftUI may create the window later, or replace it.
         windowObservation = NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)
@@ -168,21 +161,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Whether Space should press the focused control, such as a button reached with Tab. That
     /// needs the system's keyboard navigation. SwiftUI uses several kinds of views for controls,
-    /// so this rules out what has the focus otherwise: the window, the segment list or the video.
+    /// so this rules out what has the focus otherwise: the window or the segment list.
     static func isControlFocused(_ responder: NSResponder?, keyboardNavigation: Bool) -> Bool {
         guard keyboardNavigation, let responder else { return false }
-        if responder is NSWindow || responder is NSTableView { return false }
-        return !isInPlayer(responder)
-    }
-
-    /// Whether the video would get the key. Command shortcuts, Tab and Escape do something else.
-    static func isForPlayer(_ event: NSEvent, focus responder: NSResponder?) -> Bool {
-        guard let responder, isInPlayer(responder) else { return false }
-        return !event.modifierFlags.contains(.command) && ![48, 53].contains(event.keyCode)  // Tab, Escape
-    }
-
-    private static func isInPlayer(_ responder: NSResponder) -> Bool {
-        sequence(first: responder, next: \.nextResponder).contains { $0 is AVPlayerView }
+        return !(responder is NSWindow || responder is NSTableView)
     }
 }
 
