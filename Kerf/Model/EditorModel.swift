@@ -39,8 +39,8 @@ final class EditorModel: ObservableObject {
     // MARK: Playback
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var isPlaying = false
-    /// The latest seek, until it finishes. The player still reports older times meanwhile.
-    /// `time` is where to end up; newer seeks move it on while this one is running.
+    /// The running seek, until it finishes. The player still reports older times meanwhile.
+    /// `time` is where to end up; newer seeks move it on meanwhile.
     private var pendingSeek: (id: UUID, time: CMTime)?
     private var itemObservation: NSKeyValueObservation?
 
@@ -275,9 +275,13 @@ final class EditorModel: ObservableObject {
     func togglePlay() {
         guard hasVideo else { return }
         if player.timeControlStatus == .paused {
-            if currentTime >= duration - 0.01 { seek(to: 0) }
-            // Go straight to the latest position, so playback never starts from an older one.
-            if let pendingSeek { startSeek(to: pendingSeek.time) }
+            // Interrupts a running seek, so playback never starts from an older position.
+            if currentTime >= duration - 0.01 {
+                currentTime = 0
+                startSeek(to: mediaTime(0))
+            } else if let pendingSeek {
+                startSeek(to: pendingSeek.time)
+            }
             player.play()
         } else {
             player.pause()
@@ -344,9 +348,14 @@ final class EditorModel: ObservableObject {
     }
 
     func seek(by delta: Double) {
+        seek(to: pauseAtPlayhead() + delta)
+    }
+
+    /// Pauses and returns where playback was. Once paused, `playheadTime` may be out of date.
+    private func pauseAtPlayhead() -> Double {
         let time = playheadTime
         player.pause()
-        seek(to: time + delta)
+        return time
     }
 
     func scrub(to time: Double) {
@@ -356,8 +365,7 @@ final class EditorModel: ObservableObject {
 
     func stepFrame(_ count: Int) {
         guard let frameStepper else { return }
-        let start = playheadTime
-        player.pause()
+        let start = pauseAtPlayhead()
         // Seeks to the exact time: edit lists can shift frames off the grid of `mediaTime`.
         let time = frameStepper.time(from: mediaTime(start), by: count)
         seek(to: time, seconds: time.seconds)
@@ -365,8 +373,7 @@ final class EditorModel: ObservableObject {
 
     func jumpToKeyframe(forward: Bool) {
         guard hasVideo else { return }
-        let time = playheadTime
-        player.pause()
+        let time = pauseAtPlayhead()
         let epsilon = 0.0005
         let target = forward
             ? keyframes.first { $0 > time + epsilon }
