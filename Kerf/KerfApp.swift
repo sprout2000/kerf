@@ -128,17 +128,16 @@ final class MenuState: ObservableObject {
     init(model: EditorModel) {
         values = Values(model)
         // Sent before a change: the new values can be read only afterwards.
-        observation = model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self, weak model] in
-            MainActor.assumeIsolated {
-                guard let self, let model else { return }
-                let values = Values(model)
-                if values != self.values { self.values = values }
-            }
+        observation = model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in
+            guard let self else { return }
+            let values = Values(model)
+            if values != self.values { self.values = values }
         }
     }
 }
 
 struct KerfCommands: Commands {
+    /// For actions only: what the menus show must come from `state`.
     let model: EditorModel
     @ObservedObject var state: MenuState
 
