@@ -1,6 +1,5 @@
 import AVFoundation
 import AppKit
-import Combine
 import UniformTypeIdentifiers
 
 enum EditorError: LocalizedError {
@@ -62,9 +61,9 @@ final class EditorModel: ObservableObject {
 
     // MARK: Segments
     @Published var segments: [Segment] = []
-    @Published var selectedSegmentID: Segment.ID?
-    /// Sends the segment each time one is selected with `selectSegment`, even if it already was.
-    let segmentSelections = PassthroughSubject<Segment.ID, Never>()
+    @Published var selectedSegmentID: Segment.ID? { didSet { selectionCount += 1 } }
+    /// Also counts selecting the segment that already was. Not published: `selectedSegmentID` is each time.
+    private(set) var selectionCount = 0
     private var nextColorIndex = 0
 
     /// Called when an action can't be performed. Tests replace it to stay silent.
@@ -532,7 +531,6 @@ final class EditorModel: ObservableObject {
         // It may have been deleted since the click began.
         if let id, segment(id) == nil { return }
         selectedSegmentID = id
-        if let id { segmentSelections.send(id) }
         if shouldSeek, let id, let segment = segment(id) {
             player.pause()
             seek(to: segment.start)
