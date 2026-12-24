@@ -36,12 +36,7 @@ struct ContentView: View {
         }
         .alert("Something went wrong",
                isPresented: Binding(get: { model.errorMessage != nil },
-                                    set: {
-                                        if !$0 {
-                                            model.errorMessage = nil
-                                            model.exportedBeforeError = []
-                                        }
-                                    })) {
+                                    set: { if !$0 { model.dismissError() } })) {
             // Captured, as dismissing the alert clears the list.
             let saved = model.exportedBeforeError
             if !saved.isEmpty {
@@ -51,16 +46,20 @@ struct ContentView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
-        .alert("Export finished",
-               isPresented: Binding(get: { !model.exportedURLs.isEmpty },
-                                    set: { if !$0 { model.exportedURLs = [] } })) {
-            let saved = model.exportedURLs
-            Button("Show in Finder") { model.reveal(saved) }
+        .alert(model.exportResult?.wasCancelled == true ? "Export cancelled" : "Export finished",
+               isPresented: Binding(get: { model.exportResult != nil },
+                                    set: { if !$0 { model.exportResult = nil } }),
+               presenting: model.exportResult) { result in
+            Button("Show in Finder") { model.reveal(result.files) }
             Button("OK", role: .cancel) {}
-        } message: {
-            Text(model.exportedURLs.count == 1
-                 ? model.exportedURLs[0].lastPathComponent
-                 : String(localized: "\(model.exportedURLs.count) files were created."))
+        } message: { result in
+            if result.wasCancelled {
+                Text("Segments exported before you cancelled: \(result.files.count) of \(result.expectedCount)")
+            } else if result.files.count == 1 {
+                Text(result.files[0].lastPathComponent)
+            } else {
+                Text("\(result.files.count) files were created.")
+            }
         }
     }
 }

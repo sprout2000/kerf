@@ -78,11 +78,12 @@ final class EditorModelTests {
 
             let folder = try TestVideo.makeTemporaryFolder()
             defer { try? FileManager.default.removeItem(at: folder) }
-            model.exportedURLs = []
+            model.exportResult = nil
             model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
             try await wait(for: "export") { !model.isExporting }
-            try #require(model.exportedURLs.count == (mode == .merge ? 1 : 2))
-            for url in model.exportedURLs {
+            let files = try #require(model.exportResult).files
+            try #require(files.count == (mode == .merge ? 1 : 2))
+            for url in files {
                 let timecodes = try await AVURLAsset(url: url).loadTracks(withMediaType: .timecode)
                 #expect(timecodes.isEmpty == (loss != nil))
             }
@@ -827,7 +828,8 @@ final class EditorModelTests {
         #expect(model.url == source)
 
         try await wait(for: "export") { !model.isExporting }
-        #expect(model.exportedURLs.count == 1)
+        #expect(model.exportResult?.files.count == 1)
+        #expect(model.exportResult?.wasCancelled == false)
     }
 
     @Test func stoppingAnExportWaitsForItsCleanUp() async throws {
@@ -863,10 +865,69 @@ final class EditorModelTests {
 
         #expect(started == 2)
         #expect(model.errorMessage != nil)
-        #expect(model.exportedURLs.isEmpty)
+        #expect(model.exportResult == nil)
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         #expect(files.count == 1)
         #expect(model.exportedBeforeError.map(\.lastPathComponent) == files)
+
+        // Another error doesn't take the place of this one.
+        let failure = try #require(model.errorMessage)
+        let bogus = folder.appendingPathComponent("bogus.mov")
+        setPermissions(0o700)
+        try Data("not a movie".utf8).write(to: bogus)
+        await model.load(bogus)
+        let both = try #require(model.errorMessage)
+        #expect(both.hasPrefix(failure) && both.count > failure.count)
+        #expect(model.exportedBeforeError.map(\.lastPathComponent) == files)
+
+        model.dismissError()
+        #expect(model.errorMessage == nil)
+        #expect(model.exportedBeforeError.isEmpty)
+    }
+
+    @Test func cancellingAfterTheFirstFileSaysSo() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        // The status changes once per segment, just before its export starts.
+        var started = 0
+        let observation = model.$exportStatus.dropFirst().sink { [model] _ in
+            started += 1
+            if started == 2 { model.cancelExport() }
+        }
+        defer { observation.cancel() }
+        model.export(with: ExportOptions(mode: .separate, container: .mov, cutMode: .precise, folder: folder))
+        try await wait(for: "export") { !model.isExporting }
+
+        let result = try #require(model.exportResult)
+        #expect(result.wasCancelled)
+        #expect(result.expectedCount == 2)
+        #expect(result.files.map(\.lastPathComponent) == (try FileManager.default.contentsOfDirectory(atPath: folder.path)))
+        #expect(result.files.count == 1)
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func editingWaitsForTheExport() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(model.canEdit)
+        startExport(of: model, to: folder)
+        #expect(!model.canEdit)
+        await model.stopExport()
+        #expect(model.canEdit)
+    }
+
+    /// The app that hosts the tests has no video open.
+    @Test(arguments: ["Playback", "Segment"])
+    func theEditingMenusAreDisabledWithoutAVideo(title: String) throws {
+        let localized = Bundle.main.localizedString(forKey: title, value: nil, table: nil)
+        let menu = try #require(NSApp.mainMenu?.items.first { $0.title == localized }?.submenu)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.update()
+        let items = menu.items.filter { !$0.isSeparatorItem }
+        #expect(!items.isEmpty)
+        #expect(items.allSatisfy { !$0.isEnabled })
     }
 
     @Test func quittingAsksOnlyWhileExporting() async throws {
