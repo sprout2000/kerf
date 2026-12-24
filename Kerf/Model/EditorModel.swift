@@ -110,7 +110,11 @@ final class EditorModel: ObservableObject {
     @Published private var errors: [ErrorReport] = []
     var errorMessage: String? { errors.first?.message }
     var exportedBeforeError: [URL] { errors.first?.savedFiles ?? [] }
+    /// The file being opened. The previous video can still be used meanwhile.
+    @Published private(set) var loadingURL: URL?
     @Published private(set) var isExporting = false
+    /// The export was cancelled, but still has to clean up.
+    @Published private(set) var isCancellingExport = false
     @Published private var isConfirmingDiscard = false
     /// Nothing new can be started then, as quitting wouldn't wait for it.
     @Published private(set) var isQuitting = false
@@ -265,6 +269,7 @@ final class EditorModel: ObservableObject {
     func load(_ url: URL) async -> Bool {
         loadGeneration += 1
         let generation = loadGeneration
+        loadingURL = url
         do {
             let url = try await Self.original(of: url)
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -289,6 +294,7 @@ final class EditorModel: ObservableObject {
             let summary = await Self.describe(tracks: tracks)
             let chapterLocales = (try? await asset.load(.availableChapterLocales)) ?? []
             guard generation == loadGeneration else { return false }
+            loadingURL = nil
 
             player.pause()
             // Its options were opened for the previous video while this one was loading.
@@ -331,6 +337,7 @@ final class EditorModel: ObservableObject {
             return true
         } catch {
             guard generation == loadGeneration else { return false }
+            loadingURL = nil
             switch (error as? AVError)?.code {
             // Such as MKV, or a damaged file. The system only says "Cannot Open".
             case .fileFormatNotRecognized, .fileFailedToParse:
@@ -884,10 +891,14 @@ final class EditorModel: ObservableObject {
         }
 
         loadGeneration += 1
+        loadingURL = nil
         isExporting = true
         exportProgress = 0
         exportTask = Task {
-            defer { isExporting = false }
+            defer {
+                isExporting = false
+                isCancellingExport = false
+            }
             var outputs: [URL] = []
             do {
                 switch options.mode {
@@ -928,6 +939,7 @@ final class EditorModel: ObservableObject {
     }
 
     func cancelExport() {
+        isCancellingExport = isExporting
         exportTask?.cancel()
     }
 
