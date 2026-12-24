@@ -372,6 +372,17 @@ final class EditorModelTests {
         #expect(times.allSatisfy { $0 < 1 }, "\(times)")
     }
 
+    @Test func goingToTheEndAndBackDuringPlaybackKeepsPlaying() async throws {
+        try await waitForPlayer()
+        model.togglePlay()
+        try await wait(for: "playback") { model.isPlaying && model.currentTime >= 0.1 }
+        model.seek(to: model.duration)
+        model.seek(to: 0)
+        try await wait(for: "playback from the start") { (0.2..<1).contains(model.currentTime) }
+        #expect(model.player.timeControlStatus != .paused)
+        model.player.pause()
+    }
+
     enum Navigation: CaseIterable { case frame, second, keyframe }
 
     @Test(arguments: Navigation.allCases)
