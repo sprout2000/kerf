@@ -187,17 +187,17 @@ struct CutTimelineTests {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 66),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        defer { window.close() }
         window.contentView = view
         view.layoutSubtreeIfNeeded()
 
         let elements = descendants(of: view)
-        func value(_ key: String, of element: NSObject) -> Any? { element.value(forKey: key) }
         func withRole(_ role: NSAccessibility.Role) -> [NSObject] {
-            elements.filter { value("accessibilityRole", of: $0) as? String == role.rawValue }
+            elements.filter { $0.value(forKey: "accessibilityRole") as? String == role.rawValue }
         }
 
         let playhead = try #require(withRole(.slider).first)
-        #expect(value("accessibilityValueDescription", of: playhead) as? String == TimeFormat.spoken(0))
+        #expect(playhead.value(forKey: "accessibilityValueDescription") as? String == TimeFormat.spoken(0))
         _ = playhead.perform(#selector(NSAccessibilityProtocol.accessibilityPerformIncrement))
         #expect(model.currentTime == 1)
         _ = playhead.perform(#selector(NSAccessibilityProtocol.accessibilityPerformDecrement))
@@ -205,9 +205,9 @@ struct CutTimelineTests {
 
         let segments = withRole(.button)
         try #require(segments.count == 2)
-        #expect(segments.map { value("isAccessibilitySelected", of: $0) as? Bool } == [true, false])
+        #expect(segments.map { $0.value(forKey: "isAccessibilitySelected") as? Bool } == [true, false])
         for (element, segment) in zip(segments, model.segments) {
-            let range = try #require(value("accessibilityValue", of: element) as? String)
+            let range = try #require(element.value(forKey: "accessibilityValue") as? String)
             #expect(range.contains(TimeFormat.spoken(segment.start)))
             #expect(range.contains(TimeFormat.spoken(segment.end)))
         }
