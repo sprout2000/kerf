@@ -74,7 +74,8 @@ struct ExportSheet: View {
                                                      cutMode: cutMode, folder: outputFolder))
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(outputFolder == nil || !model.canExport)
+                // The sheet stays clickable while it closes.
+                .disabled(outputFolder == nil || model.isExporting)
             }
             .padding(20)
         }

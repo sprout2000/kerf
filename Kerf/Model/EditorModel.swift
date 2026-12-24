@@ -118,13 +118,11 @@ final class EditorModel: ObservableObject {
     var enabledSegments: [Segment] {
         segments.filter { $0.isEnabled && $0.duration > 0 }.sorted { $0.start < $1.start }
     }
-    /// Not while the export's options or progress cover the window: what is exported must not
-    /// change unseen.
+    /// Opening, playback and edits wait while an export's options or progress cover the window:
+    /// what is exported must not change unseen.
     var canOpen: Bool { !isExporting && !isExportSheetPresented }
-    /// Playback and edits wait for the export too.
     var canEdit: Bool { hasVideo && canOpen }
-    /// Also while the options are shown, as the export starts from there.
-    var canExport: Bool { hasVideo && !isExporting && !enabledSegments.isEmpty }
+    var canExport: Bool { canEdit && !enabledSegments.isEmpty }
     var selectedIndex: Int? { segments.firstIndex { $0.id == selectedSegmentID } }
     var selectedSegment: Segment? { selectedIndex.map { segments[$0] } }
     func segment(_ id: Segment.ID) -> Segment? { segments.first { $0.id == id } }

@@ -107,7 +107,7 @@ struct KerfCommands: Commands {
             // Not in place of `.saveItem`, which has the standard Close command.
             Button("Export…") { model.presentExportSheet() }
                 .keyboardShortcut("e")
-                .disabled(!model.canExport || model.isExportSheetPresented)
+                .disabled(!model.canExport)
             Button("Save Snapshot…") { model.saveSnapshot() }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
                 .disabled(!model.hasVideo)
