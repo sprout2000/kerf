@@ -52,8 +52,17 @@ Prebuilt binaries are not distributed. Build Kerf from source:
 
 1. Clone this repository.
 2. Open `Kerf.xcodeproj` in Xcode.
-3. Select your development team under **Signing & Capabilities** (or choose *Sign to Run Locally*).
-4. Run the **Kerf** scheme.
+3. Run the **Kerf** scheme.
+
+You don't need an Apple Developer account: Kerf is signed to run locally on
+your Mac. To sign with your own team instead, create `Config/Local.xcconfig`
+(it is ignored by Git) with these two lines, replacing `YOUR_TEAM_ID` with your
+team ID:
+
+```
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+CODE_SIGN_IDENTITY = Apple Development
+```
 
 The build number (`CFBundleVersion`) is set to the build date (`YYYYMMDD`)
 by the *Set Build Number to Date* run script phase on every build.
