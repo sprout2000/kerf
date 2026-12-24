@@ -112,8 +112,10 @@ final class EditorModel: ObservableObject {
     private var cutTime: Double {
         guard player.timeControlStatus != .paused, pendingSeek == nil else { return currentTime }
         let seconds = player.currentTime().seconds
-        return seconds.isFinite ? min(max(0, seconds), duration) : currentTime
+        return seconds.isFinite ? clamped(seconds) : currentTime
     }
+    /// `time`, kept within the video.
+    func clamped(_ time: Double) -> Double { min(max(0, time), duration) }
 
     // MARK: - Opening
 
@@ -297,8 +299,8 @@ final class EditorModel: ObservableObject {
 
     func seek(to time: Double) {
         guard hasVideo else { return }
-        let clamped = min(max(0, time), duration)
-        seek(to: mediaTime(clamped), seconds: clamped)
+        let time = clamped(time)
+        seek(to: mediaTime(time), seconds: time)
     }
 
     private func seek(to time: CMTime, seconds: Double) {
@@ -340,7 +342,7 @@ final class EditorModel: ObservableObject {
         guard hasVideo else { return }
         player.pause()
         guard pendingSeek != nil else { seek(to: time); return }
-        currentTime = min(max(0, time), duration)
+        currentTime = clamped(time)
         pendingSeek?.time = mediaTime(currentTime)
     }
 
@@ -384,7 +386,7 @@ final class EditorModel: ObservableObject {
         guard hasVideo else { return }
         let start = cutTime
         guard isLongEnough(from: start, to: duration) else { beep(); return }
-        let nextStart = segments.map(\.start).sorted().first { $0 > start && isLongEnough(from: start, to: $0) }
+        let nextStart = segments.map(\.start).sorted().first { isLongEnough(from: start, to: $0) }
         addSegment(start: start, end: nextStart ?? duration)
     }
 

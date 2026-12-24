@@ -6,10 +6,8 @@ struct CutTimeline: View {
     @EnvironmentObject private var model: EditorModel
     /// Resets on its own when the gesture ends or is cancelled.
     @GestureState private var drag: DragKind?
-    /// Whether the current gesture began off the handles and hasn't moved far. Kept past the
-    /// gesture state's reset, so `onEnded` can tell a click from a drag.
-    @State private var mayBeClick = false
-    /// A short segment beside the grabbed handle, to select if the gesture ends as a click.
+    /// The segment to select if the gesture ends as a click. Cleared once it's a drag, and kept
+    /// past the gesture state's reset, for `onEnded`.
     @State private var clickTarget: Segment.ID?
 
     private enum DragKind {
@@ -123,7 +121,7 @@ struct CutTimeline: View {
     }
 
     private func time(at x: CGFloat, width: CGFloat) -> Double {
-        min(max(0, unclampedTime(at: x, width: width)), model.duration)
+        model.clamped(unclampedTime(at: x, width: width))
     }
 
     private func position(of t: Double, width: CGFloat) -> CGFloat {
@@ -184,20 +182,19 @@ struct CutTimeline: View {
                 if drag == nil {
                     let kind = beginDrag(at: value.startLocation, width: width)
                     drag = kind
+                    let x = value.startLocation.x
                     if case .edge(_, let id) = kind {
-                        mayBeClick = false
-                        let clicked = clickedSegment(at: value.startLocation.x, width: width, onHandle: true)
+                        let clicked = clickedSegment(at: x, width: width, onHandle: true)
                         clickTarget = clicked == id ? nil : clicked
                     } else {
-                        mayBeClick = true
-                        clickTarget = nil
+                        clickTarget = clickedSegment(at: x, width: width, onHandle: false)
                     }
                 }
                 guard let kind = drag else { return }
                 switch kind {
                 case .scrub:
                     // Stays a drag even if the pointer comes back.
-                    if abs(value.translation.width) >= Self.clickDistance { mayBeClick = false }
+                    if abs(value.translation.width) >= Self.clickDistance { clickTarget = nil }
                     model.scrub(to: time(at: value.location.x, width: width))
                 case .edge(var edgeDrag, let id):
                     let newTime = edgeDrag.newTime(pointerTime: unclampedTime(at: value.location.x, width: width),
@@ -220,14 +217,9 @@ struct CutTimeline: View {
             }
             .onEnded { value in
                 // A click (not a drag) selects the segment under it.
-                if abs(value.translation.width) < Self.clickDistance {
-                    let x = value.location.x
-                    if let clickTarget {
-                        model.selectSegment(clickTarget, seek: false)
-                        model.scrub(to: time(at: x, width: width))
-                    } else if mayBeClick, let clicked = clickedSegment(at: x, width: width, onHandle: false) {
-                        model.selectSegment(clicked, seek: false)
-                    }
+                if let clickTarget, abs(value.translation.width) < Self.clickDistance {
+                    model.selectSegment(clickTarget, seek: false)
+                    model.scrub(to: time(at: value.location.x, width: width))
                 }
                 clickTarget = nil
                 finishDrag()
