@@ -26,6 +26,13 @@ enum ExportResult {
     }
 }
 
+/// The time shown. It changes 30 times a second during playback, so only the views that show it
+/// observe it.
+@MainActor
+final class Playhead: ObservableObject {
+    @Published fileprivate(set) var time: Double = 0
+}
+
 @MainActor
 final class EditorModel: ObservableObject {
     // MARK: Media
@@ -52,7 +59,12 @@ final class EditorModel: ObservableObject {
     private var frameStepper: FrameStepper?
 
     // MARK: Playback
-    @Published private(set) var currentTime: Double = 0
+    let playhead = Playhead()
+    /// Views must observe `playhead` instead: the model doesn't announce this.
+    private(set) var currentTime: Double {
+        get { playhead.time }
+        set { playhead.time = newValue }
+    }
     @Published private(set) var isPlaying = false
     /// The running seek, until it finishes. The player still reports older times meanwhile.
     /// `time` is where to end up; newer seeks move it on meanwhile.

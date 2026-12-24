@@ -105,8 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// What the menus show. They don't observe the model itself: during playback its time changes
-/// 30 times a second, and each change would rebuild them.
+/// What the menus show. They don't observe the model itself: it changes all the time while an edge
+/// is dragged or an export runs, and each change would rebuild them.
 @MainActor
 final class MenuState: ObservableObject {
     struct Values: Equatable {
