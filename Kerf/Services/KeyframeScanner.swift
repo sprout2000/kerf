@@ -11,7 +11,7 @@ import AVFoundation
 enum KeyframeScanner {
     /// Runs off the main actor. Cancelling it doesn't wait for a volume that doesn't respond.
     static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> [CMTime] {
-        try await BlockingRead.run { read in
+        try await BlockingRead.run { isCancelled in
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
@@ -24,7 +24,7 @@ enum KeyframeScanner {
             var times: [CMTime] = []
             var hasKeyframes = false
             while let sample = output.copyNextSampleBuffer() {
-                if read.isCancelled {
+                if isCancelled() {
                     // Not from another thread: that isn't allowed during `copyNextSampleBuffer`.
                     reader.cancelReading()
                     throw CancellationError()

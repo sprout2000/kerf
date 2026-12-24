@@ -6,7 +6,7 @@ struct BlockingReadTests {
     @Test func resultsAndErrorsArePassedOn() async throws {
         #expect(try await BlockingRead.run { _ in 1 } == 1)
         await #expect(throws: CocoaError.self) {
-            try await BlockingRead<Int>.run { _ in throw CocoaError(.fileReadUnknown) }
+            try await BlockingRead.run { _ in throw CocoaError(.fileReadUnknown) }
         }
     }
 
@@ -16,22 +16,19 @@ struct BlockingReadTests {
         let (started, start) = AsyncStream.makeStream(of: Void.self)
         let (stopped, stop) = AsyncStream.makeStream(of: Bool.self)
         let task = Task {
-            try await BlockingRead.run { read in
+            try await BlockingRead.run { isCancelled in
                 start.yield()
                 volume.wait()
-                stop.yield(read.isCancelled)
+                stop.yield(isCancelled())
             }
         }
-        for await _ in started { break }
+        _ = await started.first { _ in true }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
 
         // Once the volume responds again, the read finds out and can stop.
         volume.signal()
-        for await isCancelled in stopped {
-            #expect(isCancelled)
-            break
-        }
+        #expect(await stopped.first { _ in true } == true)
     }
 
     @Test func aCancelledTaskReadsNothing() async {
@@ -54,11 +51,7 @@ struct BlockingReadTests {
                 }
             }
         }
-        var running = 0
-        for await _ in started {
-            running += 1
-            if running == count { break }
-        }
+        for await _ in started.prefix(count) {}
         #expect(await Task.detached { true }.value)
 
         for _ in reads { volume.signal() }
