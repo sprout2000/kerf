@@ -17,17 +17,21 @@ struct FrameStepper {
     init(track: AVAssetTrack, segments: [AVAssetTrackSegment], duration: CMTime,
          frameRate: Double, timescale: CMTimeScale) {
         self.track = track
-        self.edits = segments.filter { !$0.isEmpty && $0.timeMapping.target.start < duration }
+        let tolerance = CMTime(value: 1, timescale: timescale)
+        // An edit that only starts right at the end is never shown.
+        self.edits = segments.filter { !$0.isEmpty && $0.timeMapping.target.start + tolerance < duration }
             .map { Self.trimmed($0.timeMapping, to: duration) }
         self.duration = duration
         self.typicalFrame = CMTime(seconds: 1 / frameRate, preferredTimescale: timescale)
-        self.tolerance = CMTime(value: 1, timescale: timescale)
+        self.tolerance = tolerance
     }
 
     /// The video may end a little before its track does.
     private static func trimmed(_ edit: CMTimeMapping, to duration: CMTime) -> CMTimeMapping {
         guard edit.target.end > duration else { return edit }
         let target = CMTimeRange(start: edit.target.start, end: duration)
+        // A freeze frame's source has no length to trim.
+        guard edit.source.duration > .zero else { return CMTimeMapping(source: edit.source, target: target) }
         // Equal lengths stay exactly equal: they mean that the speed is unchanged.
         let length = edit.source.duration == edit.target.duration ? target.duration
             : CMTimeMapDurationFromRangeToRange(target.duration, fromRange: edit.target, toRange: edit.source)
