@@ -444,6 +444,13 @@ final class EditorModel: ObservableObject {
         seek(to: start ? segment.start : segment.end)
     }
 
+    /// Also selects the segment. Does nothing if it's gone.
+    func jumpToEnd(of id: Segment.ID) {
+        guard segment(id) != nil else { return }
+        selectSegment(id, seek: false)
+        jumpToSelectedEdge(start: false)
+    }
+
     // MARK: - Segments
 
     @discardableResult
@@ -497,13 +504,16 @@ final class EditorModel: ObservableObject {
     }
 
     func deleteSelectedSegment() {
-        guard let i = selectedIndex else { beep(); return }
+        guard let selectedSegmentID else { beep(); return }
+        deleteSegment(selectedSegmentID)
+    }
+
+    /// Does nothing if the segment is gone, such as when another video was opened meanwhile.
+    func deleteSegment(_ id: Segment.ID) {
+        guard let i = segments.firstIndex(where: { $0.id == id }) else { return }
         segments.remove(at: i)
-        if segments.isEmpty {
-            selectedSegmentID = nil
-        } else {
-            selectedSegmentID = segments[min(i, segments.count - 1)].id
-        }
+        guard id == selectedSegmentID else { return }
+        selectedSegmentID = segments.isEmpty ? nil : segments[min(i, segments.count - 1)].id
     }
 
     func selectSegment(_ id: Segment.ID?, seek shouldSeek: Bool) {
