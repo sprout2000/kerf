@@ -137,11 +137,12 @@ enum Exporter {
                              fileType: AVFileType,
                              progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let composition = try await makeComposition(asset: asset, ranges: ranges)
-        let details = try await trackDetails(of: asset, in: composition)
+        // The video matters more than these, so it's exported even if they can't be read.
+        let details = (try? await trackDetails(of: asset, in: composition, for: fileType)) ?? [:]
         // A composition has no metadata of its own.
         return try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
                                 to: url, fileType: fileType, progress: progress) { file in
-            await add(details, to: file, fileType: fileType)
+            try await add(details, to: file, fileType: fileType)
         }
     }
 
@@ -150,15 +151,38 @@ enum Exporter {
     private typealias TrackDetails = (group: Int, metadata: [AVMetadataItem])
 
     /// The metadata to copy. Others, such as artwork, can make a track unreadable in another format.
-    private static let copiedIdentifiers: Set<AVMetadataIdentifier> = [
-        .quickTimeUserDataTrackName, .quickTimeUserDataFullName, .quickTimeUserDataTaggedCharacteristic,
-        .quickTimeMetadataTitle, .quickTimeMetadataDisplayName,
-        AVMetadataIdentifier("uiso/titl"), .isoUserDataTaggedCharacteristic,
+    private static let copiedIdentifiers = nameIdentifiers.union([
+        .quickTimeUserDataTaggedCharacteristic, .isoUserDataTaggedCharacteristic,
+    ])
+    private static let nameIdentifiers: Set<AVMetadataIdentifier> = [
+        .quickTimeUserDataTrackName, .quickTimeUserDataFullName, .quickTimeMetadataTitle,
+        .quickTimeMetadataDisplayName, isoTitle,
     ]
+    private static let isoTitle = AVMetadataIdentifier("uiso/titl")
+
+    /// The name in a `name` atom, which some tools write. It holds plain bytes and doesn't carry
+    /// over to other formats, so this returns it as the kind of name that `fileType` uses.
+    private static func plainName(in metadata: [AVMetadataItem],
+                                  for fileType: AVFileType) async throws -> AVMetadataItem? {
+        guard let atom = metadata.first(where: { ["udta/name", "uiso/name"].contains($0.identifier?.rawValue) })
+        else { return nil }
+        // AVFoundation gives the bytes from MP4, but from QuickTime a string read as Mac OS Roman,
+        // even though tools write UTF-8.
+        let text = try await atom.load(.stringValue)
+        let bytes = try await atom.load(.dataValue) ?? text?.data(using: .macOSRoman)
+        let decoded = bytes.flatMap { String(data: $0, encoding: .utf8) } ?? text
+        guard let name = decoded?.trimmingCharacters(in: .controlCharacters), !name.isEmpty else { return nil }
+        let item = AVMutableMetadataItem()
+        item.identifier = fileType == .mov ? .quickTimeUserDataTrackName : isoTitle
+        item.dataType = kCMMetadataBaseDataType_UTF8 as String
+        item.value = name as NSString
+        return item
+    }
 
     /// The details of the source tracks used in `composition`, in the order of its tracks.
     private static func trackDetails(of source: AVAsset,
-                                     in composition: AVComposition) async throws -> [AVMediaType: [TrackDetails]] {
+                                     in composition: AVComposition,
+                                     for fileType: AVFileType) async throws -> [AVMediaType: [TrackDetails]] {
         let groups = try await source.load(.trackGroups).map { $0.trackIDs.map(\.int32Value) }
         var detailsByType: [AVMediaType: [TrackDetails]] = [:]
         for track in composition.tracks {
@@ -171,8 +195,11 @@ enum Exporter {
                 filled.contains { $0.intersection(segment.timeMapping.source).duration > .zero }
             }) else { continue }
             let group = (groups.firstIndex { $0.contains(id) } ?? -1) + 1
-            let metadata = try await original.load(.metadata).filter {
-                $0.identifier.map(copiedIdentifiers.contains) ?? false
+            let all = try await original.load(.metadata)
+            var metadata = all.filter { $0.identifier.map(copiedIdentifiers.contains) ?? false }
+            if !metadata.contains(where: { $0.identifier.map(nameIdentifiers.contains) ?? false }),
+               let name = try await plainName(in: all, for: fileType) {
+                metadata.append(name)
             }
             detailsByType[track.mediaType, default: []].append((group, metadata))
         }
@@ -180,9 +207,9 @@ enum Exporter {
     }
 
     /// Adds the details to an exported composition. Only the movie header is written again. If that
-    /// doesn't work, the file stays as it was: the finished video matters more than its details.
+    /// doesn't work, the file is put back as it was. Throws only if that fails too.
     private static func add(_ detailsByType: [AVMediaType: [TrackDetails]],
-                            to file: URL, fileType: AVFileType) async {
+                            to file: URL, fileType: AVFileType) async throws {
         guard detailsByType.values.joined().contains(where: { $0.group != 0 || !$0.metadata.isEmpty }),
               let backup = try? MovieHeaderBackup(of: file) else { return }
         do {
@@ -202,7 +229,7 @@ enum Exporter {
             // Writing can succeed and still leave tracks that can't be read.
             guard try await AVURLAsset(url: file).load(.tracks).count == trackCount else { throw ExportError.failed }
         } catch {
-            try? backup.restore(to: file)
+            try backup.restore(to: file)
         }
     }
 
@@ -216,7 +243,7 @@ enum Exporter {
                        to url: URL,
                        fileType: AVFileType,
                        progress: @escaping @Sendable (Double) -> Void,
-                       finish: (URL) async -> Void = { _ in }) async throws -> URL {
+                       finish: (URL) async throws -> Void = { _ in }) async throws -> URL {
         // Don't start a session for a task that's already cancelled.
         try Task.checkCancellation()
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
@@ -255,7 +282,7 @@ enum Exporter {
 
         switch session.status {
         case .completed:
-            await finish(workURL)
+            try await finish(workURL)
             let saved = try moveIntoPlace(workURL, url)
             progress(1)
             return saved
