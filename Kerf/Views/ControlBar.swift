@@ -5,6 +5,14 @@ struct ControlBar: View {
     @State private var showsShortcuts = false
 
     var body: some View {
+        // In a narrow window, only icons are shown.
+        ViewThatFits(in: .horizontal) {
+            bar.labelStyle(.titleAndIcon)
+            bar.labelStyle(.iconOnly)
+        }
+    }
+
+    private var bar: some View {
         HStack(spacing: 16) {
             // Time
             VStack(alignment: .leading, spacing: 2) {

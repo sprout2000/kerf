@@ -1,4 +1,5 @@
 import CoreGraphics
+import SwiftUI
 import Testing
 @testable import Kerf
 
@@ -26,6 +27,13 @@ struct CutTimelineTests {
         var drag = CutTimeline.EdgeDrag(edge: .end, edgeTime: 100, startPointerTime: 99)
         #expect(drag.newTime(pointerTime: 120, translation: 3) == 121)
         #expect(drag.newTime(pointerTime: 106, translation: 1) == 107)
+    }
+
+    @MainActor @Test func theControlBarFitsTheSmallestWindow() {
+        let available = EditorView.minimumWidth - EditorView.sidebarWidth - 1 - EditorView.controlBarPadding * 2
+        let bar = NSHostingController(rootView: ControlBar().environmentObject(EditorModel()))
+        let size = bar.sizeThatFits(in: CGSize(width: available, height: 100))
+        #expect(size.width <= available, "\(size.width) of \(available)")
     }
 
     private func clicked(_ x: CGFloat, _ spans: [(id: String, startX: CGFloat, endX: CGFloat)],

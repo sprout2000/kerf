@@ -35,10 +35,10 @@ final class EditorModelTests {
     }
 
     private func keyEvent(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [],
-                          isARepeat: Bool = false) -> NSEvent? {
+                          isARepeat: Bool = false, ignoringModifiers: String? = nil) -> NSEvent? {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
                          timestamp: 0, windowNumber: 0, context: nil,
-                         characters: characters, charactersIgnoringModifiers: characters,
+                         characters: characters, charactersIgnoringModifiers: ignoringModifiers ?? characters,
                          isARepeat: isARepeat, keyCode: keyCode)
     }
 
@@ -67,7 +67,25 @@ final class EditorModelTests {
         #expect(!fresh.hasVideo)
     }
 
+    @Test func webLinksAreRefused() throws {
+        #expect(!model.open(try #require(URL(string: "https://example.invalid/a.mp4"))))
+        #expect(beepCount == 1)
+    }
+
     // MARK: Cut points
+
+    @Test func cutPointsDuringPlaybackUseThePlayersOwnTime() async throws {
+        try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
+        model.togglePlay()
+        try await wait(for: "playback") { model.currentTime >= 0.2 }
+        // Let the player run on without its time being reported.
+        Thread.sleep(forTimeInterval: 0.1)
+        let before = model.player.currentTime().seconds
+        model.setEnd()
+        let after = model.player.currentTime().seconds
+        model.player.pause()
+        #expect((before...after).contains(model.segments[0].end))
+    }
 
     @Test func setStartAndSetEndUseThePlayhead() {
         model.seek(to: 0.5)
@@ -271,6 +289,19 @@ final class EditorModelTests {
         model.togglePlay()
         try await wait(for: "playback") { model.currentTime >= 1.1 }
         model.player.pause()
+    }
+
+    @Test func scrubbingEndsAtTheLastPosition() async throws {
+        try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
+        for i in 1...30 {
+            model.scrub(to: Double(i) * 0.05)
+            #expect(isApproximately(model.currentTime, Double(i) * 0.05, tolerance: 0.0001))
+            if i % 5 == 0 { try await Task.sleep(nanoseconds: 5_000_000) }
+        }
+        // Snapshots use this time, even before the seeks finish.
+        #expect(isApproximately(model.playerTime.seconds, 1.5, tolerance: 0.001))
+        try await wait(for: "seek") { isApproximately(model.player.currentTime().seconds, 1.5, tolerance: 0.001) }
+        #expect(isApproximately(model.currentTime, 1.5, tolerance: 0.001))
     }
 
     /// Pausing reports the time before the seek, which must not replace the new one.
@@ -686,6 +717,22 @@ final class EditorModelTests {
         model.seek(to: 0)
         #expect(model.handleKey(try #require(keyEvent("", keyCode: 124, isARepeat: true))))
         #expect(isApproximately(model.currentTime, frame, tolerance: 0.0001))
+    }
+
+    /// German keyboards type brackets with Option.
+    @Test func bracketsTypedWithOptionJumpToTheEdges() throws {
+        model.seek(to: 1)
+        #expect(model.handleKey(try #require(keyEvent("]", keyCode: 22, modifiers: .option, ignoringModifiers: "6"))))
+        #expect(model.currentTime == model.duration)
+        #expect(model.handleKey(try #require(keyEvent("[", keyCode: 23, modifiers: .option, ignoringModifiers: "5"))))
+        #expect(model.currentTime == 0)
+    }
+
+    @Test func theFileMenuCanCloseTheWindow() throws {
+        let items = try #require(NSApp.mainMenu).items.flatMap { $0.submenu?.items ?? [] }
+        let close = items.filter { $0.keyEquivalent == "w" && $0.keyEquivalentModifierMask == .command }
+        #expect(close.count == 1)
+        #expect(items.contains { $0.keyEquivalent == "e" && $0.keyEquivalentModifierMask == .command })
     }
 
     @Test func commandShortcutsAreLeftToTheMenu() throws {

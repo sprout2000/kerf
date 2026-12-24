@@ -61,12 +61,21 @@ enum Exporter {
         }
     }
 
-    static func uniqueURL(in folder: URL, baseName: String, ext: String) -> URL {
-        let fm = FileManager.default
-        var url = folder.appendingPathComponent(baseName).appendingPathExtension(ext)
+    /// `name` plus `suffix`, with `name` shortened if needed. File names hold 255 UTF-16 units,
+    /// counted after Foundation has decomposed characters such as “が” into two.
+    static func fileName(_ name: String, suffix: String) -> String {
+        func length(_ s: String) -> Int { s.decomposedStringWithCanonicalMapping.utf16.count }
+        var name = name
+        while !name.isEmpty, length(name) + length(suffix) > 255 { name.removeLast() }
+        return name + suffix
+    }
+
+    static func uniqueURL(in folder: URL, baseName: String, suffix: String = "", ext: String) -> URL {
+        var url = folder.appendingPathComponent(fileName(baseName, suffix: "\(suffix).\(ext)"))
         var n = 2
-        while fm.fileExists(atPath: url.path) {
-            url = folder.appendingPathComponent("\(baseName) \(n)").appendingPathExtension(ext)
+        // Unlike `fileExists`, this also finds a symbolic link whose target is missing.
+        while (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil {
+            url = folder.appendingPathComponent(fileName(baseName, suffix: "\(suffix) \(n).\(ext)"))
             n += 1
         }
         return url
@@ -208,6 +217,7 @@ enum Exporter {
                 try FileManager.default.moveItem(at: file, to: destination)
                 return destination
             } catch CocoaError.fileWriteFileExists {
+                try Task.checkCancellation()
                 destination = uniqueURL(in: url.deletingLastPathComponent(),
                                         baseName: url.deletingPathExtension().lastPathComponent,
                                         ext: url.pathExtension)
