@@ -717,6 +717,9 @@ final class EditorModel: ObservableObject {
         default: break
         }
 
+        // The system has shortcuts with the Globe key, such as Globe-E for the emoji. Not checked
+        // earlier: arrows and the like always have this modifier.
+        if event.modifierFlags.contains(.function) { return false }
         switch characters?.lowercased() {
         case "i": return once(setStart)
         case "o": return once(setEnd)

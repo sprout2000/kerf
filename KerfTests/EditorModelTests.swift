@@ -1894,6 +1894,21 @@ final class EditorModelTests {
         #expect(isApproximately(model.currentTime, frame, tolerance: 0.0001))
     }
 
+    /// Such as Globe-E, which shows the emoji.
+    @Test(arguments: [("i", 34), ("o", 31), ("n", 45), ("s", 1), ("e", 14)] as [(String, UInt16)])
+    func lettersWithTheGlobeKeyAreLeftToTheSystem(character: String, keyCode: UInt16) throws {
+        model.seek(to: 1)
+        let segments = model.segments
+        #expect(!model.handleKey(try #require(keyEvent(character, keyCode: keyCode, modifiers: .function))))
+        #expect(model.segments == segments)
+    }
+
+    /// The system adds the same modifier to these keys itself.
+    @Test func arrowsWorkWithTheFunctionModifier() throws {
+        #expect(model.handleKey(try #require(keyEvent("\u{F703}", keyCode: 124, modifiers: [.function, .numericPad]))))
+        #expect(model.currentTime > 0)
+    }
+
     /// German keyboards type brackets with Option.
     @Test func bracketsTypedWithOptionJumpToTheEdges() throws {
         model.seek(to: 1)
