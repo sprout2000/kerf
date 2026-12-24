@@ -86,9 +86,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         else { return false }
         // Let text fields receive their own keystrokes.
         if window.firstResponder is NSText { return false }
-        let isSpace = event.keyCode == 49
-        return !(isSpace && Self.isControlFocused(window.firstResponder,
-                                                  keyboardNavigation: NSApp.isFullKeyboardAccessEnabled))
+        // Let Space press a focused control.
+        if event.keyCode == 49,
+           Self.isControlFocused(window.firstResponder, keyboardNavigation: NSApp.isFullKeyboardAccessEnabled) {
+            return false
+        }
+        return true
     }
 
     /// Whether Space should press the focused control, such as a button reached with Tab. That
@@ -97,8 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func isControlFocused(_ responder: NSResponder?, keyboardNavigation: Bool) -> Bool {
         guard keyboardNavigation, let responder else { return false }
         if responder is NSWindow || responder is NSTableView { return false }
-        let ancestors = sequence(first: responder as? NSView, next: { $0?.superview }).prefix { $0 != nil }
-        return !ancestors.contains { $0 is AVPlayerView }
+        return !sequence(first: responder, next: \.nextResponder).contains { $0 is AVPlayerView }
     }
 }
 

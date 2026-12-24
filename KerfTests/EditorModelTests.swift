@@ -168,10 +168,22 @@ final class EditorModelTests {
         try await wait(for: "other video") { model.url == other }
 
         #expect(model.open([source, other]))
-        #expect(model.errorMessage != nil)
         try await wait(for: "first video") { model.url == source }
+        try await wait(for: "message") { model.errorMessage != nil }
 
         #expect(!model.open([]))
+    }
+
+    @Test func aFailedFirstVideoIsTheOnlyThingReported() async throws {
+        let damaged = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
+        try Data("not a video".utf8).write(to: damaged)
+        defer { try? FileManager.default.removeItem(at: damaged) }
+        #expect(model.open([damaged, source]))
+        try await wait(for: "message") { model.errorMessage != nil }
+        // Long enough for a second message.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.errorMessage?.contains(damaged.lastPathComponent) == true)
+        #expect(model.errorMessage?.contains("\n\n") == false)
     }
 
     @Test func spacePressesOnlyAFocusedControl() {
