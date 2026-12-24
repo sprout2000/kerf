@@ -248,7 +248,7 @@ final class EditorModelTests {
         #expect(model.segments.count == 2)
     }
 
-    @Test func onlyChangesSinceACompleteExportAreAskedAbout() async throws {
+    @Test func onlySegmentsThatWereNotExportedAreAskedAbout() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         var asked = 0
@@ -259,16 +259,33 @@ final class EditorModelTests {
         #expect(await !model.load(source))
         #expect(asked == 1)
 
+        // Without the second one.
+        let (first, second) = (model.segments[0].id, model.segments[1].id)
+        model.setEnabled(false, for: second)
         startExport(of: model, to: folder)
         try await wait(for: "export") { !model.isExporting }
-        model.toggleSelectedSegment()
         #expect(await !model.load(source))
         #expect(asked == 2)
 
+        // Now only the second one, but the first is saved already.
+        model.setEnabled(true, for: second)
+        model.setEnabled(false, for: first)
+        startExport(of: model, to: folder)
+        try await wait(for: "export") { !model.isExporting }
+
+        // Changed since it was exported.
+        let end = model.segments[1].end
+        model.selectSegment(second, seek: false)
+        model.seek(to: 1.5)
+        model.setEnd()
+        #expect(await !model.load(source))
+        #expect(asked == 3)
+
         // Back to what was exported.
-        model.toggleSelectedSegment()
+        model.seek(to: end)
+        model.setEnd()
         #expect(await model.load(source))
-        #expect(asked == 2)
+        #expect(asked == 3)
     }
 
     @Test func aFailedFirstVideoIsTheOnlyThingReported() async throws {
