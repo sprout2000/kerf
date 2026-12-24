@@ -79,20 +79,17 @@ struct BlockingIOTests {
         #expect(isCleanedUp.withLock { $0 })
     }
 
-    @Test(.timeLimit(.minutes(1))) func cleaningUpIsNotWaitedForBeyondTheLimit() async {
-        let volume = DispatchSemaphore(value: 0)
-        defer { volume.signal() }
-        let (started, start) = AsyncStream.makeStream(of: Void.self)
+    @Test func cleaningUpIsNotWaitedForBeyondTheLimit() async throws {
+        let volume = StuckVolume()
+        defer { volume.release() }
         let task = Task {
             try await BlockingIO.run(givingUpAfter: .milliseconds(100)) {
-                try await BlockingIO.runToEnd {
-                    start.yield()
-                    volume.wait()
-                }
+                try await BlockingIO.runToEnd { volume.block() }
             }
         }
-        _ = await started.first { _ in true }
+        try await wait(for: "work") { volume.wasAsked }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(!volume.hasAnswered)
     }
 }

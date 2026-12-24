@@ -266,7 +266,7 @@ enum Exporter {
     /// finishes. Returns where the file was saved. The asset's own metadata is kept unless
     /// `metadata` replaces it. `finish` can change the exported file before it's moved to `url`.
     ///
-    /// When cancelled, this first cleans up, which may take forever if the volume doesn't respond.
+    /// When cancelled or failed, this first cleans up, which may take forever if the volume doesn't respond.
     @discardableResult
     static func export(asset: AVAsset,
                        timeRange: CMTimeRange?,
@@ -291,7 +291,7 @@ enum Exporter {
             // another app in the meantime; neither may leave or delete anything at `url`.
             return (session, try makeWorkFolder(url))
         }
-        let saved: Result<URL, Error>
+        func removeWorkFolder() { WorkFolders().remove(workFolder) }
         do {
             let workURL = workFolder.appendingPathComponent(url.lastPathComponent)
             session.outputURL = workURL
@@ -301,13 +301,16 @@ enum Exporter {
             if let metadata { session.metadata = metadata }
             try await run(session, asset: asset, fileType: fileType, progress: progress)
             try await finish(workURL)
-            saved = .success(try await moveIntoPlace(workURL, url))
+            let saved = try await moveIntoPlace(workURL, url)
+            // Not waited for: cancelling meanwhile could make the saved file count as cancelled.
+            DispatchQueue(label: "Exporter", qos: .utility).async(execute: removeWorkFolder)
+            // The caller may have given up, and another export may be showing its progress.
+            if !Task.isCancelled { progress(1) }
+            return saved
         } catch {
-            saved = .failure(error)
+            try? await BlockingIO.runToEnd(removeWorkFolder)
+            throw error
         }
-        try? await BlockingIO.runToEnd { WorkFolders().remove(workFolder) }
-        if case .success = saved { progress(1) }
-        return try saved.get()
     }
 
     /// Runs a session to its end. Throws if it failed or was cancelled.
@@ -386,12 +389,11 @@ enum Exporter {
                 }
             }
         }
-        if Task.isCancelled {
-            // If it can't be deleted, it counts as saved.
-            let isRemoved = try? await BlockingIO.runToEnd { [destination] in
-                try FileManager.default.removeItem(at: destination)
-            }
-            if isRemoved != nil { throw CancellationError() }
+        // If it can't be deleted, it counts as saved.
+        if Task.isCancelled, (try? await BlockingIO.runToEnd { [destination] in
+            try FileManager.default.removeItem(at: destination)
+        }) != nil {
+            throw CancellationError()
         }
         return destination
     }
