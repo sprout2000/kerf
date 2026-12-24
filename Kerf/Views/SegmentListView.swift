@@ -101,7 +101,9 @@ struct SegmentListView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(enabled.count) of \(model.segments.count) segments")
                         .font(.callout)
-                    Text("Output \(TimeFormat.string(total))")
+                    // Not the length of the files: keyframe cuts can start earlier.
+                    Text("Marked \(TimeFormat.string(total))",
+                         comment: "Total length of the marked segments that will be exported, such as 00:01:05.250.")
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
