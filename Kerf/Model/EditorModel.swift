@@ -22,6 +22,7 @@ final class EditorModel: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var frameRate: Double = 30
     @Published private(set) var mediaSummary: String = ""
+    private var hasTimecode = false
     /// Exact keyframe times, in order. `keyframes` has the same times in seconds.
     @Published private(set) var keyframeTimes: [CMTime] = [] {
         didSet { keyframes = keyframeTimes.map(\.seconds) }
@@ -189,6 +190,7 @@ final class EditorModel: ObservableObject {
             self.frameStepper = frameStepper
             self.frameRate = fps
             self.mediaSummary = summary
+            self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
             self.keyframeTimes = []
             self.isScanningKeyframes = false
             self.pendingSeek = nil
@@ -288,6 +290,17 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// The index of the first keyframe at or after `seconds`, or the number of keyframes if there's
+    /// none. A binary search: this runs on every scrub, and all-intra video has only keyframes.
+    private func keyframeIndex(from seconds: Double) -> Int {
+        var low = 0, high = keyframes.count
+        while low < high {
+            let mid = (low + high) / 2
+            if keyframes[mid] < seconds { low = mid + 1 } else { high = mid }
+        }
+        return low
+    }
+
     /// The time on the video track's own time grid. `CMTime(seconds:preferredTimescale:)`
     /// truncates, which can land just before a frame and select the previous one.
     ///
@@ -295,13 +308,8 @@ final class EditorModel: ObservableObject {
     /// returns the keyframe's exact time.
     func mediaTime(_ seconds: Double) -> CMTime {
         let tick = 1 / Double(timescale)
-        // Binary search: this runs on every scrub, and all-intra video has only keyframes.
-        var low = 0, high = keyframes.count
-        while low < high {
-            let mid = (low + high) / 2
-            if keyframes[mid] < seconds - tick { low = mid + 1 } else { high = mid }
-        }
-        if low < keyframes.count, keyframes[low] <= seconds + tick { return keyframeTimes[low] }
+        let i = keyframeIndex(from: seconds - tick)
+        if i < keyframes.count, keyframes[i] <= seconds + tick { return keyframeTimes[i] }
 
         let time = CMTime(value: CMTimeValue((seconds * Double(timescale)).rounded()), timescale: timescale)
         return CMTimeMinimum(time, assetDuration)
@@ -564,8 +572,9 @@ final class EditorModel: ObservableObject {
 
     func exportRange(for segment: Segment, cutMode: CutMode) -> CMTimeRange {
         var start = mediaTime(segment.start)
-        if cutMode == .keyframe, let keyframe = keyframeTimes.last(where: { $0.seconds <= segment.start + 0.0005 }) {
-            start = keyframe
+        if cutMode == .keyframe {
+            let next = keyframeIndex(from: (segment.start + 0.0005).nextUp)
+            if next > 0 { start = keyframeTimes[next - 1] }
         }
         return CMTimeRange(start: start, end: mediaTime(segment.end))
     }
@@ -594,6 +603,14 @@ final class EditorModel: ObservableObject {
             }
         }
         return ranges
+    }
+
+    /// Why an export with these options would leave out the video's timecode, or nil if it has none
+    /// or keeps it.
+    func timecodeLoss(mode: ExportMode, container: ContainerFormat, cutMode: CutMode) -> TimecodeLoss? {
+        guard hasTimecode, let url else { return nil }
+        let merged = mode == .merge ? mergeRanges(for: enabledSegments, cutMode: cutMode) : []
+        return Exporter.timecodeLoss(merging: merged, fileType: Exporter.fileType(for: container, source: url).0)
     }
 
     func export(with options: ExportOptions) {

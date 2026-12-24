@@ -4086,7 +4086,87 @@
           }
         }
       }
+    },
+    "This video's timecode will be left out, because the merged segments leave gaps or overlap." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Der Timecode dieses Videos wird weggelassen, da die zusammengefügten Segmente Lücken lassen oder sich überschneiden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "El código de tiempo de este vídeo no se incluirá, porque los segmentos unidos dejan huecos o se solapan."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Le timecode de cette vidéo ne sera pas inclus, car les segments fusionnés laissent des intervalles ou se chevauchent."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "この動画のタイムコードは書き出されません。結合するセグメントの間が空いているか、重なっているためです。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O timecode deste vídeo não será incluído, pois os segmentos juntados deixam intervalos ou se sobrepõem."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "导出时将不保留此视频的时间码，因为合并的片段之间有间隔或重叠。"
+          }
+        }
+      }
+    },
+    "This video's timecode will be left out. Only QuickTime (.mov) files keep it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Der Timecode dieses Videos wird weggelassen. Er bleibt nur in QuickTime-Dateien (.mov) erhalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "El código de tiempo de este vídeo no se incluirá. Solo se conserva en los archivos QuickTime (.mov)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Le timecode de cette vidéo ne sera pas inclus. Seuls les fichiers QuickTime (.mov) le conservent."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "この動画のタイムコードは書き出されません。タイムコードが残るのは QuickTime（.mov）だけです。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O timecode deste vídeo não será incluído. Somente arquivos QuickTime (.mov) o mantêm."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "导出时将不保留此视频的时间码。只有 QuickTime (.mov) 文件会保留时间码。"
+          }
+        }
+      }
     }
   },
-  "version" : "1.0"
+  "version" : "1.3"
 }

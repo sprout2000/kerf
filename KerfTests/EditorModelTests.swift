@@ -53,6 +53,46 @@ final class EditorModelTests {
                          isARepeat: isARepeat, keyCode: keyCode)
     }
 
+    // MARK: Timecode
+
+    /// Compares what the export sheet says with what the exported file has.
+    @Test(arguments: [ExportMode.separate, .merge], [ContainerFormat.source, .mov, .mp4])
+    func theTimecodeNoteMatchesTheExport(mode: ExportMode, container: ContainerFormat) async throws {
+        let rich = try await TestVideo.make(seconds: 2, withTimecode: true)
+        defer { try? FileManager.default.removeItem(at: rich) }
+
+        // The second segment follows on from the first, leaves a gap, or overlaps it.
+        for secondStart in [1, 1.5, 0.5] {
+            await model.load(rich)
+            model.seek(to: 1)
+            model.splitSelectedSegment()
+            try #require(model.segments.count == 2)
+            model.moveEdge(of: model.segments[1].id, start: secondStart)
+
+            let loss = model.timecodeLoss(mode: mode, container: container, cutMode: .precise)
+            if mode == .merge, secondStart != 1 {
+                #expect(loss == .gapsOrOverlaps)
+            } else {
+                #expect(loss == (container == .mp4 ? .format : nil))
+            }
+
+            let folder = try TestVideo.makeTemporaryFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            model.exportedURLs = []
+            model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
+            try await wait(for: "export") { !model.isExporting }
+            try #require(model.exportedURLs.count == (mode == .merge ? 1 : 2))
+            for url in model.exportedURLs {
+                let timecodes = try await AVURLAsset(url: url).loadTracks(withMediaType: .timecode)
+                #expect(timecodes.isEmpty == (loss != nil))
+            }
+        }
+    }
+
+    @Test func videosWithoutTimecodeHaveNoTimecodeNote() {
+        #expect(model.timecodeLoss(mode: .merge, container: .mp4, cutMode: .precise) == nil)
+    }
+
     // MARK: Loading
 
     @Test func loadingCreatesOneSegmentCoveringTheWholeVideo() {
