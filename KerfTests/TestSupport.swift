@@ -9,21 +9,22 @@ enum TestSupportError: Error {
 
 /// Creates small H.264 test videos on disk.
 enum TestVideo {
-    /// Writes a 64×64 H.264 QuickTime movie with a keyframe at least every
+    /// Writes a 64×64 QuickTime movie, H.264 by default, with a keyframe at least every
     /// `keyframeInterval` frames and returns its URL in the temporary directory.
     /// `frameTimes` gives each frame its own start, in units of 1/600 s, instead of a fixed rate.
     static func make(seconds: Double = 2,
                      keyframeInterval: Int = 15,
                      frameDuration: CMTime = CMTime(value: 1, timescale: 30),
                      frameTimes: [Int64]? = nil,
-                     withTimecode: Bool = false) async throws -> URL {
+                     withTimecode: Bool = false,
+                     codec: AVVideoCodecType = .h264) async throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("kerf-test-\(UUID().uuidString)")
             .appendingPathExtension("mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
 
-        let settings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+        var settings: [String: Any] = [
+            AVVideoCodecKey: codec,
             AVVideoWidthKey: 64,
             AVVideoHeightKey: 64,
             AVVideoCompressionPropertiesKey: [
@@ -32,6 +33,8 @@ enum TestVideo {
                 AVVideoAllowFrameReorderingKey: frameTimes != nil,
             ] as [String: Any],
         ]
+        // ProRes has only keyframes and refuses these settings.
+        if codec != .h264 { settings[AVVideoCompressionPropertiesKey] = nil }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
         input.mediaTimeScale = frameTimes == nil ? frameDuration.timescale : 600
