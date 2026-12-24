@@ -13,6 +13,8 @@ struct FrameStepper {
     private let typicalFrame: CMTime
     /// Absorbs rounding, so a time that means a frame isn't taken for the one before it.
     private let tolerance: CMTime
+    /// When the first frame appears.
+    private(set) var firstFrame: CMTime?
 
     init(track: AVAssetTrack, segments: [AVAssetTrackSegment], duration: CMTime,
          frameRate: Double, timescale: CMTimeScale) {
@@ -24,6 +26,9 @@ struct FrameStepper {
         self.duration = duration
         self.typicalFrame = CMTime(seconds: 1 / frameRate, preferredTimescale: timescale)
         self.tolerance = tolerance
+        if let edit = edits.first, let cursor = cursor(at: edit.target.start, in: edit) {
+            firstFrame = timelineTime(cursor.presentationTimeStamp, in: edit)
+        }
     }
 
     /// The video may end a little before its track does.
@@ -36,13 +41,6 @@ struct FrameStepper {
         let length = edit.source.duration == edit.target.duration ? target.duration
             : CMTimeMapDurationFromRangeToRange(target.duration, fromRange: edit.target, toRange: edit.source)
         return CMTimeMapping(source: CMTimeRange(start: edit.source.start, duration: length), target: target)
-    }
-
-    /// When the first frame appears.
-    var firstFrame: CMTime? {
-        edits.first.flatMap { edit in
-            cursor(at: edit.target.start, in: edit).map { timelineTime($0.presentationTimeStamp, in: edit) }
-        }
     }
 
     /// Frame starts read from the asset, moved off the frame before if they were rounded down.
