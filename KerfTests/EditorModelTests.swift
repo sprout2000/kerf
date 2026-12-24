@@ -198,6 +198,61 @@ final class EditorModelTests {
         #expect(!model.open([]))
     }
 
+    @Test func theVideoAmongOtherFilesIsOpened() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = folder.appendingPathComponent("video.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        let subtitles = folder.appendingPathComponent("video.srt")
+        let picture = folder.appendingPathComponent("video.jpg")
+        for file in [subtitles, picture] { try Data("other".utf8).write(to: file) }
+
+        #expect(model.open([subtitles, video, picture]))
+        try await wait(for: "video") { model.url == video }
+        // Long enough for a message: there was no other video to ignore.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.errorMessage == nil)
+
+        #expect(model.open([subtitles, picture]))
+        try await wait(for: "message") { model.errorMessage != nil }
+        #expect(model.errorMessage?.contains(subtitles.lastPathComponent) == true)
+        #expect(model.url == video)
+    }
+
+    @Test(arguments: ["other.mkv", "other.mov alias", "other"])
+    func ignoredFilesThatMayBeVideosAreMentioned(name: String) async throws {
+        #expect(model.open([source.deletingLastPathComponent().appendingPathComponent(name), source]))
+        try await wait(for: "message") { model.errorMessage != nil }
+        #expect(model.errorMessage == String(localized: "Only one video can be open at a time. The others were ignored."))
+        #expect(model.url == source)
+    }
+
+    @Test func aliasesOpenTheirOriginal() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let alias = folder.appendingPathComponent("video.mov alias")
+        try URL.writeBookmarkData(source.bookmarkData(options: .suitableForBookmarkFile), to: alias)
+        #expect(await model.load(alias))
+        #expect(model.url?.resolvingSymlinksInPath() == source.resolvingSymlinksInPath())
+
+        // Overwritten with a video, it keeps its alias mark.
+        let file = try FileHandle(forWritingTo: alias)
+        try file.truncate(atOffset: 0)
+        try file.write(contentsOf: Data(contentsOf: source))
+        try file.close()
+        let video = folder.appendingPathComponent("overwritten.mov")
+        try FileManager.default.moveItem(at: alias, to: video)
+        #expect(try URL(fileURLWithPath: video.path).resourceValues(forKeys: [.isAliasFileKey]).isAliasFile == true)
+        #expect(await model.load(video))
+        #expect(model.url == video)
+
+        // Links stay where they are, so exports go next to them.
+        let link = folder.appendingPathComponent("link.mov")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        #expect(await model.load(link))
+        #expect(model.url == link)
+    }
+
     @Test func openingAnotherVideoAsksBeforeDiscardingSegments() async throws {
         let other = try await TestVideo.make(seconds: 1)
         defer { try? FileManager.default.removeItem(at: other) }
