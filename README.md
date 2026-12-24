@@ -1,4 +1,4 @@
-# Kerf
+# 🎬 Kerf
 
 A lossless video cutter for macOS, built with SwiftUI and AVFoundation.
 Inspired by [LosslessCut](https://github.com/mifi/lossless-cut).
@@ -6,7 +6,7 @@ Inspired by [LosslessCut](https://github.com/mifi/lossless-cut).
 Kerf trims and splits videos by copying the existing audio and video streams
 instead of re-encoding them, so exports are fast and keep the original quality.
 
-## Features
+## ✨ Features
 
 - Open videos by drag & drop, the Open dialog, or from Finder
 - Frame-accurate playback with frame, second, and keyframe stepping
@@ -18,7 +18,7 @@ instead of re-encoding them, so exports are fast and keep the original quality.
 - Save the current frame as PNG or JPEG
 - Localized in English, French, German, Spanish, Portuguese, Simplified Chinese, and Japanese
 
-## Download
+## 📦 Download
 
 Download the latest version from the
 [releases page](https://github.com/sprout2000/kerf/releases):
@@ -35,7 +35,7 @@ Unzip the file, move Kerf to your **Applications** folder, and open it. Kerf is
 signed and notarized by Apple. The first time you open it, macOS asks whether
 you want to open an app downloaded from the internet. Click **Open**.
 
-## Keyboard shortcuts
+## ⌨️ Keyboard shortcuts
 
 | Key | Action |
 | --- | --- |
@@ -52,18 +52,18 @@ you want to open an app downloaded from the internet. Click **Open**.
 | ⌘E | Export |
 | ⇧⌘S | Save snapshot |
 
-## Requirements
+## 💻 Requirements
 
 - macOS 14 Sonoma or later
 - Xcode 16 or later to build
 
-## Limitations
+## ⚠️ Limitations
 
 Kerf uses AVFoundation, so it handles the containers and codecs macOS can play
 (MOV, MP4, M4V with H.264, HEVC, ProRes, AAC, …). MKV, WebM, and other formats
 that need FFmpeg are not supported.
 
-## Building
+## 🔨 Building
 
 To build Kerf from source:
 
@@ -84,7 +84,7 @@ CODE_SIGN_IDENTITY = Apple Development
 The build number (`CFBundleVersion`) is set to the build date (`YYYYMMDD`)
 by the *Set Build Number to Date* run script phase on every build.
 
-## Testing
+## 🧪 Testing
 
 Unit tests use Swift Testing and live in `KerfTests`. Run them with
 **Product › Test** (⌘U) in Xcode, or from the terminal:
@@ -95,6 +95,6 @@ xcodebuild test -project Kerf.xcodeproj -scheme Kerf -destination 'platform=macO
 
 The tests generate short H.264 clips on the fly, so no sample media is needed.
 
-## License
+## 📄 License
 
 MIT
