@@ -153,15 +153,15 @@ struct CutTimeline: View {
                         }
                     }
                 ForEach(Array(model.segments.enumerated()), id: \.element.id) { index, segment in
-                    let startX = position(of: segment.start, width: size.width)
-                    let endX = position(of: segment.end, width: size.width)
+                    let span = span(of: segment, width: size.width)
+                    // As wide as it is to clicks.
+                    let spanWidth = max(Self.minimumClickWidth, span.endX - span.startX)
                     Button { model.selectSegment(segment.id, seek: true) } label: {
                         Rectangle()
-                            .frame(width: max(Self.minimumClickWidth, endX - startX),
-                                   height: size.height - Self.bandTop)
+                            .frame(width: spanWidth, height: size.height - Self.bandTop)
                     }
                     .buttonStyle(.plain)
-                    .offset(x: startX, y: Self.bandTop)
+                    .offset(x: (span.startX + span.endX - spanWidth) / 2, y: Self.bandTop)
                     .accessibilityLabel("Segment \(index + 1)")
                     .accessibilityValue(Self.spokenRange(of: segment))
                     .accessibilityAddTraits(segment.id == model.selectedSegmentID ? .isSelected : [])
@@ -190,6 +190,10 @@ struct CutTimeline: View {
 
     private func position(of t: Double, width: CGFloat) -> CGFloat {
         inset + CGFloat(t / max(model.duration, 0.000_1)) * (width - inset * 2)
+    }
+
+    private func span(of segment: Segment, width: CGFloat) -> (id: Segment.ID, startX: CGFloat, endX: CGFloat) {
+        (segment.id, position(of: segment.start, width: width), position(of: segment.end, width: width))
     }
 
     enum Edge { case start, end }
@@ -259,16 +263,13 @@ struct CutTimeline: View {
     }
 
     private func clickedSegment(at point: CGPoint, width: CGFloat, onHandle: Bool) -> Segment.ID? {
-        let spans = model.segments.map {
-            (id: $0.id, startX: position(of: $0.start, width: width), endX: position(of: $0.end, width: width))
-        }
+        let spans = model.segments.map { span(of: $0, width: width) }
         return Self.clickedSegment(at: point, in: spans, selected: model.selectedSegmentID, onHandle: onHandle)
     }
 
     private func beginDrag(at point: CGPoint, width: CGFloat) -> DragKind {
         guard let segment = model.selectedSegment else { return .scrub }
-        let startX = position(of: segment.start, width: width)
-        let endX = position(of: segment.end, width: width)
+        let (_, startX, endX) = span(of: segment, width: width)
         guard let edge = Self.handle(at: point, startX: startX, endX: endX) else { return .scrub }
         return .edge(EdgeDrag(edge: edge, handlesOverlap: endX - startX < Self.handleWidth,
                               start: segment.start, end: segment.end,
