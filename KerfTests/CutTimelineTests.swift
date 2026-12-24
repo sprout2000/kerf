@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import SwiftUI
 import Testing
 @testable import Kerf
@@ -170,5 +170,55 @@ struct CutTimelineTests {
                         selected: "selected", onHandle: true) == nil)
         #expect(clicked(104, [selected, (id: "hidden", startX: 95, endX: 111)],
                         selected: "selected", onHandle: true) == "hidden")
+    }
+
+    /// VoiceOver sees only what the view exposes, not the drawing.
+    @MainActor @Test func voiceOverCanMoveThePlayheadAndSelectSegments() async throws {
+        let source = try await TestVideo.make(seconds: 3, keyframeInterval: 15)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let model = EditorModel()
+        await model.load(source)
+        model.seek(to: 1.5)
+        model.splitSelectedSegment()
+        try #require(model.segments.count == 2)
+        model.selectSegment(model.segments[0].id, seek: true)
+
+        let view = NSHostingView(rootView: CutTimeline().environmentObject(model))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 66),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+
+        let elements = descendants(of: view)
+        func withRole(_ role: NSAccessibility.Role) -> [NSObject] {
+            elements.filter { $0.value(forKey: "accessibilityRole") as? String == role.rawValue }
+        }
+
+        let playhead = try #require(withRole(.slider).first)
+        #expect(playhead.value(forKey: "accessibilityValueDescription") as? String == TimeFormat.spoken(0))
+        _ = playhead.perform(#selector(NSAccessibilityProtocol.accessibilityPerformIncrement))
+        #expect(model.currentTime == 1)
+        _ = playhead.perform(#selector(NSAccessibilityProtocol.accessibilityPerformDecrement))
+        #expect(model.currentTime == 0)
+
+        let segments = withRole(.button)
+        try #require(segments.count == 2)
+        #expect(segments.map { $0.value(forKey: "isAccessibilitySelected") as? Bool } == [true, false])
+        for (element, segment) in zip(segments, model.segments) {
+            let range = try #require(element.value(forKey: "accessibilityValue") as? String)
+            #expect(range.contains(TimeFormat.spoken(segment.start)))
+            #expect(range.contains(TimeFormat.spoken(segment.end)))
+        }
+        _ = segments[1].perform(#selector(NSAccessibilityProtocol.accessibilityPerformPress))
+        #expect(model.selectedSegmentID == model.segments[1].id)
+        #expect(model.currentTime == model.segments[1].start)
+    }
+
+    /// SwiftUI's elements don't declare the accessibility protocols, only their methods.
+    @MainActor private func descendants(of element: NSObject) -> [NSObject] {
+        (element.value(forKey: "accessibilityChildren") as? [NSObject] ?? [])
+            .flatMap { [$0] + descendants(of: $0) }
     }
 }

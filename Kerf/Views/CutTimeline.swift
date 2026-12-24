@@ -127,9 +127,59 @@ struct CutTimeline: View {
             .onChange(of: drag == nil) { _, ended in
                 if ended { finishDrag() }
             }
+            .accessibilityLabel("Timeline")
+            .accessibilityChildren { accessibilityElements(in: geo.size) }
         }
         .frame(height: 66)
         .help("Click or drag to seek. Drag the handles of the selected segment to trim it.")
+    }
+
+    /// Stands in for the drawing, which VoiceOver can't see into. Never shown.
+    private func accessibilityElements(in size: CGSize) -> some View {
+        // Whole seconds during playback, so VoiceOver doesn't talk over the video all the time.
+        let playhead = model.isPlaying ? model.currentTime.rounded(.down) : model.currentTime
+        return ZStack(alignment: .topLeading) {
+            if model.duration > 0 {
+                // On the ruler, so it doesn't overlap the segments.
+                Slider(value: Binding(get: { playhead }, set: { model.scrub(to: $0) }),
+                       in: 0...model.duration)
+                    .frame(width: size.width, height: Self.bandTop)
+                    .accessibilityLabel("Playhead")
+                    .accessibilityValue(TimeFormat.spoken(playhead))
+                    .accessibilityAddTraits(.updatesFrequently)
+                    // The slider's own steps are a tenth of the video.
+                    .accessibilityAdjustableAction { direction in
+                        switch direction {
+                        case .increment: model.seek(by: 1)
+                        case .decrement: model.seek(by: -1)
+                        @unknown default: break
+                        }
+                    }
+                ForEach(Array(model.segments.enumerated()), id: \.element.id) { index, segment in
+                    let span = span(of: segment, width: size.width)
+                    // As wide as it is to clicks.
+                    let spanWidth = max(Self.minimumClickWidth, span.endX - span.startX)
+                    Button { model.selectSegment(segment.id, seek: true) } label: {
+                        Rectangle()
+                            .frame(width: spanWidth, height: size.height - Self.bandTop)
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: (span.startX + span.endX - spanWidth) / 2, y: Self.bandTop)
+                    .accessibilityLabel("Segment \(index + 1)")
+                    .accessibilityValue(Self.spokenRange(of: segment))
+                    .accessibilityAddTraits(segment.id == model.selectedSegmentID ? .isSelected : [])
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    private static func spokenRange(of segment: Segment) -> Text {
+        let start = TimeFormat.spoken(segment.start)
+        let end = TimeFormat.spoken(segment.end)
+        return segment.isEnabled
+            ? Text("\(start) to \(end)", comment: "VoiceOver value of a segment: its start and end time, such as “5 seconds to 1 minute, 2 seconds”.")
+            : Text("\(start) to \(end), excluded from export", comment: "VoiceOver value of a segment that won't be exported: its start and end time.")
     }
 
     /// Goes past the ends of the video, so that an edge grabbed off-centre can still reach them.
@@ -143,6 +193,10 @@ struct CutTimeline: View {
 
     private func position(of t: Double, width: CGFloat) -> CGFloat {
         inset + CGFloat(t / max(model.duration, 0.000_1)) * (width - inset * 2)
+    }
+
+    private func span(of segment: Segment, width: CGFloat) -> (id: Segment.ID, startX: CGFloat, endX: CGFloat) {
+        (segment.id, position(of: segment.start, width: width), position(of: segment.end, width: width))
     }
 
     enum Edge { case start, end }
@@ -212,16 +266,13 @@ struct CutTimeline: View {
     }
 
     private func clickedSegment(at point: CGPoint, width: CGFloat, onHandle: Bool) -> Segment.ID? {
-        let spans = model.segments.map {
-            (id: $0.id, startX: position(of: $0.start, width: width), endX: position(of: $0.end, width: width))
-        }
+        let spans = model.segments.map { span(of: $0, width: width) }
         return Self.clickedSegment(at: point, in: spans, selected: model.selectedSegmentID, onHandle: onHandle)
     }
 
     private func beginDrag(at point: CGPoint, width: CGFloat) -> DragKind {
         guard let segment = model.selectedSegment else { return .scrub }
-        let startX = position(of: segment.start, width: width)
-        let endX = position(of: segment.end, width: width)
+        let (_, startX, endX) = span(of: segment, width: width)
         guard let edge = Self.handle(at: point, startX: startX, endX: endX) else { return .scrub }
         return .edge(EdgeDrag(edge: edge, handlesOverlap: endX - startX < Self.handleWidth,
                               start: segment.start, end: segment.end,
