@@ -43,6 +43,7 @@ final class EditorModel: ObservableObject {
     @Published private(set) var frameRate: Double = 30
     @Published private(set) var mediaSummary: String = ""
     private var hasTimecode = false
+    private var hasChapters = false
     /// Exact keyframe times, in order. `keyframes` has the same times in seconds.
     @Published private(set) var keyframeTimes: [CMTime] = [] {
         didSet { keyframes = keyframeTimes.map(\.seconds) }
@@ -233,6 +234,7 @@ final class EditorModel: ObservableObject {
             let frameStepper = FrameStepper(track: videoTrack, segments: segments,
                                             duration: cmDuration, frameRate: fps, timescale: timescale)
             let summary = await Self.describe(tracks: tracks)
+            let chapterLocales = (try? await asset.load(.availableChapterLocales)) ?? []
             guard generation == loadGeneration else { return false }
 
             keyframeTask?.cancel()
@@ -250,6 +252,7 @@ final class EditorModel: ObservableObject {
             self.frameRate = fps
             self.mediaSummary = summary
             self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
+            self.hasChapters = !chapterLocales.isEmpty
             self.keyframeTimes = []
             self.pendingSeek = nil
             self.playhead.time = 0
@@ -781,6 +784,12 @@ final class EditorModel: ObservableObject {
         guard hasTimecode, let url else { return nil }
         let merged = mode == .merge ? merge(enabledSegments, cutMode: cutMode).ranges : []
         return Exporter.timecodeLoss(merging: merged, fileType: Exporter.fileType(for: container, source: url).0)
+    }
+
+    /// Whether an export in this format would leave out chapters that the video has.
+    func losesChapters(container: ContainerFormat) -> Bool {
+        guard hasChapters, let url else { return false }
+        return !Exporter.keepsChapters(in: Exporter.fileType(for: container, source: url).0)
     }
 
     func presentExportSheet() {

@@ -3525,42 +3525,42 @@
         }
       }
     },
-    "Same as source" : {
+    "Same as source (.%@)" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wie Quelle"
+            "state" : "machine_translated",
+            "value" : "Wie Quelle (.%@)"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Igual que el original"
+            "state" : "machine_translated",
+            "value" : "Igual que el original (.%@)"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Identique à la source"
+            "state" : "machine_translated",
+            "value" : "Identique à la source (.%@)"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "元のファイルと同じ"
+            "state" : "machine_translated",
+            "value" : "元のファイルと同じ（.%@）"
           }
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Igual ao original"
+            "state" : "machine_translated",
+            "value" : "Igual ao original (.%@)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "与源文件相同"
+            "state" : "machine_translated",
+            "value" : "与源文件相同 (.%@)"
           }
         }
       }
@@ -4847,6 +4847,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此视频无法在不重新编码的情况下导出。"
+          }
+        }
+      }
+    },
+    "This video's chapters will be left out. QuickTime (.mov) files keep them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Die Kapitel dieses Videos werden weggelassen. In QuickTime-Dateien (.mov) bleiben sie erhalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Los capítulos de este vídeo no se incluirán. Los archivos QuickTime (.mov) los conservan."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Les chapitres de cette vidéo ne seront pas inclus. Les fichiers QuickTime (.mov) les conservent."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "この動画のチャプターは書き出されません。QuickTime（.mov）なら残ります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Os capítulos deste vídeo não serão incluídos. Arquivos QuickTime (.mov) os mantêm."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "导出时将不保留此视频的章节。QuickTime (.mov) 文件会保留章节。"
           }
         }
       }
