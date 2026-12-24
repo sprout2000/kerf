@@ -101,14 +101,18 @@ enum TestVideo {
         return (AVAssetWriterInput(mediaType: .timecode, outputSettings: nil, sourceFormatHint: format), sample)
     }
 
+    static func metadataItem(_ identifier: AVMetadataIdentifier, _ value: String) -> AVMetadataItem {
+        let item = AVMutableMetadataItem()
+        item.identifier = identifier
+        item.dataType = kCMMetadataBaseDataType_UTF8 as String
+        item.value = value as NSString
+        return item
+    }
+
     /// Adds metadata and a disabled alternate track, as cameras and editors may.
     static func addExtras(to url: URL, creationDate: String) async throws {
         let movie = AVMutableMovie(url: url)
-        let item = AVMutableMetadataItem()
-        item.identifier = .quickTimeMetadataCreationDate
-        item.dataType = kCMMetadataBaseDataType_UTF8 as String
-        item.value = creationDate as NSString
-        movie.metadata = [item]
+        movie.metadata = [metadataItem(.quickTimeMetadataCreationDate, creationDate)]
 
         guard let video = try await movie.loadTracks(withMediaType: .video).first,
               let alternate = movie.addMutableTrack(withMediaType: .video, copySettingsFrom: video)
