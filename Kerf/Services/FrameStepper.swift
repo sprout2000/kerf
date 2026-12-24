@@ -23,6 +23,40 @@ struct FrameStepper {
         self.tolerance = CMTime(value: 1, timescale: timescale)
     }
 
+    /// Frame starts read from the asset, moved off the frame before if they were rounded down.
+    func undoingRounding(of times: [CMTime]) -> [CMTime] {
+        guard edits.contains(where: { $0.source.duration != $0.target.duration }) else { return times }
+        return times.map { time in
+            edits.last { $0.target.containsTime(time) }.map { undoingRounding(of: time, in: $0) } ?? time
+        }
+    }
+
+    /// The exact start of the frame that starts at `time`, give or take rounding, if one does.
+    func frameStart(at time: CMTime) -> CMTime? {
+        let shown = time + tolerance
+        guard let edit = edits.last(where: { $0.target.containsTime(shown) }) else { return nil }
+        let mediaTime = CMTimeMapTimeFromRangeToRange(shown, fromRange: edit.target, toRange: edit.source)
+        guard let cursor = track.makeSampleCursor(presentationTimeStamp: mediaTime) else { return nil }
+        let start = timelineTime(cursor.presentationTimeStamp, in: edit)
+        return CMTimeAbsoluteValue(start - time) <= tolerance ? start : nil
+    }
+
+    /// `time` if the video has a frame then. Otherwise the start of the last frame before it, or of
+    /// the first frame if there's none before. Audio that outlasts the video leaves such gaps.
+    func timeWithFrame(near time: CMTime) -> CMTime {
+        if edits.contains(where: { $0.target.containsTime(time) }) { return time }
+        guard let edit = edits.last(where: { $0.target.end <= time }) else {
+            return edits.first?.target.start ?? time
+        }
+        return lastFrame(of: edit) ?? time
+    }
+
+    /// How long the frame shown at `time` lasts.
+    func frameDuration(at time: CMTime) -> CMTime {
+        let next = self.time(from: time, by: 1)
+        return next - self.time(from: next, by: -1)
+    }
+
     /// The start of the frame `count` frames after the one shown at `time`, or before it if
     /// negative. The last step forward leads to the end of the video.
     func time(from time: CMTime, by count: Int) -> CMTime {
@@ -68,14 +102,25 @@ struct FrameStepper {
         if time - edit.target.end > tolerance {
             return max(time - tolerance - typicalFrame, edit.target.end)
         }
-        guard let cursor = track.makeSampleCursor(presentationTimeStamp: edit.source.end - tolerance) else {
-            return time - tolerance - typicalFrame
-        }
-        return timelineTime(cursor.presentationTimeStamp, in: edit)
+        return lastFrame(of: edit) ?? time - tolerance - typicalFrame
+    }
+
+    private func lastFrame(of edit: CMTimeMapping) -> CMTime? {
+        track.makeSampleCursor(presentationTimeStamp: edit.source.end - tolerance)
+            .map { timelineTime($0.presentationTimeStamp, in: edit) }
     }
 
     /// An edit may start in the middle of a frame, which is then shown from the edit's start.
     private func timelineTime(_ mediaTime: CMTime, in edit: CMTimeMapping) -> CMTime {
-        CMTimeMapTimeFromRangeToRange(max(mediaTime, edit.source.start), fromRange: edit.source, toRange: edit.target)
+        let time = CMTimeMapTimeFromRangeToRange(max(mediaTime, edit.source.start),
+                                                 fromRange: edit.source, toRange: edit.target)
+        return undoingRounding(of: time, in: edit)
+    }
+
+    /// At a changed speed, frame starts on the timeline may be rounded down, to just before the
+    /// frame. This moves them on by less than the tolerance.
+    private func undoingRounding(of time: CMTime, in edit: CMTimeMapping) -> CMTime {
+        guard edit.source.duration != edit.target.duration, time > edit.target.start else { return time }
+        return time + CMTimeMultiplyByRatio(tolerance, multiplier: 1, divisor: 4)
     }
 }

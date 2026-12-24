@@ -189,6 +189,26 @@ final class EditorModelTests {
         #expect(beepCount == 1)
     }
 
+    @Test func theRestOfAFrameIsTooShortForASegment() {
+        let id = model.segments[0].id
+        let start = 11 * frame - 0.0005
+        model.seek(to: start)
+        model.setStart()
+        model.stepFrame(1)
+        model.setEnd()
+        #expect(beepCount == 1)
+        #expect(model.segments[0].end == model.duration)
+        model.moveEdge(of: id, end: 0)
+        #expect(isApproximately(model.segments[0].duration, frame, tolerance: 0.0001))
+
+        // The next frame is long enough.
+        model.seek(to: 11 * frame)
+        model.stepFrame(1)
+        model.setEnd()
+        #expect(beepCount == 1)
+        #expect(isApproximately(model.segments[0].end, 12 * frame, tolerance: 0.0001))
+    }
+
     @Test func theLastFrameCanBeAddedAndSplitOff() {
         model.seek(to: model.duration)
         model.stepFrame(-1)
@@ -238,6 +258,22 @@ final class EditorModelTests {
         #expect(isApproximately(added?.start ?? -1, 0.25, tolerance: 0.001))
         #expect(isApproximately(added?.end ?? -1, 1.0, tolerance: 0.001))
         #expect(model.segments.map(\.start) == model.segments.map(\.start).sorted())
+    }
+
+    @Test func newSegmentNeverCoversTheNextOne() {
+        model.segments = [Segment(start: 1, end: 1.5, colorIndex: 0)]
+        // In the middle of the last frame before it.
+        model.seek(to: 1 - 0.6 * frame)
+        model.addSegment()
+        #expect(beepCount == 1)
+        #expect(model.segments.count == 1)
+
+        model.seek(to: 1)
+        model.stepFrame(-1)
+        model.addSegment()
+        #expect(beepCount == 1)
+        #expect(model.segments.count == 2)
+        #expect(model.segments[0].end == 1)
     }
 
     @Test func newSegmentAtTheVeryEndIsRejected() {
@@ -720,17 +756,110 @@ final class EditorModelTests {
         }
     }
 
-    /// An edit list can delay the video by a time that isn't on the track's own time grid.
-    @Test func keyframesOffTheTrackTimeGridKeepTheirExactTime() async throws {
-        let url = try await TestVideo.make(seconds: 2, keyframeInterval: 15,
-                                           frameDuration: CMTime(value: 512, timescale: 12_800))
-        defer { try? FileManager.default.removeItem(at: url) }
+    /// The delay isn't on the track's own time grid.
+    private let delay = CMTime(value: 40, timescale: 600)
+    private let delayedFrame = CMTime(value: 512, timescale: 12_800)
+
+    /// Writes a video whose edit list starts it after `delay`.
+    private func makeDelayedVideo() async throws -> URL {
+        let url = try await TestVideo.make(seconds: 2, keyframeInterval: 15, frameDuration: delayedFrame)
         // Rewrite the header in place. An exported composition would align the delay to the track.
-        let delay = CMTime(value: 40, timescale: 600)
         let movie = AVMutableMovie(url: url)
         let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
         track.insertEmptyTimeRange(CMTimeRange(start: .zero, duration: delay))
         try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
+        return url
+    }
+
+    @Test func framesOffTheTrackTimeGridKeepTheirExactTime() async throws {
+        let url = try await makeDelayedVideo()
+        defer { try? FileManager.default.removeItem(at: url) }
+        await model.load(url)
+        model.seek(to: delay.seconds)
+        for i in 0..<49 {
+            #expect(model.playerTime == delay + CMTimeMultiply(delayedFrame, multiplier: Int32(i)))
+            expectReturningToTheSameFrame()
+            model.stepFrame(1)
+        }
+        #expect(beepCount == 0)
+    }
+
+    /// Slowed down and sped up from 2 s, to lengths in units of 1/600 s. Not every length works here:
+    /// at 701, `AVAssetImageGenerator` never returns frame 30, not even for the middle of it.
+    @Test(arguments: [1901, 997, 800])
+    func framesOfAVideoWithChangedSpeedAreShownAtTheirTime(length: Int64) async throws {
+        let url = try await TestVideo.make(seconds: 2, frameDuration: delayedFrame)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var grays: [Int] = []
+        for i in 0..<49 {
+            grays.append(try await TestVideo.grayLevel(of: url, at: CMTimeMultiply(delayedFrame, multiplier: Int32(i))))
+        }
+        let movie = AVMutableMovie(url: url)
+        let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        track.scaleTimeRange(try await track.load(.timeRange), toDuration: CMTime(value: length, timescale: 600))
+        try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
+
+        await model.load(url)
+        try #require(isApproximately(model.duration, Double(length) / 600))
+        try await waitForKeyframes()
+        // Keyframe cuts start at these times.
+        try #require(model.keyframeTimes.count >= 4)
+        for (i, time) in model.keyframeTimes.enumerated() where i * 15 < grays.count {
+            #expect(try await TestVideo.grayLevel(of: url, at: time) == grays[i * 15], "keyframe \(i)")
+        }
+        for (i, gray) in grays.enumerated() {
+            expectReturningToTheSameFrame()
+            #expect(try await TestVideo.grayLevel(of: url, at: model.playerTime) == gray, "frame \(i)")
+            model.stepFrame(1)
+        }
+        #expect(beepCount == 0)
+    }
+
+    /// Sets the cut start at the current frame and goes back to it.
+    private func expectReturningToTheSameFrame() {
+        let shown = model.playerTime
+        model.setStart()
+        model.jumpToSelectedEdge(start: true)
+        #expect(model.playerTime == shown)
+    }
+
+    // MARK: Snapshots
+
+    @Test func snapshotsAfterTheLastFrameShowThatFrame() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let short = try await TestVideo.make(seconds: 0.4)
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: short)
+        }
+        let audio = folder.appendingPathComponent("audio.wav")
+        try TestVideo.writeSilence(to: audio)
+        let url = folder.appendingPathComponent("long-audio.mov")
+        try await TestVideo.combine([(short, .video), (audio, .audio)], to: url) { _, _ in }
+        await model.load(url)
+        try #require(model.duration > 0.9)
+        let lastFrame = try await TestVideo.grayLevel(of: url, at: CMTime(value: 11, timescale: 30))
+
+        for time in [0.4, 0.7, model.duration] {
+            model.seek(to: time)
+            #expect(try await TestVideo.grayLevel(of: url, at: model.snapshotTime) == lastFrame, "\(time)")
+        }
+        // Where there are frames, it's the one on screen.
+        model.seek(to: 0.2)
+        #expect(model.snapshotTime == model.playerTime)
+    }
+
+    @Test func snapshotsBeforeTheFirstFrameShowThatFrame() async throws {
+        let url = try await makeDelayedVideo()
+        defer { try? FileManager.default.removeItem(at: url) }
+        await model.load(url)
+        #expect(model.snapshotTime == delay)
+        _ = try await TestVideo.grayLevel(of: url, at: model.snapshotTime)
+    }
+
+    @Test func keyframesOffTheTrackTimeGridKeepTheirExactTime() async throws {
+        let url = try await makeDelayedVideo()
+        defer { try? FileManager.default.removeItem(at: url) }
 
         await model.load(url)
         try await waitForKeyframes()
