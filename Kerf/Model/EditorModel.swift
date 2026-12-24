@@ -315,14 +315,15 @@ final class EditorModel: ObservableObject {
 
     /// Lets a running seek finish first. Interrupting each seek with the next would show no
     /// frames of a slow video until the pointer stops or the key is released. Playback would
-    /// go on from the older position though, or stop if that's the end, so it only waits for
-    /// a seek to the same time, as when Home is held.
+    /// go on from the older position though, or stop if that's the end.
     private func seek(to time: CMTime, seconds: Double) {
         currentTime = seconds
-        if let pendingSeek, pendingSeek.time == time || player.timeControlStatus == .paused {
-            self.pendingSeek?.time = time
-        } else {
+        // Already on its way there, as when Home is held.
+        if pendingSeek?.time == time { return }
+        if pendingSeek == nil || player.timeControlStatus != .paused {
             startSeek(to: time)
+        } else {
+            pendingSeek?.time = time
         }
     }
 
