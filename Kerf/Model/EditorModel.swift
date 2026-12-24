@@ -13,6 +13,19 @@ enum EditorError: LocalizedError {
     }
 }
 
+/// How an export ended, with the files it saved.
+enum ExportResult {
+    case finished([URL])
+    /// Cancelled after saving some of the segments.
+    case cancelled([URL], segmentCount: Int)
+
+    var files: [URL] {
+        switch self {
+        case .finished(let files), .cancelled(let files, _): files
+        }
+    }
+}
+
 @MainActor
 final class EditorModel: ObservableObject {
     // MARK: Media
@@ -57,13 +70,13 @@ final class EditorModel: ObservableObject {
 
     // MARK: UI state
     @Published var isExportSheetPresented = false
-    @Published var errorMessage: String?
+    @Published private(set) var errorMessage: String?
     /// Files saved before an export failed, offered along with `errorMessage`.
-    @Published var exportedBeforeError: [URL] = []
+    @Published private(set) var exportedBeforeError: [URL] = []
     @Published private(set) var isExporting = false
     @Published private(set) var exportProgress: Double = 0
     @Published private(set) var exportStatus: String = ""
-    @Published var exportedURLs: [URL] = []
+    @Published var exportResult: ExportResult?
 
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
@@ -93,7 +106,9 @@ final class EditorModel: ObservableObject {
     var enabledSegments: [Segment] {
         segments.filter { $0.isEnabled && $0.duration > 0 }.sorted { $0.start < $1.start }
     }
-    var canExport: Bool { hasVideo && !enabledSegments.isEmpty && !isExporting }
+    /// Playback and edits wait while an export covers the window.
+    var canEdit: Bool { hasVideo && !isExporting }
+    var canExport: Bool { canEdit && !enabledSegments.isEmpty }
     var selectedIndex: Int? { segments.firstIndex { $0.id == selectedSegmentID } }
     var selectedSegment: Segment? { selectedIndex.map { segments[$0] } }
     func segment(_ id: Segment.ID) -> Segment? { segments.first { $0.id == id } }
@@ -208,7 +223,7 @@ final class EditorModel: ObservableObject {
             scanKeyframes(asset: asset, track: videoTrack)
         } catch {
             guard generation == loadGeneration else { return }
-            errorMessage = error.localizedDescription
+            reportError(error.localizedDescription)
         }
     }
 
@@ -499,7 +514,7 @@ final class EditorModel: ObservableObject {
     /// Returns true when the key was consumed. Holding a key down repeats only navigation:
     /// edits can't be undone.
     func handleKey(_ event: NSEvent) -> Bool {
-        guard hasVideo, !isExporting else { return false }
+        guard canEdit else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if mods.contains(.command) || mods.contains(.control) { return false }
         // Before ruling out Option: some keyboards, such as German ones, need it for brackets.
@@ -563,9 +578,24 @@ final class EditorModel: ObservableObject {
                 else { throw CocoaError(.fileWriteUnknown) }
                 try data.write(to: output, options: .atomic)
             } catch {
-                errorMessage = error.localizedDescription
+                reportError(error.localizedDescription)
             }
         }
+    }
+
+    // MARK: - Errors
+
+    /// Shows an error. One that is still on screen stays there, along with its files.
+    private func reportError(_ message: String, savedFiles: [URL] = []) {
+        exportedBeforeError += savedFiles
+        guard let current = errorMessage else { errorMessage = message; return }
+        // Trying the same thing again doesn't repeat the message.
+        if !current.components(separatedBy: "\n\n").contains(message) { errorMessage = current + "\n\n" + message }
+    }
+
+    func dismissError() {
+        errorMessage = nil
+        exportedBeforeError = []
     }
 
     // MARK: - Export
@@ -616,7 +646,7 @@ final class EditorModel: ObservableObject {
         guard let asset, let url else { return }
         let selected = enabledSegments
         guard !selected.isEmpty else {
-            errorMessage = ExportError.nothingToExport.localizedDescription
+            reportError(ExportError.nothingToExport.localizedDescription)
             return
         }
         player.pause()
@@ -657,17 +687,16 @@ final class EditorModel: ObservableObject {
                     }
                     outputs.append(saved)
                 }
-                exportedURLs = outputs
+                exportResult = .finished(outputs)
             } catch where error is CancellationError || Task.isCancelled {
                 // A cancelled step may throw its own error rather than CancellationError.
-                if !outputs.isEmpty { exportedURLs = outputs }
+                if !outputs.isEmpty { exportResult = .cancelled(outputs, segmentCount: ranges.count) }
             } catch {
-                exportedBeforeError = outputs
                 var message = error.localizedDescription
                 if !outputs.isEmpty {
                     message += "\n\n" + String(localized: "Segments exported before the error: \(outputs.count) of \(ranges.count)")
                 }
-                errorMessage = message
+                reportError(message, savedFiles: outputs)
             }
         }
     }
