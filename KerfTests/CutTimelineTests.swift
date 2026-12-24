@@ -17,14 +17,14 @@ struct CutTimelineTests {
     }
 
     @Test func aShakyClickOnAHandleLeavesTheEdgeAlone() {
-        var drag = CutTimeline.EdgeDrag(edge: .start, start: 100, end: 200, startPointerTime: 99)
+        var drag = CutTimeline.EdgeDrag(edge: .start, start: 100, end: 200, startPointerTime: 99, duration: 1000)
         #expect(drag.newTime(pointerTime: 99, translation: 0) == nil)
         #expect(drag.newTime(pointerTime: 106, translation: 1) == nil)
         #expect(drag.newTime(pointerTime: 85, translation: -2) == nil)
     }
 
     @Test func aHandleDragFollowsThePointerEvenBackToItsStart() {
-        var drag = CutTimeline.EdgeDrag(edge: .end, start: 0, end: 100, startPointerTime: 99)
+        var drag = CutTimeline.EdgeDrag(edge: .end, start: 0, end: 100, startPointerTime: 99, duration: 1000)
         #expect(drag.newTime(pointerTime: 120, translation: 3) == 121)
         #expect(drag.newTime(pointerTime: 106, translation: 1) == 107)
     }
@@ -32,7 +32,7 @@ struct CutTimelineTests {
     /// Whichever half is grabbed, a segment too narrow to tell its handles apart gets longer.
     @Test(arguments: [CutTimeline.Edge.start, .end])
     func overlappingHandlesAreDraggedOutwards(nearest: CutTimeline.Edge) {
-        var right = CutTimeline.EdgeDrag(edge: nearest, handlesOverlap: true, start: 100, end: 101, startPointerTime: 100)
+        var right = CutTimeline.EdgeDrag(edge: nearest, handlesOverlap: true, start: 100, end: 101, startPointerTime: 100, duration: 1000)
         #expect(right.newTime(pointerTime: 110, translation: 2) == nil)
         #expect(right.edge == nearest)
         #expect(right.newTime(pointerTime: 130, translation: 5) == 131)
@@ -41,13 +41,26 @@ struct CutTimelineTests {
         #expect(right.newTime(pointerTime: 70, translation: -5) == 71)
         #expect(right.edge == .end)
 
-        var left = CutTimeline.EdgeDrag(edge: nearest, handlesOverlap: true, start: 100, end: 101, startPointerTime: 100)
+        var left = CutTimeline.EdgeDrag(edge: nearest, handlesOverlap: true, start: 100, end: 101, startPointerTime: 100, duration: 1000)
         #expect(left.newTime(pointerTime: 70, translation: -5) == 70)
         #expect(left.edge == .start)
     }
 
+    @Test(arguments: [CutTimeline.Edge.start, .end])
+    func overlappingHandlesAtAnEndOfTheVideoCanBeDraggedAwayFromIt(nearest: CutTimeline.Edge) {
+        var last = CutTimeline.EdgeDrag(edge: nearest, handlesOverlap: true, start: 990, end: 1000,
+                                        startPointerTime: 990, duration: 1000)
+        #expect(last.newTime(pointerTime: 995, translation: 5) == 995)
+        #expect(last.edge == .start)
+
+        var first = CutTimeline.EdgeDrag(edge: nearest, handlesOverlap: true, start: 0, end: 10,
+                                         startPointerTime: 10, duration: 1000)
+        #expect(first.newTime(pointerTime: 5, translation: -5) == 5)
+        #expect(first.edge == .end)
+    }
+
     @Test func separateHandlesCanBeDraggedInwards() {
-        var drag = CutTimeline.EdgeDrag(edge: .start, start: 100, end: 200, startPointerTime: 100)
+        var drag = CutTimeline.EdgeDrag(edge: .start, start: 100, end: 200, startPointerTime: 100, duration: 1000)
         #expect(drag.newTime(pointerTime: 130, translation: 5) == 130)
         #expect(drag.edge == .start)
     }
