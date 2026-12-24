@@ -14,9 +14,22 @@ struct CutTimeline: View {
 
     private enum DragKind {
         case scrub
-        /// `offset` is the edge's time minus the time under the pointer when the drag began,
-        /// so grabbing a handle slightly off-centre doesn't move the edge.
-        case edge(Edge, of: Segment.ID, offset: Double)
+        case edge(EdgeDrag, of: Segment.ID)
+    }
+
+    struct EdgeDrag {
+        let edge: Edge
+        /// The edge's time and the time under the pointer when the drag began. They differ when
+        /// a handle is grabbed slightly off-centre, which must not move the edge.
+        let edgeTime: Double
+        let startPointerTime: Double
+        private(set) var isMoving = false
+
+        /// Where to move the edge, or nil while this may still be a click.
+        mutating func newTime(pointerTime: Double, translation: CGFloat) -> Double? {
+            if abs(translation) >= CutTimeline.clickDistance { isMoving = true }
+            return isMoving ? pointerTime + (edgeTime - startPointerTime) : nil
+        }
     }
 
     private let inset: CGFloat = 10
@@ -161,7 +174,8 @@ struct CutTimeline: View {
                                      endX: position(of: segment.end, width: width))
         else { return .scrub }
         let edgeTime = edge == .start ? segment.start : segment.end
-        return .edge(edge, of: segment.id, offset: edgeTime - unclampedTime(at: point.x, width: width))
+        let pointerTime = unclampedTime(at: point.x, width: width)
+        return .edge(EdgeDrag(edge: edge, edgeTime: edgeTime, startPointerTime: pointerTime), of: segment.id)
     }
 
     private func dragGesture(width: CGFloat) -> some Gesture {
@@ -170,7 +184,7 @@ struct CutTimeline: View {
                 if drag == nil {
                     let kind = beginDrag(at: value.startLocation, width: width)
                     drag = kind
-                    if case .edge(_, let id, _) = kind {
+                    if case .edge(_, let id) = kind {
                         dragBeganAsScrub = false
                         let clicked = clickedSegment(at: value.startLocation.x, width: width, onHandle: true)
                         clickTarget = clicked == id ? nil : clicked
@@ -183,19 +197,22 @@ struct CutTimeline: View {
                 switch kind {
                 case .scrub:
                     model.scrub(to: time(at: value.location.x, width: width))
-                case .edge(let edge, let id, let offset):
-                    // Leave the edge alone while this may still be a click on a short segment.
-                    if clickTarget != nil {
-                        if abs(value.translation.width) < Self.clickDistance { return }
-                        clickTarget = nil
+                case .edge(var edgeDrag, let id):
+                    let newTime = edgeDrag.newTime(pointerTime: unclampedTime(at: value.location.x, width: width),
+                                                   translation: value.translation.width)
+                    drag = .edge(edgeDrag, of: id)
+                    guard let t = newTime else {
+                        // A click on a handle only moves the playhead to it.
+                        if clickTarget == nil { model.scrub(to: edgeDrag.edgeTime) }
+                        return
                     }
-                    let t = unclampedTime(at: value.location.x, width: width) + offset
-                    switch edge {
+                    clickTarget = nil
+                    switch edgeDrag.edge {
                     case .start: model.moveEdge(of: id, start: t)
                     case .end: model.moveEdge(of: id, end: t)
                     }
                     if let segment = model.segment(id) {
-                        model.scrub(to: edge == .start ? segment.start : segment.end)
+                        model.scrub(to: edgeDrag.edge == .start ? segment.start : segment.end)
                     }
                 }
             }
@@ -217,6 +234,5 @@ struct CutTimeline: View {
 
     private func finishDrag() {
         model.sortSegments()
-        model.endScrub()
     }
 }

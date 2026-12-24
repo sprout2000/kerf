@@ -36,7 +36,7 @@ enum ExportError: LocalizedError {
         case .sessionUnavailable:
             return String(localized: "This video can't be exported without re-encoding.")
         case .unsupportedFileType(let type):
-            let format = type == .mp4 ? "MP4" : type.rawValue
+            let format = type == .mp4 ? "MP4" : type == .m4v ? "M4V" : type.rawValue
             return String(localized: "The streams in this video can't be written to \(format) without re-encoding. Try MOV instead.")
         case .failed:
             return String(localized: "The export failed.")
@@ -84,12 +84,14 @@ enum Exporter {
 
         var pairs: [(source: AVAssetTrack, target: AVMutableCompositionTrack, range: CMTimeRange)] = []
         for track in tracks {
-            let (transform, trackRange, isEnabled) = try await track.load(.preferredTransform, .timeRange, .isEnabled)
+            let (transform, volume, trackRange, isEnabled) = try await track.load(
+                .preferredTransform, .preferredVolume, .timeRange, .isEnabled)
             let (language, languageTag) = try await track.load(.languageCode, .extendedLanguageTag)
             guard let target = composition.addMutableTrack(withMediaType: track.mediaType,
                                                            preferredTrackID: kCMPersistentTrackID_Invalid)
             else { continue }
             target.preferredTransform = transform
+            target.preferredVolume = volume
             target.isEnabled = isEnabled
             if let language { target.languageCode = language }
             if let languageTag { target.extendedLanguageTag = languageTag }
@@ -186,6 +188,14 @@ enum Exporter {
         default:
             // A session cancelled around its start may end as `.failed`, not `.cancelled`.
             if session.status == .cancelled || Task.isCancelled { throw CancellationError() }
+            // `supportedFileTypes` doesn't depend on the streams, so they may still not fit. Only
+            // asked after a failure, so that a wrong answer can't block an export that works, and
+            // only for the matching error, so that others, such as a full disk, are still shown.
+            if fileType != .mov, (session.error as? AVError)?.code == .operationNotSupportedForAsset,
+               await !AVAssetExportSession.compatibility(ofExportPreset: AVAssetExportPresetPassthrough,
+                                                         with: asset, outputFileType: fileType) {
+                throw ExportError.unsupportedFileType(fileType)
+            }
             throw session.error ?? ExportError.failed
         }
     }

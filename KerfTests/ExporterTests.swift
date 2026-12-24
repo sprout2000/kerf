@@ -129,6 +129,46 @@ final class ExporterExportTests {
         #expect(try await dates.first?.load(.stringValue) == date)
     }
 
+    @Test func mergedExportKeepsTheAudioVolume() async throws {
+        let audio = folder.appendingPathComponent("audio.wav")
+        try TestVideo.writeSilence(to: audio)
+        let quiet = folder.appendingPathComponent("quiet.mov")
+        try await TestVideo.combine([(source, .video), (audio, .audio)], to: quiet) { i, track in
+            if i == 1 { track.preferredVolume = 0.25 }
+        }
+
+        let output = folder.appendingPathComponent("quiet-merged.mov")
+        try await Exporter.exportMerged(asset: AVURLAsset(url: quiet), ranges: [range(0, 0.3), range(0.5, 0.8)],
+                                        to: output, fileType: .mov) { _ in }
+        for url in [quiet, output] {
+            let track = try #require(try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).first)
+            #expect(try await track.load(.preferredVolume) == 0.25)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func proResInMP4IsReportedAsUnsupported(merged: Bool) async throws {
+        let proRes = try await TestVideo.make(seconds: 1, codec: .proRes422)
+        defer { try? FileManager.default.removeItem(at: proRes) }
+        let asset = AVURLAsset(url: proRes)
+        func export(_ name: String, _ type: AVFileType) async throws {
+            let output = folder.appendingPathComponent(name)
+            if merged {
+                try await Exporter.exportMerged(asset: asset, ranges: [range(0, 0.3), range(0.5, 0.8)],
+                                                to: output, fileType: type) { _ in }
+            } else {
+                try await Exporter.export(asset: asset, timeRange: range(0, 0.5), to: output, fileType: type) { _ in }
+            }
+        }
+        do {
+            try await export("prores.mp4", .mp4)
+            Issue.record("ProRes was written to MP4")
+        } catch ExportError.unsupportedFileType(let type) {
+            #expect(type == .mp4)
+        }
+        try await export("prores.mov", .mov)
+    }
+
     /// Timecode would be wrong after a gap, so it's only kept without one.
     @Test(arguments: [(1.0, true), (1.2, false)])
     func mergedExportKeepsTimecodeOnlyWithoutGaps(secondStart: Double, keepsTimecode: Bool) async throws {

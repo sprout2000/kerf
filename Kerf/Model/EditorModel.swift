@@ -39,7 +39,9 @@ final class EditorModel: ObservableObject {
     // MARK: Playback
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var isPlaying = false
-    private var isScrubbing = false
+    /// The latest seek, until it finishes. The player still reports older times meanwhile.
+    private var pendingSeek: (id: UUID, time: CMTime)?
+    private var itemObservation: NSKeyValueObservation?
 
     // MARK: Segments
     @Published var segments: [Segment] = []
@@ -72,7 +74,7 @@ final class EditorModel: ObservableObject {
         player.actionAtItemEnd = .pause
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
-                guard let self, !self.isScrubbing else { return }
+                guard let self, self.pendingSeek == nil else { return }
                 let seconds = time.seconds
                 if seconds.isFinite { self.currentTime = seconds }
             }
@@ -94,6 +96,10 @@ final class EditorModel: ObservableObject {
     var selectedSegment: Segment? { selectedIndex.map { segments[$0] } }
     func segment(_ id: Segment.ID) -> Segment? { segments.first { $0.id == id } }
     private var minimumSegmentLength: Double { 1.0 / max(frameRate, 1) }
+    /// Whether a segment would last at least one frame. Allows for rounding in frame times.
+    private func isLongEnough(from start: Double, to end: Double) -> Bool {
+        end - start >= minimumSegmentLength * 0.95
+    }
 
     // MARK: - Opening
 
@@ -164,12 +170,17 @@ final class EditorModel: ObservableObject {
             self.mediaSummary = summary
             self.keyframeTimes = []
             self.isScanningKeyframes = false
+            self.pendingSeek = nil
             self.currentTime = 0
             self.nextColorIndex = 0
             self.segments = []
             addSegment(start: 0, end: seconds)
 
-            player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+            let item = AVPlayerItem(asset: asset)
+            itemObservation = item.observe(\.status) { [weak self] _, _ in
+                Task { @MainActor in self?.finishEarlySeek() }
+            }
+            player.replaceCurrentItem(with: item)
 
             scanKeyframes(asset: asset, track: videoTrack)
         } catch {
@@ -277,7 +288,25 @@ final class EditorModel: ObservableObject {
 
     private func seek(to time: CMTime, seconds: Double) {
         currentTime = seconds
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        let id = UUID()
+        pendingSeek = (id, time)
+        // An item that isn't ready yet can't take a completion handler; see `finishEarlySeek`.
+        guard player.currentItem?.status == .readyToPlay else {
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+            return
+        }
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                // A newer seek interrupts this one, and is then the one to wait for.
+                if let self, self.pendingSeek?.id == id { self.pendingSeek = nil }
+            }
+        }
+    }
+
+    /// Repeats a seek made before the item was ready, to learn when it finishes.
+    private func finishEarlySeek() {
+        guard let pendingSeek, player.currentItem?.status == .readyToPlay else { return }
+        seek(to: pendingSeek.time, seconds: currentTime)
     }
 
     func seek(by delta: Double) {
@@ -286,13 +315,8 @@ final class EditorModel: ObservableObject {
     }
 
     func scrub(to time: Double) {
-        isScrubbing = true
         player.pause()
         seek(to: time)
-    }
-
-    func endScrub() {
-        isScrubbing = false
     }
 
     func stepFrame(_ count: Int) {
@@ -334,8 +358,8 @@ final class EditorModel: ObservableObject {
     func addSegment() {
         guard hasVideo else { return }
         let start = currentTime
-        guard start < duration - minimumSegmentLength else { beep(); return }
-        let nextStart = segments.map(\.start).filter { $0 > start + minimumSegmentLength }.min()
+        guard isLongEnough(from: start, to: duration) else { beep(); return }
+        let nextStart = segments.map(\.start).filter { isLongEnough(from: start, to: $0) }.min()
         addSegment(start: start, end: nextStart ?? duration)
     }
 
@@ -343,7 +367,7 @@ final class EditorModel: ObservableObject {
         guard hasVideo else { return }
         guard let i = selectedIndex else { addSegment(); return }
         let t = currentTime
-        guard t < segments[i].end - minimumSegmentLength else { beep(); return }
+        guard isLongEnough(from: t, to: segments[i].end) else { beep(); return }
         segments[i].start = t
         sortSegments()
     }
@@ -352,7 +376,7 @@ final class EditorModel: ObservableObject {
         guard hasVideo else { return }
         guard let i = selectedIndex else { beep(); return }
         let t = currentTime
-        guard t > segments[i].start + minimumSegmentLength else { beep(); return }
+        guard isLongEnough(from: segments[i].start, to: t) else { beep(); return }
         segments[i].end = t
     }
 
@@ -360,7 +384,7 @@ final class EditorModel: ObservableObject {
         guard let i = selectedIndex else { beep(); return }
         let t = currentTime
         let original = segments[i]
-        guard t > original.start + minimumSegmentLength, t < original.end - minimumSegmentLength else {
+        guard isLongEnough(from: original.start, to: t), isLongEnough(from: t, to: original.end) else {
             beep(); return
         }
         segments[i].end = t
@@ -390,11 +414,15 @@ final class EditorModel: ObservableObject {
 
     func moveEdge(of id: Segment.ID, start: Double? = nil, end: Double? = nil) {
         guard let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        // A segment may already be slightly under the minimum; see `isLongEnough`. Its edges
+        // then stay put, instead of being pushed out, maybe past the ends of the video.
         if let start {
-            segments[i].start = min(max(0, start), segments[i].end - minimumSegmentLength)
+            let latest = max(segments[i].start, segments[i].end - minimumSegmentLength)
+            segments[i].start = min(max(0, start), latest)
         }
         if let end {
-            segments[i].end = max(min(duration, end), segments[i].start + minimumSegmentLength)
+            let earliest = min(segments[i].end, segments[i].start + minimumSegmentLength)
+            segments[i].end = max(min(duration, end), earliest)
         }
     }
 
@@ -408,30 +436,35 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Keyboard
 
-    /// Returns true when the key was consumed.
+    /// Returns true when the key was consumed. Holding a key down repeats only navigation:
+    /// edits can't be undone.
     func handleKey(_ event: NSEvent) -> Bool {
         guard hasVideo, !isExporting else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if mods.contains(.command) || mods.contains(.control) || mods.contains(.option) { return false }
         let shift = mods.contains(.shift)
+        func once(_ action: () -> Void) -> Bool {
+            if !event.isARepeat { action() }
+            return true
+        }
 
         switch event.keyCode {
-        case 49: togglePlay(); return true                               // Space
+        case 49: return once(togglePlay)                                 // Space
         case 123: shift ? seek(by: -1) : stepFrame(-1); return true       // ←
         case 124: shift ? seek(by: 1) : stepFrame(1); return true         // →
         case 126: jumpToKeyframe(forward: false); return true             // ↑
         case 125: jumpToKeyframe(forward: true); return true              // ↓
         case 115: seek(to: 0); return true                                // Home
         case 119: seek(to: duration); return true                         // End
-        case 51, 117: deleteSelectedSegment(); return true                // Delete, Forward Delete
+        case 51, 117: return once(deleteSelectedSegment)                  // Delete, Forward Delete
         default: break
         }
 
         switch event.charactersIgnoringModifiers?.lowercased() {
-        case "i": setStart(); return true
-        case "o": setEnd(); return true
-        case "n", "+": addSegment(); return true
-        case "s": splitSelectedSegment(); return true
+        case "i": return once(setStart)
+        case "o": return once(setEnd)
+        case "n", "+": return once { addSegment() }
+        case "s": return once(splitSelectedSegment)
         case "[": jumpToSelectedEdge(start: true); return true
         case "]": jumpToSelectedEdge(start: false); return true
         default: return false
@@ -482,14 +515,22 @@ final class EditorModel: ObservableObject {
     /// The ranges to join for a merged export of `segments`, which must be sorted by start.
     ///
     /// A keyframe cut can move a start back into the previous range. Those ranges are joined so
-    /// that nothing plays twice. Segments the user made overlap still play in full, one by one.
+    /// that nothing plays twice. If other ranges come in between, they can't be joined, and the
+    /// later one starts where marked instead. Segments the user made overlap still play in full,
+    /// one by one.
     func mergeRanges(for segments: [Segment], cutMode: CutMode) -> [CMTimeRange] {
+        guard cutMode == .keyframe else { return segments.map { exportRange(for: $0, cutMode: cutMode) } }
         var ranges: [CMTimeRange] = []
         for (i, segment) in segments.enumerated() {
-            let range = exportRange(for: segment, cutMode: cutMode)
-            if cutMode == .keyframe, let last = ranges.last, range.start <= last.end,
-               mediaTime(segments[i - 1].end) <= mediaTime(segment.start) {
-                ranges[ranges.count - 1] = last.union(range)
+            let range = exportRange(for: segment, cutMode: .keyframe)
+            let markedStart = mediaTime(segment.start)
+            // Ends of the earlier segments that don't overlap this one as marked.
+            let earlierEnds = segments[..<i].map { mediaTime($0.end) }.filter { $0 <= markedStart }
+            if let last = ranges.last, range.start <= last.end, mediaTime(segments[i - 1].end) <= markedStart {
+                // Keep the start: moving it back could repeat a range before the last one.
+                ranges[ranges.count - 1] = CMTimeRange(start: last.start, end: range.end)
+            } else if earlierEnds.contains(where: { $0 > range.start }) {
+                ranges.append(exportRange(for: segment, cutMode: .precise))
             } else {
                 ranges.append(range)
             }
