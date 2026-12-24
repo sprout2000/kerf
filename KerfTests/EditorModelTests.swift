@@ -1239,11 +1239,10 @@ final class EditorModelTests {
             try? FileManager.default.removeItem(at: folder)
             try? FileManager.default.removeItem(at: other)
         }
-        let source = try #require(model.url)
         #expect(model.exportFolder == source.deletingLastPathComponent())
 
         model.chosenExportFolder = folder
-        model.isExportSheetPresented = true
+        model.presentExportSheet()
         startExport(of: model, to: try #require(model.exportFolder))
         try await wait(for: "export") { !model.isExporting }
         #expect(model.exportFolder == folder)

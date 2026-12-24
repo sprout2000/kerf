@@ -266,15 +266,14 @@ final class ExporterExportTests {
         #expect(recorder.last == nil)
     }
 
-    /// The message must not name the file, which was never there.
     @Test func aMissingFolderIsNamed() async throws {
         let missing = folder.appendingPathComponent("Renamed")
         do {
             try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil,
                                       to: missing.appendingPathComponent("holiday.mov"), fileType: .mov) { _ in }
             Issue.record("The export succeeded")
-        } catch let error as ExportError {
-            #expect(error.localizedDescription == ExportError.folderNotFound("Renamed").localizedDescription)
+        } catch ExportError.folderNotFound(let name) {
+            #expect(name == "Renamed")
         }
         #expect(!FileManager.default.fileExists(atPath: missing.path))
     }

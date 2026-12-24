@@ -87,9 +87,8 @@ final class EditorModel: ObservableObject {
 
     // MARK: UI state
     @Published var isExportSheetPresented = false
-    /// Where to save exports of this video, if the user chose a folder.
+    /// Kept until another video is loaded. Without one, exports go next to the video.
     @Published var chosenExportFolder: URL?
-    /// Next to the video unless the user chose another folder.
     var exportFolder: URL? { chosenExportFolder ?? url?.deletingLastPathComponent() }
     @Published private(set) var errorMessage: String?
     /// Files saved before an export failed, offered along with `errorMessage`.
