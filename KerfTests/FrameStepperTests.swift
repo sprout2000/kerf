@@ -128,15 +128,21 @@ final class FrameStepperTests {
                                         to: output, fileType: .mov) { _ in }
         try await expectSteppingVisitsEveryFrame(of: output)
     }
+}
+
+/// Edits that a recorded video doesn't have, put together from a 30 fps video of two seconds.
+@MainActor
+final class FrameStepperEditTests {
+    let video: URL
+
+    init() async throws { video = try await TestVideo.make(seconds: 2) }
+    deinit { try? FileManager.default.removeItem(at: video) }
 
     private func seconds(_ value: Double) -> CMTime { CMTime(seconds: value, preferredTimescale: 600) }
 
-    /// Runs `body` with a stepper for a 30 fps video of two seconds, put together with these edits.
     private func withStepper(edits: [(source: CMTimeRange, target: CMTimeRange)], duration: CMTime,
                              timescale: CMTimeScale = 90_000,
                              _ body: (FrameStepper) throws -> Void) async throws {
-        let video = try await TestVideo.make(seconds: 2)
-        defer { try? FileManager.default.removeItem(at: video) }
         let asset = AVURLAsset(url: video)
         let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
         let segments = edits.map {
@@ -157,14 +163,12 @@ final class FrameStepperTests {
                      (source: range(1, 1.5), target: range(2, 2.5))]
         let stops = (0...30).map { Double($0) / 30 } + (0...15).map { 2 + Double($0) / 30 }
         try await withStepper(edits: edits, duration: seconds(2.5)) { stepper in
-            var forward = [CMTime.zero]
-            for _ in stops.dropFirst() { forward.append(stepper.time(from: forward[forward.count - 1], by: 1)) }
-            var backward = [seconds(2.5)]
-            for _ in stops.dropFirst() { backward.append(stepper.time(from: backward[backward.count - 1], by: -1)) }
-            #expect(zip(forward, stops).allSatisfy { isApproximately($0.seconds, $1, tolerance: 0.0001) },
-                    "\(forward.map(\.seconds))")
-            #expect(zip(backward.reversed(), stops).allSatisfy { isApproximately($0.seconds, $1, tolerance: 0.0001) },
-                    "\(backward.reversed().map(\.seconds))")
+            let forward = stops.indices.map { stepper.time(from: .zero, by: $0).seconds }
+            let backward = stops.indices.reversed().map { stepper.time(from: seconds(2.5), by: -$0).seconds }
+            for walk in [forward, backward] {
+                #expect(zip(walk, stops).allSatisfy { isApproximately($0, $1, tolerance: 0.0001) },
+                        "\(walk), expected \(stops)")
+            }
             #expect(isApproximately(stepper.frameDuration(at: seconds(1.5)).seconds, 1, tolerance: 0.0001))
         }
         // Audio goes on after the freeze frame.
@@ -180,8 +184,8 @@ final class FrameStepperTests {
         let edit = CMTimeRange(start: .zero, end: end)
         try await withStepper(edits: [(edit, edit)], duration: seconds(2), timescale: 76_800) { stepper in
             // As `EditorModel.mediaTime` rounds it: down for one of them, up for the other.
-            let rounded = CMTime(value: CMTimeValue((end.seconds * 76_800).rounded()), timescale: 76_800)
-            let lastFrame = ((end.seconds - 0.0001) * 30).rounded(.down) / 30
+            let rounded = CMTimeConvertScale(end, timescale: 76_800, method: .roundHalfAwayFromZero)
+            let lastFrame = (end.seconds * 30).rounded(.down) / 30
             #expect(isApproximately(stepper.time(from: rounded, by: -1).seconds, lastFrame, tolerance: 0.0001))
             // Further on, there are no frames to step to.
             #expect(isApproximately(stepper.time(from: end + seconds(0.5), by: -1).seconds,
