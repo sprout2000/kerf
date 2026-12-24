@@ -1,6 +1,5 @@
 import AVFoundation
 import Foundation
-import os
 import Testing
 @testable import Kerf
 
@@ -74,6 +73,40 @@ struct ExporterUniqueURLTests {
 }
 
 /// End-to-end tests that write a real video and export it without re-encoding.
+struct ExporterWorkFolderTests {
+    /// Otherwise the finished file would be copied across volumes, without a way to cancel.
+    @Test func theWorkFolderIsOnTheVolumeBehindASymbolicLink() throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let volume = folder.appendingPathComponent("volume")
+        func hdiutil(_ arguments: String...) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+            process.arguments = arguments
+            process.standardOutput = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0)
+        }
+        defer {
+            try? hdiutil("detach", volume.path, "-force")
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let image = folder.appendingPathComponent("image.dmg")
+        try hdiutil("create", "-size", "10m", "-fs", "HFS+", "-volname", "KerfTest", image.path)
+        try hdiutil("attach", image.path, "-nobrowse", "-mountpoint", volume.path)
+        let link = folder.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: volume)
+
+        func device(_ url: URL) throws -> Int? {
+            try FileManager.default.attributesOfItem(atPath: url.path)[.systemNumber] as? Int
+        }
+        let workFolder = try Exporter.makeWorkFolder(for: link.appendingPathComponent("a.mov"))
+        defer { try? FileManager.default.removeItem(at: workFolder) }
+        #expect(try device(workFolder) == device(volume))
+        #expect(try device(workFolder) != device(folder))
+    }
+}
+
 final class ExporterExportTests {
     let source: URL
     let folder: URL
@@ -93,7 +126,8 @@ final class ExporterExportTests {
         try await Exporter.export(asset: AVURLAsset(url: source), timeRange: range(0.5, 1.5),
                                   to: output, fileType: .mov) { _ in }
 
-        #expect(FileManager.default.fileExists(atPath: output.path))
+        // Nothing else is left behind either.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["single.mov"])
         #expect(isApproximately(try await TestVideo.duration(of: output), 1.0, tolerance: 0.1))
         #expect(try await TestVideo.videoCodec(of: output) == kCMVideoCodecType_H264)
     }
@@ -210,23 +244,17 @@ final class ExporterExportTests {
     }
 
     @Test func aReadOnlyFolderFailsBeforeExporting() async throws {
-        let folder = try TestVideo.makeTemporaryFolder()
-        let source = try await TestVideo.make(seconds: 1)
         func setPermissions(_ mode: Int) throws {
             try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
         }
-        defer {
-            try? setPermissions(0o700)
-            try? FileManager.default.removeItem(at: folder)
-            try? FileManager.default.removeItem(at: source)
-        }
         try setPermissions(0o500)
+        defer { try? setPermissions(0o700) }
 
-        let reports = OSAllocatedUnfairLock(initialState: 0)
+        let recorder = ProgressRecorder()
         do {
             try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil,
-                                      to: folder.appendingPathComponent("holiday.mov"), fileType: .mov) { _ in
-                reports.withLock { $0 += 1 }
+                                      to: folder.appendingPathComponent("holiday.mov"), fileType: .mov) {
+                recorder.record($0)
             }
             Issue.record("The export succeeded")
         } catch let error as CocoaError {
@@ -234,51 +262,7 @@ final class ExporterExportTests {
             #expect(error.localizedDescription.contains("holiday.mov"))
         }
         // Progress is reported as soon as a session starts.
-        #expect(reports.withLock { $0 } == 0)
-    }
-
-    @Test func exportsLeaveNothingElseInTheFolder() async throws {
-        let folder = try TestVideo.makeTemporaryFolder()
-        let source = try await TestVideo.make(seconds: 1)
-        defer {
-            try? FileManager.default.removeItem(at: folder)
-            try? FileManager.default.removeItem(at: source)
-        }
-        try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil,
-                                  to: folder.appendingPathComponent("a.mov"), fileType: .mov) { _ in }
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["a.mov"])
-    }
-
-    /// Otherwise the finished file would be copied across volumes, without a way to cancel.
-    @Test func theWorkFolderIsOnTheVolumeBehindASymbolicLink() throws {
-        let folder = try TestVideo.makeTemporaryFolder()
-        let volume = folder.appendingPathComponent("volume")
-        func hdiutil(_ arguments: String...) throws {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-            process.arguments = arguments
-            process.standardOutput = FileHandle.nullDevice
-            try process.run()
-            process.waitUntilExit()
-            try #require(process.terminationStatus == 0)
-        }
-        defer {
-            try? hdiutil("detach", volume.path, "-force")
-            try? FileManager.default.removeItem(at: folder)
-        }
-        let image = folder.appendingPathComponent("image.dmg")
-        try hdiutil("create", "-size", "10m", "-fs", "HFS+", "-volname", "KerfTest", image.path)
-        try hdiutil("attach", image.path, "-nobrowse", "-mountpoint", volume.path)
-        let link = folder.appendingPathComponent("link")
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: volume)
-
-        func device(_ url: URL) throws -> Int? {
-            try FileManager.default.attributesOfItem(atPath: url.path)[.systemNumber] as? Int
-        }
-        let workFolder = try Exporter.makeWorkFolder(for: link.appendingPathComponent("a.mov"))
-        defer { try? FileManager.default.removeItem(at: workFolder) }
-        #expect(try device(workFolder) == device(volume))
-        #expect(try device(workFolder) != device(folder))
+        #expect(recorder.last == nil)
     }
 
     @Test func exportInAnAlreadyCancelledTaskThrowsCancellation() async throws {
