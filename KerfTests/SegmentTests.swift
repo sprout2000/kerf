@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Kerf
 
@@ -21,6 +22,14 @@ struct TimeFormatTests {
     @Test func showsPlaceholderForNonFiniteValues() {
         #expect(TimeFormat.string(.nan) == "--:--:--.---")
         #expect(TimeFormat.string(.infinity) == "--:--:--.---")
+    }
+
+    @Test func spokenTimesUseWords() {
+        let english = Locale(identifier: "en_US")
+        #expect(TimeFormat.spoken(0, locale: english) == "0 seconds")
+        #expect(TimeFormat.spoken(3725.256, locale: english) == "1 hour, 2 minutes, 5.26 seconds")
+        #expect(TimeFormat.spoken(59.999, locale: english) == "1 minute")
+        #expect(TimeFormat.spoken(.nan, locale: english) == "")
     }
 
     @Test func fileStampHasNoColons() {

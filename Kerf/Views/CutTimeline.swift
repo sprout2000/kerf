@@ -127,9 +127,56 @@ struct CutTimeline: View {
             .onChange(of: drag == nil) { _, ended in
                 if ended { finishDrag() }
             }
+            .accessibilityLabel("Timeline")
+            .accessibilityChildren { accessibilityElements(in: geo.size) }
         }
         .frame(height: 66)
         .help("Click or drag to seek. Drag the handles of the selected segment to trim it.")
+    }
+
+    /// Stands in for the drawing, which VoiceOver can't see into. Never shown.
+    private func accessibilityElements(in size: CGSize) -> some View {
+        ZStack(alignment: .topLeading) {
+            if model.duration > 0 {
+                // On the ruler, so it doesn't overlap the segments.
+                Slider(value: Binding(get: { model.currentTime }, set: { model.scrub(to: $0) }),
+                       in: 0...model.duration)
+                    .frame(width: size.width, height: Self.bandTop)
+                    .accessibilityLabel("Playhead")
+                    .accessibilityValue(TimeFormat.spoken(model.currentTime))
+                    // The slider's own steps are a tenth of the video.
+                    .accessibilityAdjustableAction { direction in
+                        switch direction {
+                        case .increment: model.seek(by: 1)
+                        case .decrement: model.seek(by: -1)
+                        @unknown default: break
+                        }
+                    }
+                ForEach(Array(model.segments.enumerated()), id: \.element.id) { index, segment in
+                    let startX = position(of: segment.start, width: size.width)
+                    let endX = position(of: segment.end, width: size.width)
+                    Button { model.selectSegment(segment.id, seek: true) } label: {
+                        Rectangle()
+                            .frame(width: max(Self.minimumClickWidth, endX - startX),
+                                   height: size.height - Self.bandTop)
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: startX, y: Self.bandTop)
+                    .accessibilityLabel("Segment \(index + 1)")
+                    .accessibilityValue(Self.spokenRange(of: segment))
+                    .accessibilityAddTraits(segment.id == model.selectedSegmentID ? .isSelected : [])
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    private static func spokenRange(of segment: Segment) -> Text {
+        let start = TimeFormat.spoken(segment.start)
+        let end = TimeFormat.spoken(segment.end)
+        return segment.isEnabled
+            ? Text("\(start) to \(end)", comment: "VoiceOver value of a segment: its start and end time, such as “5 seconds to 1 minute, 2 seconds”.")
+            : Text("\(start) to \(end), excluded from export", comment: "VoiceOver value of a segment that won't be exported: its start and end time.")
     }
 
     /// Goes past the ends of the video, so that an edge grabbed off-centre can still reach them.

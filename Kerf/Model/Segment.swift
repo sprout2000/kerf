@@ -29,6 +29,15 @@ enum TimeFormat {
         return String(format: "%02d:%02d:%02d.%03d", h, m, s, ms)
     }
 
+    /// For VoiceOver, in the user's language: `1 minute, 5.25 seconds`
+    static func spoken(_ seconds: Double, locale: Locale = .current) -> String {
+        guard seconds.isFinite else { return "" }
+        return Duration.seconds(max(0, seconds)).formatted(
+            .units(allowed: [.hours, .minutes, .seconds], width: .wide,
+                   fractionalPart: .init(lengthLimits: 0...2))
+            .locale(locale))
+    }
+
     /// File-name friendly variant: `HH.MM.SS.mmm`
     static func fileStamp(_ seconds: Double) -> String {
         string(seconds).replacingOccurrences(of: ":", with: ".")
