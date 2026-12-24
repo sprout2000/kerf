@@ -35,8 +35,7 @@ struct FrameStepper {
     func frameStart(at time: CMTime) -> CMTime? {
         let shown = time + tolerance
         guard let edit = edits.last(where: { $0.target.containsTime(shown) }) else { return nil }
-        let mediaTime = CMTimeMapTimeFromRangeToRange(shown, fromRange: edit.target, toRange: edit.source)
-        guard let cursor = track.makeSampleCursor(presentationTimeStamp: mediaTime) else { return nil }
+        guard let cursor = cursor(at: shown, in: edit) else { return nil }
         let start = timelineTime(cursor.presentationTimeStamp, in: edit)
         return CMTimeAbsoluteValue(start - time) <= tolerance ? start : nil
     }
@@ -68,15 +67,12 @@ struct FrameStepper {
     }
 
     private func next(after time: CMTime) -> CMTime {
-        let time = time + tolerance
-        guard let edit = edits.last(where: { $0.target.containsTime(time) }) else {
-            let nextStart = edits.map(\.target.start).first { $0 > time } ?? duration
-            return min(time - tolerance + typicalFrame, nextStart)
+        let shown = time + tolerance
+        guard let edit = edits.last(where: { $0.target.containsTime(shown) }) else {
+            let nextStart = edits.map(\.target.start).first { $0 > shown } ?? duration
+            return min(time + typicalFrame, nextStart)
         }
-        let mediaTime = CMTimeMapTimeFromRangeToRange(time, fromRange: edit.target, toRange: edit.source)
-        guard let cursor = track.makeSampleCursor(presentationTimeStamp: mediaTime) else {
-            return time - tolerance + typicalFrame
-        }
+        guard let cursor = cursor(at: shown, in: edit) else { return time + typicalFrame }
         guard cursor.stepInPresentationOrder(byCount: 1) == 1,
               cursor.presentationTimeStamp < edit.source.end
         else { return edit.target.end }
@@ -84,34 +80,42 @@ struct FrameStepper {
     }
 
     private func previous(before time: CMTime) -> CMTime {
-        var time = time + tolerance
-        if let edit = edits.last(where: { $0.target.containsTime(time) }) {
-            let mediaTime = CMTimeMapTimeFromRangeToRange(time, fromRange: edit.target, toRange: edit.source)
-            guard let cursor = track.makeSampleCursor(presentationTimeStamp: mediaTime) else {
-                return time - tolerance - typicalFrame
-            }
+        var time = time
+        let shown = time + tolerance
+        if let edit = edits.last(where: { $0.target.containsTime(shown) }) {
+            guard let cursor = cursor(at: shown, in: edit) else { return time - typicalFrame }
             if cursor.presentationTimeStamp > edit.source.start,
                cursor.stepInPresentationOrder(byCount: -1) == -1 {
                 return timelineTime(cursor.presentationTimeStamp, in: edit)
             }
             // Already on the first frame of this edit.
-            time = edit.target.start + tolerance
+            time = edit.target.start
         }
-        guard let edit = edits.last(where: { $0.target.end <= time }) else { return .zero }
+        guard let edit = edits.last(where: { $0.target.end <= time + tolerance }) else { return .zero }
         // No frames between that edit and this time.
         if time - edit.target.end > tolerance {
-            return max(time - tolerance - typicalFrame, edit.target.end)
+            return max(time - typicalFrame, edit.target.end)
         }
-        return lastFrame(of: edit) ?? time - tolerance - typicalFrame
+        return lastFrame(of: edit) ?? time - typicalFrame
     }
 
     private func lastFrame(of edit: CMTimeMapping) -> CMTime? {
-        track.makeSampleCursor(presentationTimeStamp: edit.source.end - tolerance)
+        track.makeSampleCursor(presentationTimeStamp: max(edit.source.end - tolerance, edit.source.start))
             .map { timelineTime($0.presentationTimeStamp, in: edit) }
+    }
+
+    /// A cursor on the sample shown at `time`. A freeze frame shows the same one all along: its
+    /// source has no length, which can't be mapped to or from.
+    private func cursor(at time: CMTime, in edit: CMTimeMapping) -> AVSampleCursor? {
+        let mediaTime = edit.source.duration > .zero
+            ? CMTimeMapTimeFromRangeToRange(time, fromRange: edit.target, toRange: edit.source)
+            : edit.source.start
+        return track.makeSampleCursor(presentationTimeStamp: mediaTime)
     }
 
     /// An edit may start in the middle of a frame, which is then shown from the edit's start.
     private func timelineTime(_ mediaTime: CMTime, in edit: CMTimeMapping) -> CMTime {
+        guard edit.source.duration > .zero else { return edit.target.start }
         let time = CMTimeMapTimeFromRangeToRange(max(mediaTime, edit.source.start),
                                                  fromRange: edit.source, toRange: edit.target)
         return undoingRounding(of: time, in: edit)
