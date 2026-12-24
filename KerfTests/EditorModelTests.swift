@@ -383,6 +383,22 @@ final class EditorModelTests {
         model.player.pause()
     }
 
+    /// Holding Home or End asks for the same time again and again.
+    @Test func repeatingASeekDuringPlaybackDoesNotRestartIt() async throws {
+        try await waitForPlayer()
+        model.togglePlay()
+        try await wait(for: "playback") { model.isPlaying && model.currentTime >= 0.1 }
+        var jumps = 0
+        let observation = NotificationCenter.default
+            .publisher(for: AVPlayerItem.timeJumpedNotification, object: model.player.currentItem)
+            .sink { _ in jumps += 1 }
+        defer { observation.cancel() }
+        for _ in 0..<5 { model.seek(to: 1) }
+        try await wait(for: "playback after the seek") { model.currentTime >= 1.1 }
+        model.player.pause()
+        #expect(jumps == 1)
+    }
+
     enum Navigation: CaseIterable { case frame, second, keyframe }
 
     @Test(arguments: Navigation.allCases)
