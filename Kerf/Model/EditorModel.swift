@@ -68,6 +68,9 @@ final class EditorModel: ObservableObject {
     var beep: () -> Void = { NSSound.beep() }
     /// Tests replace it to make the scan fail.
     var scanForKeyframes: (AVAsset, AVAssetTrack) async throws -> [CMTime] = KeyframeScanner.scan
+    /// Tests replace it to act like a folder that doesn't respond.
+    var findUniqueURL: (_ folder: URL, _ baseName: String, _ suffix: String, _ ext: String) -> URL
+        = Exporter.uniqueURL(in:baseName:suffix:ext:)
 
     // MARK: UI state
     @Published var isExportSheetPresented = false
@@ -689,6 +692,12 @@ final class EditorModel: ObservableObject {
             ? mergeRanges(for: selected, cutMode: options.cutMode)
             : selected.map { exportRange(for: $0, cutMode: options.cutMode) }
 
+        let findUniqueURL = findUniqueURL
+        /// Not on the main thread: if the folder's volume doesn't respond, this waits for it.
+        func uniqueURL(suffix: String) async throws -> URL {
+            try await BlockingRead.run { _ in findUniqueURL(options.folder, baseName, suffix, ext) }
+        }
+
         loadGeneration += 1
         isExporting = true
         exportProgress = 0
@@ -701,7 +710,7 @@ final class EditorModel: ObservableObject {
                     for (i, range) in ranges.enumerated() {
                         exportStatus = String(localized: "Exporting segment \(i + 1) of \(ranges.count)…")
                         let stamp = "-\(TimeFormat.fileStamp(selected[i].start))-\(TimeFormat.fileStamp(selected[i].end))"
-                        let output = Exporter.uniqueURL(in: options.folder, baseName: baseName, suffix: stamp, ext: ext)
+                        let output = try await uniqueURL(suffix: stamp)
                         let count = Double(ranges.count)
                         let saved = try await Exporter.export(asset: asset, timeRange: range, to: output, fileType: fileType) { p in
                             Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
@@ -712,7 +721,7 @@ final class EditorModel: ObservableObject {
                     exportStatus = selected.count == 1
                         ? String(localized: "Exporting…")
                         : String(localized: "Merging \(selected.count) segments…")
-                    let output = Exporter.uniqueURL(in: options.folder, baseName: baseName, suffix: "-cut", ext: ext)
+                    let output = try await uniqueURL(suffix: "-cut")
                     let saved = try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: fileType) { p in
                         Task { @MainActor in self.exportProgress = p }
                     }
