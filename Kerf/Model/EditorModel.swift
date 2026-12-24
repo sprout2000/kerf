@@ -733,7 +733,7 @@ final class EditorModel: ObservableObject {
     /// What a merged export joins, and how that differs from what was marked.
     struct Merge {
         var ranges: [CMTimeRange]
-        /// How much between the segments stays in the file, in seconds.
+        /// How much between the segments still plays, in seconds.
         var keptBetweenSegments: Double = 0
         /// A keyframe cut starts some segments where marked, as moving them back would repeat frames.
         var startsSomeWhereMarked = false
@@ -764,6 +764,7 @@ final class EditorModel: ObservableObject {
                 ranges.append(exportRange(for: segment, cutMode: .precise))
                 startsSomeWhereMarked = true
             } else {
+                if !ranges.isEmpty { kept += (markedStart - range.start).seconds }
                 ranges.append(range)
             }
         }

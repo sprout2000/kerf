@@ -481,42 +481,42 @@
         }
       }
     },
-    "A keyframe cut can't leave out everything between the segments: %@ in total will stay in the file. A precise cut leaves it out." : {
+    "A keyframe cut can't leave out everything between the segments: %@ in total will still play. A precise cut hides it." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ein Schnitt am Schlüsselbild kann nicht alles zwischen den Segmenten weglassen. In der Datei verbleiben insgesamt: %@. Ein genauer Schnitt lässt es weg."
+            "value" : "Ein Schnitt am Schlüsselbild kann nicht alles zwischen den Segmenten weglassen. Weiterhin abgespielt werden insgesamt: %@. Ein genauer Schnitt blendet das aus."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Un corte en fotograma clave no puede eliminar todo lo que hay entre los segmentos. Total que quedará en el archivo: %@. Un corte preciso lo elimina."
+            "value" : "Un corte en fotograma clave no puede eliminar todo lo que hay entre los segmentos. Total que se seguirá reproduciendo: %@. Un corte preciso lo oculta."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Une coupe sur image clé ne peut pas retirer tout ce qui se trouve entre les segments. Durée totale conservée dans le fichier : %@. Une coupe précise la retire."
+            "value" : "Une coupe sur image clé ne peut pas retirer tout ce qui se trouve entre les segments. Durée totale qui sera quand même lue : %@. Une coupe précise la masque."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "キーフレームカットでは、セグメントの間をすべて取り除くことはできません。合計%@がファイルに残ります。正確なカットなら残りません。"
+            "value" : "キーフレームカットでは、セグメントの間をすべて取り除くことはできません。合計%@がそのまま再生されます。正確なカットなら表示されません。"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Um corte no quadro-chave não consegue remover tudo o que está entre os segmentos. Total que ficará no arquivo: %@. Um corte preciso remove essa parte."
+            "value" : "Um corte no quadro-chave não consegue remover tudo o que está entre os segmentos. Total que ainda será reproduzido: %@. Um corte preciso oculta essa parte."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "关键帧剪切无法去除片段之间的全部内容，文件中总共会保留%@。精确剪切则不会保留。"
+            "value" : "关键帧剪切无法去除片段之间的全部内容，总共仍会播放%@。精确剪切则会将其隐藏。"
           }
         }
       }

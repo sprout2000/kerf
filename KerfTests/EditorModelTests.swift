@@ -779,7 +779,8 @@ final class EditorModelTests {
         #expect(model.merge(segments, cutMode: .precise).ranges.count == 2)
     }
 
-    /// Nothing between two segments can be left out without a keyframe to start the second from.
+    /// The second of two segments can only start from a keyframe. What lies between that and its
+    /// marked start plays too, or everything between the two if there's no keyframe there.
     @Test func partsThatAMergeKeepsAreNoticed() async throws {
         try await waitForKeyframes()
         try #require(model.keyframes.count >= 3)
@@ -792,10 +793,13 @@ final class EditorModelTests {
         #expect(!merge.startsSomeWhereMarked)
         #expect(model.merge(segments, cutMode: .precise).keptBetweenSegments == 0)
 
-        // The second one starts from a keyframe between the two.
+        // The second one starts from a keyframe between the two, so only what follows that plays.
         let separate = [Segment(start: 0, end: keyframe - 0.2, colorIndex: 0),
                         Segment(start: keyframe + 0.1, end: model.duration, colorIndex: 1)]
-        #expect(model.merge(separate, cutMode: .keyframe).keptBetweenSegments == 0)
+        #expect(model.merge(separate, cutMode: .keyframe).ranges.count == 2)
+        #expect(isApproximately(model.merge(separate, cutMode: .keyframe).keptBetweenSegments, 0.1, tolerance: 0.001))
+        // What plays before the first one isn't between segments.
+        #expect(model.merge([separate[1]], cutMode: .keyframe).keptBetweenSegments == 0)
         #expect(!model.merge(separate, cutMode: .keyframe).startsSomeWhereMarked)
     }
 
