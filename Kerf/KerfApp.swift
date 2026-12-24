@@ -58,9 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let workFolders = WorkFolders()
-        let leftovers = workFolders.leftovers()
-        // Their volumes may not respond.
-        DispatchQueue(label: "WorkFolders", qos: .utility).async { leftovers.forEach(workFolders.remove) }
+        for folder in workFolders.leftovers() {
+            // Its volume may not respond.
+            DispatchQueue(label: "WorkFolders", qos: .utility).async { workFolders.removeLeftover(folder) }
+        }
 
         // Single-key shortcuts (Space, I, O, arrows …) are handled here so that
         // they work no matter which view currently has focus.

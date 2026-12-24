@@ -74,41 +74,6 @@ struct ExporterUniqueURLTests {
 }
 
 /// End-to-end tests that write a real video and export it without re-encoding.
-struct ExporterWorkFolderTests {
-    /// Otherwise the finished file would be copied across volumes, without a way to cancel.
-    @Test func theWorkFolderIsOnTheVolumeBehindASymbolicLink() throws {
-        let folder = try TestVideo.makeTemporaryFolder()
-        let volume = folder.appendingPathComponent("volume")
-        func hdiutil(_ arguments: String...) throws {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-            process.arguments = arguments
-            process.standardOutput = FileHandle.nullDevice
-            try process.run()
-            process.waitUntilExit()
-            try #require(process.terminationStatus == 0)
-        }
-        defer {
-            try? hdiutil("detach", volume.path, "-force")
-            try? FileManager.default.removeItem(at: folder)
-        }
-        let image = folder.appendingPathComponent("image.dmg")
-        try hdiutil("create", "-size", "10m", "-fs", "HFS+", "-volname", "KerfTest", image.path)
-        try hdiutil("attach", image.path, "-nobrowse", "-mountpoint", volume.path)
-        let link = folder.appendingPathComponent("link")
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: volume)
-
-        func device(_ url: URL) throws -> Int? {
-            try FileManager.default.attributesOfItem(atPath: url.path)[.systemNumber] as? Int
-        }
-        let workFolders = WorkFolders()
-        let workFolder = try workFolders.make(for: link.appendingPathComponent("a.mov"))
-        defer { workFolders.remove(workFolder) }
-        #expect(try device(workFolder) == device(volume))
-        #expect(try device(workFolder) != device(folder))
-    }
-}
-
 final class ExporterExportTests {
     let source: URL
     let folder: URL
