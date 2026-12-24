@@ -16,6 +16,7 @@ final class EditorModelTests {
     init() async throws {
         source = try await TestVideo.make(seconds: 2, keyframeInterval: 15)
         model.beep = { [unowned self] in self.beepCount += 1 }
+        model.confirmDiscardingSegments = { _ in true }
         await model.load(source)
     }
 
@@ -196,6 +197,80 @@ final class EditorModelTests {
         try await wait(for: "message") { model.errorMessage != nil }
 
         #expect(!model.open([]))
+    }
+
+    @Test func openingAnotherVideoAsksBeforeDiscardingSegments() async throws {
+        let other = try await TestVideo.make(seconds: 1)
+        defer { try? FileManager.default.removeItem(at: other) }
+        var asked: [URL] = []
+        var answer = false
+        model.confirmDiscardingSegments = { [unowned model] in
+            asked.append($0)
+            // Behind the question, nothing may change.
+            #expect(!model.canOpen)
+            #expect(!model.canEdit)
+            return answer
+        }
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        let segments = model.segments
+
+        #expect(await !model.load(other))
+        #expect(asked == [other])
+        #expect(model.url == source)
+        #expect(model.segments == segments)
+        #expect(model.canEdit)
+
+        answer = true
+        #expect(await model.load(other))
+        #expect(asked == [other, other])
+        #expect(model.url == other)
+        #expect(model.segments.count == 1)
+        #expect(model.canEdit)
+    }
+
+    @Test func nothingIsAskedWithoutSegmentsToLose() async throws {
+        model.confirmDiscardingSegments = { _ in Issue.record("Asked without segments to lose"); return false }
+        // Unchanged since the video was opened.
+        #expect(await model.load(source))
+
+        model.deleteSelectedSegment()
+        #expect(await model.load(source))
+    }
+
+    @Test func aFileThatCannotBeOpenedAsksNothing() async throws {
+        let damaged = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
+        try Data("not a video".utf8).write(to: damaged)
+        defer { try? FileManager.default.removeItem(at: damaged) }
+        model.confirmDiscardingSegments = { _ in Issue.record("Asked for a damaged file"); return true }
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+
+        #expect(await !model.load(damaged))
+        #expect(model.segments.count == 2)
+    }
+
+    @Test func onlyChangesSinceACompleteExportAreAskedAbout() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var asked = 0
+        model.confirmDiscardingSegments = { _ in asked += 1; return false }
+
+        // Cancelled after the first of two segments.
+        try await exportTwoSegments(to: folder) { [model] in model.cancelExport() }
+        #expect(await !model.load(source))
+        #expect(asked == 1)
+
+        startExport(of: model, to: folder)
+        try await wait(for: "export") { !model.isExporting }
+        model.toggleSelectedSegment()
+        #expect(await !model.load(source))
+        #expect(asked == 2)
+
+        // Back to what was exported.
+        model.toggleSelectedSegment()
+        #expect(await model.load(source))
+        #expect(asked == 2)
     }
 
     @Test func aFailedFirstVideoIsTheOnlyThingReported() async throws {
