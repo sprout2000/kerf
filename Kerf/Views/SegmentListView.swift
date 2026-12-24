@@ -48,7 +48,7 @@ struct SegmentListView: View {
                                 Button("Go to End") { model.jumpToEnd(of: segment.id) }
                                 Divider()
                                 Button {
-                                    toggle(segment.id)
+                                    model.setEnabled(!segment.isEnabled, for: segment.id)
                                 } label: {
                                     if segment.isEnabled {
                                         Text("Exclude from Export")
@@ -65,12 +65,6 @@ struct SegmentListView: View {
 
             Divider()
             footer
-        }
-    }
-
-    private func toggle(_ id: Segment.ID) {
-        if let i = model.segments.firstIndex(where: { $0.id == id }) {
-            model.segments[i].isEnabled.toggle()
         }
     }
 
@@ -127,16 +121,13 @@ private struct SegmentRow: View {
 
     private var isEnabled: Binding<Bool> {
         Binding(get: { segment.isEnabled },
-                set: { newValue in
-                    if let i = model.segments.firstIndex(where: { $0.id == segment.id }) {
-                        model.segments[i].isEnabled = newValue
-                    }
-                })
+                set: { model.setEnabled($0, for: segment.id) })
     }
 
     var body: some View {
         HStack(spacing: 10) {
-            Toggle("", isOn: isEnabled)
+            // VoiceOver reads the hidden label.
+            Toggle("Include in export", isOn: isEnabled)
                 .labelsHidden()
                 .toggleStyle(.checkbox)
                 .help("Include in export")

@@ -134,6 +134,8 @@ struct KerfCommands: Commands {
                 Button("New Segment at Playhead    N") { model.addSegment() }
                 Button("Split Segment at Playhead    S") { model.splitSelectedSegment() }
                 Button("Delete Segment    ⌫") { model.deleteSelectedSegment() }
+                Toggle("Include in Export    E", isOn: Binding(get: { model.selectedSegment?.isEnabled ?? false },
+                                                               set: { _ in model.toggleSelectedSegment() }))
                 Divider()
                 Button("Go to Segment Start    [") { model.jumpToSelectedEdge(start: true) }
                 Button("Go to Segment End    ]") { model.jumpToSelectedEdge(start: false) }

@@ -49,6 +49,7 @@ you want to open an app downloaded from the internet. Click **Open**.
 | S | Split segment at playhead |
 | [ / ] | Go to segment start / end |
 | ⌫ | Delete segment |
+| E | Include in / exclude from export |
 | ⌘E | Export |
 | ⇧⌘S | Save snapshot |
 

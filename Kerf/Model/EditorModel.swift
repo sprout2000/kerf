@@ -498,9 +498,7 @@ final class EditorModel: ObservableObject {
         }
         segments[i].end = t
         let second = addSegment(start: t, end: original.end)
-        if let j = segments.firstIndex(where: { $0.id == second.id }) {
-            segments[j].isEnabled = original.isEnabled
-        }
+        setEnabled(original.isEnabled, for: second.id)
     }
 
     func deleteSelectedSegment() {
@@ -514,6 +512,17 @@ final class EditorModel: ObservableObject {
         segments.remove(at: i)
         guard id == selectedSegmentID else { return }
         selectedSegmentID = segments.isEmpty ? nil : segments[min(i, segments.count - 1)].id
+    }
+
+    /// Includes the segment in the export, or excludes it. Does nothing if it's gone.
+    func setEnabled(_ isEnabled: Bool, for id: Segment.ID) {
+        guard let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        segments[i].isEnabled = isEnabled
+    }
+
+    func toggleSelectedSegment() {
+        guard let i = selectedIndex else { beep(); return }
+        segments[i].isEnabled.toggle()
     }
 
     func selectSegment(_ id: Segment.ID?, seek shouldSeek: Bool) {
@@ -586,6 +595,7 @@ final class EditorModel: ObservableObject {
         case "o": return once(setEnd)
         case "n", "+": return once { addSegment() }
         case "s": return once(splitSelectedSegment)
+        case "e": return once(toggleSelectedSegment)
         default: return false
         }
     }

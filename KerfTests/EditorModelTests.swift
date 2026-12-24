@@ -376,6 +376,7 @@ final class EditorModelTests {
 
         model.jumpToEnd(of: old)
         model.deleteSegment(old)
+        model.setEnabled(false, for: old)
         #expect(model.currentTime == 0.5)
         #expect(model.segments == segments)
         #expect(model.selectedSegmentID == selected)
@@ -1369,7 +1370,25 @@ final class EditorModelTests {
         #expect(isApproximately(model.segments[0].end, 1.5, tolerance: 0.001))
     }
 
-    @Test(arguments: [("\u{7F}", UInt16(51)), ("n", 45), ("s", 1), ("i", 34), ("o", 31), (" ", 49)])
+    @Test func aKeyIncludesTheSelectedSegmentInTheExportOrExcludesIt() throws {
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        model.selectSegment(model.segments[0].id, seek: false)
+        let event = try #require(keyEvent("e", keyCode: 14))
+
+        #expect(model.handleKey(event))
+        #expect(model.segments.map(\.isEnabled) == [false, true])
+        #expect(model.handleKey(event))
+        #expect(model.segments.map(\.isEnabled) == [true, true])
+        #expect(beepCount == 0)
+
+        model.selectSegment(nil, seek: false)
+        #expect(model.handleKey(event))
+        #expect(model.segments.map(\.isEnabled) == [true, true])
+        #expect(beepCount == 1)
+    }
+
+    @Test(arguments: [("\u{7F}", UInt16(51)), ("n", 45), ("s", 1), ("e", 14), ("i", 34), ("o", 31), (" ", 49)])
     func holdingAKeyDownDoesNotRepeatEdits(characters: String, keyCode: UInt16) throws {
         model.seek(to: 1)
         model.splitSelectedSegment()
