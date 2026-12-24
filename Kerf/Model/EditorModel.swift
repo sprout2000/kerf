@@ -13,11 +13,17 @@ enum EditorError: LocalizedError {
     }
 }
 
-/// The files an export saved. There are fewer than expected if it was cancelled.
-struct ExportResult {
-    let files: [URL]
-    let expectedCount: Int
-    var wasCancelled: Bool { files.count < expectedCount }
+/// How an export ended, with the files it saved.
+enum ExportResult {
+    case finished([URL])
+    /// Cancelled after saving some of the segments.
+    case cancelled([URL], segmentCount: Int)
+
+    var files: [URL] {
+        switch self {
+        case .finished(let files), .cancelled(let files, _): files
+        }
+    }
 }
 
 @MainActor
@@ -102,7 +108,7 @@ final class EditorModel: ObservableObject {
     }
     /// Playback and edits wait while an export covers the window.
     var canEdit: Bool { hasVideo && !isExporting }
-    var canExport: Bool { hasVideo && !enabledSegments.isEmpty && !isExporting }
+    var canExport: Bool { canEdit && !enabledSegments.isEmpty }
     var selectedIndex: Int? { segments.firstIndex { $0.id == selectedSegmentID } }
     var selectedSegment: Segment? { selectedIndex.map { segments[$0] } }
     func segment(_ id: Segment.ID) -> Segment? { segments.first { $0.id == id } }
@@ -583,7 +589,8 @@ final class EditorModel: ObservableObject {
     private func reportError(_ message: String, savedFiles: [URL] = []) {
         exportedBeforeError += savedFiles
         guard let current = errorMessage else { errorMessage = message; return }
-        if !current.contains(message) { errorMessage = current + "\n\n" + message }
+        // Trying the same thing again doesn't repeat the message.
+        if !current.components(separatedBy: "\n\n").contains(message) { errorMessage = current + "\n\n" + message }
     }
 
     func dismissError() {
@@ -680,10 +687,10 @@ final class EditorModel: ObservableObject {
                     }
                     outputs.append(saved)
                 }
-                exportResult = ExportResult(files: outputs, expectedCount: outputs.count)
+                exportResult = .finished(outputs)
             } catch where error is CancellationError || Task.isCancelled {
                 // A cancelled step may throw its own error rather than CancellationError.
-                if !outputs.isEmpty { exportResult = ExportResult(files: outputs, expectedCount: ranges.count) }
+                if !outputs.isEmpty { exportResult = .cancelled(outputs, segmentCount: ranges.count) }
             } catch {
                 var message = error.localizedDescription
                 if !outputs.isEmpty {

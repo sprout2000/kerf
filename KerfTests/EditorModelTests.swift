@@ -801,6 +801,22 @@ final class EditorModelTests {
         model.export(with: ExportOptions(mode: .merge, container: .mov, cutMode: .precise, folder: folder))
     }
 
+    /// Exports two segments, running `action` just before the second one starts.
+    private func exportTwoSegments(to folder: URL, beforeSecond action: @escaping () -> Void) async throws {
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        // The status changes once per segment, just before its export starts.
+        var started = 0
+        let observation = model.$exportStatus.dropFirst().sink { _ in
+            started += 1
+            if started == 2 { action() }
+        }
+        defer { observation.cancel() }
+        model.export(with: ExportOptions(mode: .separate, container: .mov, cutMode: .precise, folder: folder))
+        try await wait(for: "export") { !model.isExporting }
+        #expect(started == 2)
+    }
+
     @Test func openingAnotherVideoIsRefusedWhileExporting() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -828,8 +844,11 @@ final class EditorModelTests {
         #expect(model.url == source)
 
         try await wait(for: "export") { !model.isExporting }
-        #expect(model.exportResult?.files.count == 1)
-        #expect(model.exportResult?.wasCancelled == false)
+        guard case .finished(let files) = model.exportResult else {
+            Issue.record("Not reported as finished: \(String(describing: model.exportResult))")
+            return
+        }
+        #expect(files.count == 1)
     }
 
     @Test func stoppingAnExportWaitsForItsCleanUp() async throws {
@@ -851,19 +870,8 @@ final class EditorModelTests {
             setPermissions(0o700)
             try? FileManager.default.removeItem(at: folder)
         }
-        model.seek(to: 1)
-        model.splitSelectedSegment()
-        // The status changes once per segment, just before its export starts.
-        var started = 0
-        let observation = model.$exportStatus.dropFirst().sink { _ in
-            started += 1
-            if started == 2 { setPermissions(0o500) }
-        }
-        defer { observation.cancel() }
-        model.export(with: ExportOptions(mode: .separate, container: .mov, cutMode: .precise, folder: folder))
-        try await wait(for: "export") { !model.isExporting }
+        try await exportTwoSegments(to: folder) { setPermissions(0o500) }
 
-        #expect(started == 2)
         #expect(model.errorMessage != nil)
         #expect(model.exportResult == nil)
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
@@ -888,23 +896,14 @@ final class EditorModelTests {
     @Test func cancellingAfterTheFirstFileSaysSo() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        model.seek(to: 1)
-        model.splitSelectedSegment()
-        // The status changes once per segment, just before its export starts.
-        var started = 0
-        let observation = model.$exportStatus.dropFirst().sink { [model] _ in
-            started += 1
-            if started == 2 { model.cancelExport() }
-        }
-        defer { observation.cancel() }
-        model.export(with: ExportOptions(mode: .separate, container: .mov, cutMode: .precise, folder: folder))
-        try await wait(for: "export") { !model.isExporting }
+        try await exportTwoSegments(to: folder) { [model] in model.cancelExport() }
 
-        let result = try #require(model.exportResult)
-        #expect(result.wasCancelled)
-        #expect(result.expectedCount == 2)
-        #expect(result.files.map(\.lastPathComponent) == (try FileManager.default.contentsOfDirectory(atPath: folder.path)))
-        #expect(result.files.count == 1)
+        guard case .cancelled(let files, segmentCount: 2) = model.exportResult else {
+            Issue.record("Not reported as cancelled: \(String(describing: model.exportResult))")
+            return
+        }
+        #expect(files.map(\.lastPathComponent) == (try FileManager.default.contentsOfDirectory(atPath: folder.path)))
+        #expect(files.count == 1)
         #expect(model.errorMessage == nil)
     }
 
