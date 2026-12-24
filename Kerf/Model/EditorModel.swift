@@ -77,8 +77,8 @@ final class EditorModel: ObservableObject {
     private var nextColorIndex = 0
     /// The first segment as it was when the video was opened, and all that were exported since.
     private var settledSegments: [Segment] = []
-    /// Edits can't be undone, so opening another video would lose these for good.
-    private var hasSegmentsToLose: Bool {
+    /// Edits can't be undone, so opening another video or quitting would lose these for good.
+    var hasSegmentsToLose: Bool {
         !segments.allSatisfy { segment in
             settledSegments.contains { $0.id == segment.id && $0.start == segment.start && $0.end == segment.end }
         }
@@ -240,18 +240,25 @@ final class EditorModel: ObservableObject {
     private func askToDiscardSegments(for newURL: URL) async -> Bool {
         restoreWindows()
         // Not `canBecomeMain`: it's false while the app is hidden or the window leaves the Dock.
-        guard let url, let window = NSApp.windows.first(where: { $0.styleMask.contains(.miniaturizable) })
+        guard let window = NSApp.windows.first(where: { $0.styleMask.contains(.miniaturizable) })
         else { return false }
+        let alert = discardAlert(title: String(localized: "Discard your segments and open “\(newURL.lastPathComponent)”?"),
+                                 button: String(localized: "Discard and Open"))
+        // Unlike `runModal`, this doesn't block the main actor. It waits for a sheet that is still open.
+        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+    }
+
+    /// Its first button discards the segments of the open video, the second one cancels.
+    func discardAlert(title: String, button: String) -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = String(localized: "Discard your segments and open “\(newURL.lastPathComponent)”?")
-        alert.informativeText = String(localized: "Your segments in “\(url.lastPathComponent)” will be lost.")
-        let discard = alert.addButton(withTitle: String(localized: "Discard and Open"))
+        alert.messageText = title
+        alert.informativeText = String(localized: "Your segments in “\(url?.lastPathComponent ?? "")” will be lost.")
+        let discard = alert.addButton(withTitle: button)
         discard.hasDestructiveAction = true
         // Not with Return, which would be too easy.
         discard.keyEquivalent = ""
         alert.addButton(withTitle: String(localized: "Cancel"))
-        // Unlike `runModal`, this doesn't block the main actor. It waits for a sheet that is still open.
-        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+        return alert
     }
 
     /// The file that a Finder alias stands for. Other files, and symbolic links, stay as they are.
