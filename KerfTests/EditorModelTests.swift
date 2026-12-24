@@ -761,15 +761,36 @@ final class EditorModelTests {
         await model.load(url)
         model.seek(to: delay.seconds)
         for i in 0..<49 {
-            let exact = delay + CMTimeMultiply(delayedFrame, multiplier: Int32(i))
-            #expect(model.playerTime == exact)
-            model.setStart()
-            // Going back to the start shows the same frame.
-            model.jumpToSelectedEdge(start: true)
-            #expect(model.playerTime == exact)
+            #expect(model.playerTime == delay + CMTimeMultiply(delayedFrame, multiplier: Int32(i)))
+            expectReturningToTheSameFrame()
             model.stepFrame(1)
         }
         #expect(beepCount == 0)
+    }
+
+    @Test func framesOfAVideoWithChangedSpeedKeepTheirExactTime() async throws {
+        let url = try await TestVideo.make(seconds: 2, frameDuration: delayedFrame)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let movie = AVMutableMovie(url: url)
+        let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        track.scaleTimeRange(try await track.load(.timeRange), toDuration: CMTime(value: 1901, timescale: 600))
+        try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
+
+        await model.load(url)
+        try #require(model.duration > 3)
+        for _ in 0..<49 {
+            expectReturningToTheSameFrame()
+            model.stepFrame(1)
+        }
+        #expect(beepCount == 0)
+    }
+
+    /// Sets the cut start at the current frame and goes back to it.
+    private func expectReturningToTheSameFrame() {
+        let shown = model.playerTime
+        model.setStart()
+        model.jumpToSelectedEdge(start: true)
+        #expect(model.playerTime == shown)
     }
 
     // MARK: Snapshots
