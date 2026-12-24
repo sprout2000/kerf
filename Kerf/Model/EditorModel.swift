@@ -70,11 +70,13 @@ final class EditorModel: ObservableObject {
     private var pendingSeek: (id: UUID, time: CMTime)?
     private var itemObservation: NSKeyValueObservation?
     private var failureObservation: AnyCancellable?
-    private var unmountObservation: AnyCancellable?
+    private var volumeObservations: Set<AnyCancellable> = []
     /// Where the disk with the video is mounted.
     private var volume: URL?
     /// The video can't be played from then on, even once its disk is back.
     private var isDisconnected = false
+    /// All since the launch, for a video that is still being opened.
+    private var unmountedVolumes: [String] = []
 
     // MARK: Segments
     @Published var segments: [Segment] = []
@@ -157,17 +159,18 @@ final class EditorModel: ObservableObject {
             let playing = player.timeControlStatus != .paused
             Task { @MainActor in self?.isPlaying = playing }
         }
-        // The player itself doesn't notice: its time goes on without a picture.
-        unmountObservation = NSWorkspace.shared.notificationCenter
-            .publisher(for: NSWorkspace.didUnmountNotification)
+        let center = NSWorkspace.shared.notificationCenter
+        center.publisher(for: NSWorkspace.didUnmountNotification)
             .compactMap { $0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL }
-            .sink { [weak self] unmounted in
-                MainActor.assumeIsolated {
-                    guard let self, unmounted.path == self.volume?.path else { return }
-                    self.isDisconnected = true
-                    self.playbackFailed(of: self.player.currentItem)
-                }
+            .sink { [weak self] volume in MainActor.assumeIsolated { self?.volumeWasUnmounted(volume) } }
+            .store(in: &volumeObservations)
+        center.publisher(for: NSWorkspace.didRenameVolumeNotification)
+            .sink { [weak self] notification in
+                guard let old = notification.userInfo?[NSWorkspace.oldVolumeURLUserInfoKey] as? URL,
+                      let new = notification.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
+                MainActor.assumeIsolated { self?.volumeWasRenamed(from: old, to: new) }
             }
+            .store(in: &volumeObservations)
     }
 
     // MARK: - Derived
@@ -305,6 +308,7 @@ final class EditorModel: ObservableObject {
         loadingURL = url
         do {
             let url = try await Self.original(of: url)
+            let earlierUnmounts = unmountedVolumes.count
             let volume = try await BlockingIO.run { _ in
                 try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeURLKey]).volume
             }
@@ -340,6 +344,10 @@ final class EditorModel: ObservableObject {
                 isConfirmingDiscard = true
                 defer { isConfirmingDiscard = false }
                 guard await confirmDiscardingSegments(url), generation == loadGeneration else { return false }
+            }
+            if let volume, unmountedVolumes[earlierUnmounts...].contains(volume.path) {
+                reportUnplayable(url)
+                return false
             }
 
             keyframeTask?.cancel()
@@ -476,11 +484,28 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Playback
 
+    /// The player itself doesn't notice: its time goes on without a picture.
+    func volumeWasUnmounted(_ unmounted: URL) {
+        unmountedVolumes.append(unmounted.path)
+        guard unmounted.path == volume?.path else { return }
+        isDisconnected = true
+        playbackFailed(of: player.currentItem)
+    }
+
+    func volumeWasRenamed(from old: URL, to new: URL) {
+        if old.path == volume?.path { volume = new }
+    }
+
     private func playbackFailed(of item: AVPlayerItem?) {
         // Another video may have been opened in the meantime.
-        guard item === player.currentItem, let name = url?.lastPathComponent else { return }
+        guard item === player.currentItem, let url else { return }
         // Its time would go on.
         player.pause()
+        reportUnplayable(url)
+    }
+
+    private func reportUnplayable(_ url: URL) {
+        let name = url.lastPathComponent
         reportError(String(localized: "“\(name)” can no longer be played. Its disk may have been disconnected, or the file may be damaged."))
     }
 

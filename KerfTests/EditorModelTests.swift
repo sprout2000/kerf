@@ -1518,6 +1518,54 @@ final class EditorModelTests {
         #expect(model.player.timeControlStatus != .paused)
     }
 
+    /// Its segments would be lost for a video that can't be played.
+    @Test func theOpenVideoStaysIfTheDiskOfTheNextOneIsDisconnected() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let volume = folder.appendingPathComponent("volume")
+        defer {
+            if FileManager.default.fileExists(atPath: volume.path) { try? hdiutil("detach", volume.path, "-force") }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try await BlockingIO.runToEnd {
+            try hdiutil("attach", makeDisk("disk", in: folder).path, "-nobrowse", "-mountpoint", volume.path)
+        }
+        let next = volume.appendingPathComponent("holiday.mov")
+        try FileManager.default.copyItem(at: source, to: next)
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+
+        let (unmounts, unmount) = AsyncStream.makeStream(of: String.self)
+        let observation = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)
+            .compactMap { ($0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)?.path }
+            .sink { unmount.yield($0) }
+        defer { observation.cancel() }
+        model.confirmDiscardingSegments = { _ in
+            try? await BlockingIO.runToEnd { try hdiutil("detach", volume.path, "-force") }
+            _ = await unmounts.first { $0.hasSuffix(folder.lastPathComponent + "/volume") }
+            return true
+        }
+        #expect(await !model.load(next))
+        #expect(model.errorMessage?.contains("holiday.mov") == true)
+        #expect(model.url == source)
+        #expect(model.segments.count == 2)
+        model.togglePlay()
+        #expect(model.player.timeControlStatus != .paused)
+    }
+
+    /// Its place then changes, and another disk can take the old one.
+    @Test func renamingTheDiskOfTheVideoIsNoticed() async throws {
+        let volume = try #require(try source.resourceValues(forKeys: [.volumeURLKey]).volume)
+        let renamed = URL(fileURLWithPath: "/Volumes/Renamed-\(UUID().uuidString)", isDirectory: true)
+        let center = NSWorkspace.shared.notificationCenter
+        // Only for this model: others in the tests have their videos on the same disk.
+        model.volumeWasRenamed(from: volume, to: renamed)
+        model.volumeWasUnmounted(volume)
+        #expect(model.errorMessage == nil)
+        center.post(name: NSWorkspace.didUnmountNotification, object: nil,
+                    userInfo: [NSWorkspace.volumeURLUserInfoKey: renamed])
+        #expect(model.errorMessage != nil)
+    }
+
     @Test func aVideoThatStopsPlayingIsReportedOnce() async throws {
         let old = try #require(model.player.currentItem)
         try #require(await model.load(source))
