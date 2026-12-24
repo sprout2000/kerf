@@ -18,6 +18,23 @@ instead of re-encoding them, so exports are fast and keep the original quality.
 - Save the current frame as PNG or JPEG
 - Localized in English, French, German, Spanish, Portuguese, Simplified Chinese, and Japanese
 
+## Download
+
+Download the latest version from the
+[releases page](https://github.com/sprout2000/kerf/releases):
+
+| Mac | File |
+| --- | --- |
+| Apple silicon (M1 or later) | `Kerf-<version>-arm64.zip` |
+| Intel | `Kerf-<version>-x86_64.zip` |
+
+To check which Mac you have, choose Apple menu › **About This Mac**. **Chip**
+shows Apple silicon, and **Processor** shows an Intel processor.
+
+Unzip the file, move Kerf to your **Applications** folder, and open it. Kerf is
+signed and notarized by Apple. The first time you open it, macOS asks whether
+you want to open an app downloaded from the internet. Click **Open**.
+
 ## Keyboard shortcuts
 
 | Key | Action |
@@ -48,7 +65,7 @@ that need FFmpeg are not supported.
 
 ## Building
 
-Prebuilt binaries are not distributed. Build Kerf from source:
+To build Kerf from source:
 
 1. Clone this repository.
 2. Open `Kerf.xcodeproj` in Xcode.
