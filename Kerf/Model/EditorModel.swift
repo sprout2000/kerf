@@ -87,6 +87,9 @@ final class EditorModel: ObservableObject {
 
     // MARK: UI state
     @Published var isExportSheetPresented = false
+    /// Kept until another video is loaded. Without one, exports go next to the video.
+    @Published var chosenExportFolder: URL?
+    var exportFolder: URL? { chosenExportFolder ?? url?.deletingLastPathComponent() }
     @Published private(set) var errorMessage: String?
     /// Files saved before an export failed, offered along with `errorMessage`.
     @Published private(set) var exportedBeforeError: [URL] = []
@@ -236,6 +239,7 @@ final class EditorModel: ObservableObject {
             player.pause()
             // Its options were opened for the previous video while this one was loading.
             isExportSheetPresented = false
+            chosenExportFolder = nil
 
             self.asset = asset
             self.url = url
