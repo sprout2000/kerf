@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var exportObservation: AnyCancellable?
     /// Windows that can't be closed until the export ends.
     private var heldWindows: [NSWindow] = []
+    private var closeGuard: WindowCloseGuard?
+    private var windowObservation: AnyCancellable?
 
     /// Asks whether to stop the running export and quit. Tests replace it.
     var confirmQuitWhileExporting: () -> Bool = {
@@ -34,7 +36,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = String(localized: "If you quit now, the unfinished file is discarded.")
         alert.addButton(withTitle: String(localized: "Continue Exporting"))
         alert.addButton(withTitle: String(localized: "Stop and Quit"))
-        return alert.runModal() == .alertSecondButtonReturn
+        return AppDelegate.runInFront(alert) == .alertSecondButtonReturn
+    }
+    /// Asks whether to quit and lose the segments. Tests replace it.
+    lazy var confirmQuitLosingSegments: () -> Bool = { [unowned self] in
+        model.player.pause()
+        let alert = model.discardAlert(title: String(localized: "Discard your segments and quit?"),
+                                       button: String(localized: "Discard and Quit"))
+        return AppDelegate.runInFront(alert) == .alertFirstButtonReturn
     }
     /// Quits after `.terminateLater`. Tests replace it.
     var quit: () -> Void = { NSApp.reply(toApplicationShouldTerminate: true) }
@@ -55,6 +64,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return event
         }
+        // Closing the window quits the app, which may ask first. By then the window would be gone, so
+        // quit instead of closing it. SwiftUI may create the window later, or replace it.
+        windowObservation = NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)
+            .compactMap { $0.object as? NSWindow }
+            .merge(with: NSApp.windows.publisher)
+            .filter { $0.isEditorWindow && !($0.delegate is WindowCloseGuard) }
+            .sink { [weak self] window in
+                self?.closeGuard = WindowCloseGuard(window) {
+                    // Quitting again would no longer wait for snapshots.
+                    if self?.model.isQuitting != true { NSApp.terminate(nil) }
+                }
+            }
         // Closing the window quits the app. Keep it open during an export, so the progress and
         // Cancel stay in reach; quitting asks first.
         exportObservation = model.$isExporting.sink { [weak self] isExporting in
@@ -75,14 +96,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if model.isExporting {
+            guard confirmQuitWhileExporting() else { return .terminateCancel }
+        } else if model.hasSegmentsToLose {
+            guard confirmQuitLosingSegments() else { return .terminateCancel }
+        }
         guard model.isExporting || model.isSavingSnapshots else { return .terminateNow }
-        if model.isExporting, !confirmQuitWhileExporting() { return .terminateCancel }
         Task {
             // A snapshot that fails now isn't reported: an alert could hold up a logout or shutdown.
             await model.finishForQuitting(within: quitLimit)
             quit()
         }
         return .terminateLater
+    }
+
+    /// The Dock can quit an app that is hidden or behind others, where nobody would see the question.
+    private static func runInFront(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        // Once the alert is open: before, a hidden app would only be shown, but stay behind others.
+        RunLoop.main.perform(inModes: [.modalPanel]) { NSApp.activate(ignoringOtherApps: true) }
+        return alert.runModal()
     }
 
     private func shouldHandle(_ event: NSEvent) -> Bool {
@@ -120,6 +152,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static func isInPlayer(_ responder: NSResponder) -> Bool {
         sequence(first: responder, next: \.nextResponder).contains { $0 is AVPlayerView }
     }
+}
+
+/// Does something else when the user closes a window. SwiftUI has its own delegate for the window,
+/// which still gets everything else.
+final class WindowCloseGuard: NSObject, NSWindowDelegate {
+    private weak var original: NSWindowDelegate?
+    private let onClose: () -> Void
+
+    /// The window doesn't keep its delegate, so the caller must.
+    init(_ window: NSWindow, onClose: @escaping () -> Void) {
+        original = window.delegate
+        self.onClose = onClose
+        super.init()
+        window.delegate = self
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        onClose()
+        return false
+    }
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || original?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? { original }
+}
+
+extension NSWindow {
+    /// Whether this is the app's own window, not a panel or an alert. A window that is minimized or
+    /// hidden can't become main, but still counts.
+    var isEditorWindow: Bool { styleMask.contains(.miniaturizable) }
 }
 
 /// What the menus show. They don't observe the model itself: it changes all the time while an edge

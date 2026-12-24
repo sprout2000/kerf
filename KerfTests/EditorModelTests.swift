@@ -1733,6 +1733,61 @@ final class EditorModelTests {
         try await stopExport(of: delegate.model)
     }
 
+    @Test func quittingAsksBeforeLosingSegments() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let delegate = AppDelegate()
+        let model = delegate.model
+        var asked = 0
+        var answer = false
+        delegate.confirmQuitLosingSegments = { asked += 1; return answer }
+        await model.load(source)
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
+        #expect(asked == 0)
+
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateCancel)
+        #expect(asked == 1)
+        answer = true
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
+        #expect(asked == 2)
+
+        // During an export, there is one question only.
+        var askedWhileExporting = 0
+        delegate.confirmQuitWhileExporting = { askedWhileExporting += 1; return false }
+        startExport(of: model, to: folder)
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateCancel)
+        #expect(askedWhileExporting == 1)
+        try await wait(for: "export") { !model.isExporting }
+        // Now they are all exported.
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
+        #expect(asked == 2)
+    }
+
+    @Test func closingAWindowCanDoSomethingElse() {
+        final class Original: NSObject, NSWindowDelegate {
+            var resized = 0
+            func windowShouldClose(_ sender: NSWindow) -> Bool { true }
+            func windowDidResize(_ notification: Notification) { resized += 1 }
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let original = Original()
+        window.delegate = original
+        var closed = 0
+        let closeGuard = WindowCloseGuard(window) { closed += 1 }
+
+        #expect(window.delegate?.windowShouldClose?(window) == false)
+        #expect(closed == 1)
+
+        // The rest still goes to the window's own delegate.
+        window.setContentSize(NSSize(width: 200, height: 200))
+        #expect(original.resized > 0)
+        withExtendedLifetime(closeGuard) {}
+    }
+
     @Test func quittingWaitsForASnapshot() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
