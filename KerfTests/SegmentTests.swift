@@ -27,8 +27,10 @@ struct TimeFormatTests {
     @Test func spokenTimesUseWords() {
         let english = Locale(identifier: "en_US")
         #expect(TimeFormat.spoken(0, locale: english) == "0 seconds")
-        #expect(TimeFormat.spoken(3725.256, locale: english) == "1 hour, 2 minutes, 5.26 seconds")
-        #expect(TimeFormat.spoken(59.999, locale: english) == "1 minute")
+        #expect(TimeFormat.spoken(3725.256, locale: english) == "1 hour, 2 minutes, 5.256 seconds")
+        #expect(TimeFormat.spoken(59.9999, locale: english) == "1 minute")
+        // A frame at 240 fps apart.
+        #expect(TimeFormat.spoken(1, locale: english) != TimeFormat.spoken(1 + 1.0 / 240, locale: english))
         #expect(TimeFormat.spoken(.nan, locale: english) == "")
     }
 

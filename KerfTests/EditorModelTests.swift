@@ -512,6 +512,23 @@ final class EditorModelTests {
         #expect(model.selectedSegmentID == model.segments[1].id)
     }
 
+    /// Side by side, they would look like one.
+    @Test func newSegmentsDoNotHaveTheColorOfTheirNeighbors() throws {
+        func split(_ i: Int) {
+            let segment = model.segments[i]
+            model.selectSegment(segment.id, seek: false)
+            model.seek(to: (segment.start + segment.end) / 2)
+            model.splitSelectedSegment()
+        }
+        // More segments than colors, in an order that would put the same ones side by side.
+        for _ in 0..<4 { split(0) }
+        for i in [4, 4, 4, 4, 3, 3, 2, 2, 0, 0, 0] { split(i) }
+        try #require(model.segments.count > Segment.palette.count)
+        for (left, right) in zip(model.segments, model.segments.dropFirst()) {
+            #expect(left.color != right.color)
+        }
+    }
+
     @Test func splittingAtAnEdgeDoesNothing() {
         model.seek(to: 0)
         model.splitSelectedSegment()
