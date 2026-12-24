@@ -198,6 +198,42 @@ final class EditorModelTests {
         #expect(!model.open([]))
     }
 
+    @Test func theVideoAmongOtherFilesIsOpened() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = folder.appendingPathComponent("video.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        let subtitles = folder.appendingPathComponent("video.srt")
+        let picture = folder.appendingPathComponent("video.jpg")
+        for file in [subtitles, picture] { try Data("other".utf8).write(to: file) }
+
+        #expect(model.open([subtitles, video, picture]))
+        try await wait(for: "video") { model.url == video }
+        // Long enough for a message: there was no other video to ignore.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.errorMessage == nil)
+
+        #expect(model.open([subtitles, picture]))
+        try await wait(for: "message") { model.errorMessage != nil }
+        #expect(model.errorMessage?.contains(subtitles.lastPathComponent) == true)
+        #expect(model.url == video)
+    }
+
+    @Test func aliasesOpenTheirOriginal() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let alias = folder.appendingPathComponent("video.mov alias")
+        try URL.writeBookmarkData(source.bookmarkData(options: .suitableForBookmarkFile), to: alias)
+        #expect(await model.load(alias))
+        #expect(model.url?.resolvingSymlinksInPath() == source.resolvingSymlinksInPath())
+
+        // Links stay where they are, so exports go next to them.
+        let link = folder.appendingPathComponent("link.mov")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        #expect(await model.load(link))
+        #expect(model.url == link)
+    }
+
     @Test func openingAnotherVideoAsksBeforeDiscardingSegments() async throws {
         let other = try await TestVideo.make(seconds: 1)
         defer { try? FileManager.default.removeItem(at: other) }
