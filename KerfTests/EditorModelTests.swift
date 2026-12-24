@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Combine
 import Foundation
+import os
 import Testing
 @testable import Kerf
 
@@ -1020,8 +1021,8 @@ final class EditorModelTests {
 
     // MARK: Interrupting an export
 
-    private func startExport(of model: EditorModel, to folder: URL) {
-        model.export(with: ExportOptions(mode: .merge, container: .mov, cutMode: .precise, folder: folder))
+    private func startExport(of model: EditorModel, to folder: URL, mode: ExportMode = .merge) {
+        model.export(with: ExportOptions(mode: mode, container: .mov, cutMode: .precise, folder: folder))
     }
 
     /// Exports two segments, running `action` just before the second one starts.
@@ -1035,7 +1036,7 @@ final class EditorModelTests {
             if started == 2 { action() }
         }
         defer { observation.cancel() }
-        model.export(with: ExportOptions(mode: .separate, container: .mov, cutMode: .precise, folder: folder))
+        startExport(of: model, to: folder, mode: .separate)
         try await wait(for: "export") { !model.isExporting }
         #expect(started == 2)
     }
@@ -1114,6 +1115,32 @@ final class EditorModelTests {
         model.dismissError()
         #expect(model.errorMessage == nil)
         #expect(model.exportedBeforeError.isEmpty)
+    }
+
+    /// Such as one on a network volume that lost its connection.
+    @Test(arguments: [ExportMode.separate, .merge])
+    func aFolderThatDoesNotRespondDoesNotFreezeTheApp(mode: ExportMode) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let volume = DispatchSemaphore(value: 0)
+        defer { volume.signal() }
+        let wasAsked = OSAllocatedUnfairLock(initialState: false)
+        let hasAnswered = OSAllocatedUnfairLock(initialState: false)
+        model.findUniqueURL = { folder, _, _, _ in
+            wasAsked.withLock { $0 = true }
+            // Answers in the end, so that a frozen app fails the test instead of hanging it.
+            _ = volume.wait(timeout: .now() + 3)
+            hasAnswered.withLock { $0 = true }
+            return folder.appendingPathComponent("cut.mov")
+        }
+        startExport(of: model, to: folder, mode: mode)
+        try await wait(for: "lookup") { wasAsked.withLock { $0 } }
+
+        model.cancelExport()
+        try await wait(for: "cancel") { !model.isExporting }
+        #expect(!hasAnswered.withLock { $0 })
+        #expect(model.exportResult == nil)
+        #expect(model.errorMessage == nil)
     }
 
     @Test func cancellingAfterTheFirstFileSaysSo() async throws {
