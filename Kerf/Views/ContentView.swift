@@ -10,6 +10,8 @@ struct ContentView: View {
                 WelcomeView()
             } else {
                 EditorView()
+                    // The progress view only keeps the pointer out, not the keyboard or VoiceOver.
+                    .disabled(model.isExporting)
             }
         }
         .frame(minWidth: EditorView.minimumWidth, minHeight: 600)
@@ -46,21 +48,27 @@ struct ContentView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
-        .alert(model.exportResult?.wasCancelled == true ? "Export cancelled" : "Export finished",
+        .alert(exportAlertTitle,
                isPresented: Binding(get: { model.exportResult != nil },
                                     set: { if !$0 { model.exportResult = nil } }),
                presenting: model.exportResult) { result in
             Button("Show in Finder") { model.reveal(result.files) }
             Button("OK", role: .cancel) {}
         } message: { result in
-            if result.wasCancelled {
-                Text("Segments exported before you cancelled: \(result.files.count) of \(result.expectedCount)")
-            } else if result.files.count == 1 {
-                Text(result.files[0].lastPathComponent)
-            } else {
-                Text("\(result.files.count) files were created.")
+            switch result {
+            case .cancelled(let files, let segmentCount):
+                Text("Segments exported before you cancelled: \(files.count) of \(segmentCount)")
+            case .finished(let files) where files.count == 1:
+                Text(files[0].lastPathComponent)
+            case .finished(let files):
+                Text("\(files.count) files were created.")
             }
         }
+    }
+
+    private var exportAlertTitle: LocalizedStringKey {
+        if case .cancelled = model.exportResult { return "Export cancelled" }
+        return "Export finished"
     }
 }
 
