@@ -1470,8 +1470,13 @@ final class EditorModelTests {
             }
             try? FileManager.default.removeItem(at: folder)
         }
-        try hdiutil("attach", makeDisk("disk", in: folder).path, "-nobrowse", "-mountpoint", volume.path)
-        try hdiutil("attach", makeDisk("other", in: folder).path, "-nobrowse", "-mountpoint", other.path)
+        // Not on the main thread, which other tests need.
+        try await BlockingIO.runToEnd {
+            for url in [volume, other] {
+                let disk = try makeDisk(url.lastPathComponent, in: folder)
+                try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", url.path)
+            }
+        }
         var video = volume.appendingPathComponent("holiday.mov")
         try FileManager.default.copyItem(at: source, to: video)
         if isLink {
@@ -1487,17 +1492,30 @@ final class EditorModelTests {
             .compactMap { ($0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)?.lastPathComponent }
             .sink { unmounted.append($0) }
         defer { observation.cancel() }
-        try hdiutil("detach", other.path, "-force")
+        try await BlockingIO.runToEnd { try hdiutil("detach", other.path, "-force") }
         try await wait(for: "the other disk") { unmounted.contains("other") }
         #expect(model.errorMessage == nil)
 
         model.player.play()
-        try hdiutil("detach", volume.path, "-force")
+        try await BlockingIO.runToEnd { try hdiutil("detach", volume.path, "-force") }
         try await wait(for: "the message") { model.errorMessage != nil }
         #expect(model.errorMessage?.contains("holiday.mov") == true)
         #expect(model.player.timeControlStatus == .paused)
         // The segments are still there to look at.
         #expect(model.segments.count == 1)
+
+        // Its time would go on without a picture.
+        model.dismissError()
+        model.togglePlay()
+        #expect(model.errorMessage != nil)
+        #expect(model.player.timeControlStatus == .paused)
+
+        model.dismissError()
+        try #require(await model.load(source))
+        try await waitForPlayer()
+        model.togglePlay()
+        #expect(model.errorMessage == nil)
+        #expect(model.player.timeControlStatus != .paused)
     }
 
     @Test func aVideoThatStopsPlayingIsReportedOnce() async throws {
