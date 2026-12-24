@@ -242,4 +242,22 @@ final class WorkFoldersTests {
         removeLeftovers()
         #expect(next.leftovers().isEmpty)
     }
+
+    /// The system may give a new folder the same name as an earlier one.
+    @Test func aNewerFolderInTheSamePlaceOnARenamedDiskIsKept() throws {
+        let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
+        let disk = try makeDisk("disk")
+        defer { for url in [volume, moved] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        let root = try #require(try left.resourceValues(forKeys: [.volumeURLKey]).volume).path
+        let marker = left.appendingPathComponent(".kerf-export")
+        #expect(exists(marker))
+        try Data("newer".utf8).write(to: marker)
+        try hdiutil("detach", volume.path, "-force")
+
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", moved.path)
+        removeLeftovers()
+        #expect(exists(moved.appendingPathComponent(String(left.path.dropFirst(root.count + 1)))))
+    }
 }
