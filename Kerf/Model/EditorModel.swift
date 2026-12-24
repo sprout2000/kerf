@@ -168,16 +168,36 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// Opens the first one, and says so if there are more.
+    @discardableResult
+    func open(_ urls: [URL]) -> Bool {
+        guard let url = urls.first else { return false }
+        return open(url, ignoringOthers: urls.count > 1)
+    }
+
     /// Refused during an export or while choosing its options, and for web links.
     @discardableResult
-    func open(_ url: URL) -> Bool {
+    func open(_ url: URL, ignoringOthers: Bool = false) -> Bool {
         // A link dragged from a browser is a URL too.
         guard canOpen, url.isFileURL else { beep(); return false }
-        Task { await load(url) }
+        restoreWindows()
+        Task {
+            // Otherwise an error or a newer video is shown instead.
+            if await load(url), ignoringOthers {
+                reportError(String(localized: "Only one video can be open at a time. The others were ignored."))
+            }
+        }
         return true
     }
 
-    func load(_ url: URL) async {
+    /// A minimized window would hide the opened video or the export sheet.
+    private func restoreWindows() {
+        NSApp.windows.filter(\.isMiniaturized).forEach { $0.deminiaturize(nil) }
+    }
+
+    /// Returns whether the video is open now.
+    @discardableResult
+    func load(_ url: URL) async -> Bool {
         loadGeneration += 1
         let generation = loadGeneration
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -201,7 +221,7 @@ final class EditorModel: ObservableObject {
             let frameStepper = FrameStepper(track: videoTrack, segments: segments,
                                             duration: cmDuration, frameRate: fps, timescale: timescale)
             let summary = await Self.describe(tracks: tracks)
-            guard generation == loadGeneration else { return }
+            guard generation == loadGeneration else { return false }
 
             keyframeTask?.cancel()
             player.pause()
@@ -231,8 +251,9 @@ final class EditorModel: ObservableObject {
             player.replaceCurrentItem(with: item)
 
             scanKeyframes(asset: asset, track: videoTrack)
+            return true
         } catch {
-            guard generation == loadGeneration else { return }
+            guard generation == loadGeneration else { return false }
             switch (error as? AVError)?.code {
             // Such as MKV, or a damaged file. The system only says "Cannot Open".
             case .fileFormatNotRecognized, .fileFailedToParse:
@@ -240,6 +261,7 @@ final class EditorModel: ObservableObject {
             default:
                 reportError(error.localizedDescription)
             }
+            return false
         }
     }
 
@@ -733,8 +755,7 @@ final class EditorModel: ObservableObject {
     }
 
     func presentExportSheet() {
-        // A minimized window would show the sheet only once it is restored.
-        NSApp.windows.filter(\.isMiniaturized).forEach { $0.deminiaturize(nil) }
+        restoreWindows()
         // Such as an alert. The options might never be shown, but everything would wait for them.
         guard !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { beep(); return }
         // It couldn't be stopped behind the sheet.
