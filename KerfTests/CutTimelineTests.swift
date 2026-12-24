@@ -15,6 +15,19 @@ struct CutTimelineTests {
         #expect(CutTimeline.handle(at: CGPoint(x: 250, y: 40), startX: 10, endX: 500) == nil)
     }
 
+    @Test func aShakyClickOnAHandleLeavesTheEdgeAlone() {
+        var drag = CutTimeline.EdgeDrag(edge: .start, edgeTime: 100, startPointerTime: 99)
+        #expect(drag.newTime(pointerTime: 99, translation: 0) == nil)
+        #expect(drag.newTime(pointerTime: 106, translation: 1) == nil)
+        #expect(drag.newTime(pointerTime: 85, translation: -2) == nil)
+    }
+
+    @Test func aHandleDragFollowsThePointerEvenBackToItsStart() {
+        var drag = CutTimeline.EdgeDrag(edge: .end, edgeTime: 100, startPointerTime: 99)
+        #expect(drag.newTime(pointerTime: 120, translation: 3) == 121)
+        #expect(drag.newTime(pointerTime: 106, translation: 1) == 107)
+    }
+
     private func clicked(_ x: CGFloat, _ spans: [(id: String, startX: CGFloat, endX: CGFloat)],
                          onHandle: Bool = false) -> String? {
         CutTimeline.clickedSegment(at: x, in: spans, onHandle: onHandle)

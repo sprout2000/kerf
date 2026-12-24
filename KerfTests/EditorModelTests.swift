@@ -23,18 +23,23 @@ final class EditorModelTests {
 
     private var frame: Double { 1.0 / model.frameRate }
 
-    private func waitForKeyframes() async throws {
-        for _ in 0..<250 where model.isScanningKeyframes {
+    private func wait(for what: Comment, until condition: () -> Bool) async throws {
+        for _ in 0..<250 where !condition() {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
-        #expect(!model.isScanningKeyframes, "Keyframe scan did not finish in time")
+        try #require(condition(), what)
     }
 
-    private func keyEvent(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = []) -> NSEvent? {
+    private func waitForKeyframes() async throws {
+        try await wait(for: "keyframe scan") { !model.isScanningKeyframes }
+    }
+
+    private func keyEvent(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [],
+                          isARepeat: Bool = false) -> NSEvent? {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
                          timestamp: 0, windowNumber: 0, context: nil,
                          characters: characters, charactersIgnoringModifiers: characters,
-                         isARepeat: false, keyCode: keyCode)
+                         isARepeat: isARepeat, keyCode: keyCode)
     }
 
     // MARK: Loading
@@ -95,6 +100,36 @@ final class EditorModelTests {
 
         #expect(model.segments[0].start == 0)
         #expect(beepCount == 1)
+    }
+
+    @Test func segmentsCanBeOneFrameLong() {
+        for i in 0..<58 {
+            model.segments = [Segment(start: 0, end: model.duration, colorIndex: 0)]
+            model.selectedSegmentID = model.segments[0].id
+            model.seek(to: 0)
+            model.stepFrame(i)
+            model.setStart()
+            model.stepFrame(1)
+            model.setEnd()
+            #expect(isApproximately(model.segments[0].duration, frame, tolerance: 0.0001), "frame \(i)")
+        }
+        #expect(beepCount == 0)
+
+        // Shorter than a frame is still refused.
+        model.seek(to: model.segments[0].start + frame / 2)
+        model.setEnd()
+        #expect(beepCount == 1)
+    }
+
+    @Test func theLastFrameCanBeAddedAndSplitOff() {
+        model.seek(to: model.duration)
+        model.stepFrame(-1)
+        model.splitSelectedSegment()
+        #expect(model.segments.count == 2)
+        model.deleteSelectedSegment()
+        model.addSegment()
+        #expect(model.segments.count == 2)
+        #expect(beepCount == 0)
     }
 
     // MARK: Segment editing
@@ -204,6 +239,17 @@ final class EditorModelTests {
         #expect(isApproximately(model.segments[0].start, model.duration - frame, tolerance: 0.0001))
     }
 
+    /// Rounding allows segments slightly under a frame, at the ends of the video too.
+    @Test func movingAnEdgeOfAVeryShortSegmentStaysInsideTheVideo() {
+        let short = 0.96 * frame
+        model.segments = [Segment(start: 0, end: short, colorIndex: 0),
+                          Segment(start: model.duration - short, end: model.duration, colorIndex: 1)]
+        model.moveEdge(of: model.segments[0].id, start: 1)
+        #expect(model.segments[0].start == 0)
+        model.moveEdge(of: model.segments[1].id, end: 1)
+        #expect(model.segments[1].end == model.duration)
+    }
+
     // MARK: Navigation
 
     @Test func seekingIsClampedToTheVideo() {
@@ -211,6 +257,40 @@ final class EditorModelTests {
         #expect(model.currentTime == 0)
         model.seek(to: 99)
         #expect(model.currentTime == model.duration)
+    }
+
+    @Test func seekingRightAfterOpeningIsKept() async throws {
+        await model.load(source)
+        model.seek(to: 1)
+        try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(isApproximately(model.currentTime, 1, tolerance: 0.001))
+        #expect(isApproximately(model.player.currentTime().seconds, 1, tolerance: 0.001))
+
+        // The seek counts as finished, so playback reports its time.
+        model.togglePlay()
+        try await wait(for: "playback") { model.currentTime >= 1.1 }
+        model.player.pause()
+    }
+
+    /// Pausing reports the time before the seek, which must not replace the new one.
+    @Test func seekingDuringPlaybackNeverGoesBackToTheOldTime() async throws {
+        try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
+        model.togglePlay()
+        try await wait(for: "playback") { model.currentTime >= 0.2 }
+
+        let target = model.currentTime + 1
+        var times: [Double] = []
+        let observation = model.$currentTime.dropFirst().sink { times.append($0) }
+        defer { observation.cancel() }
+        model.seek(by: 1)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        #expect(times.allSatisfy { isApproximately($0, target, tolerance: 0.001) }, "\(times)")
+
+        // Playback reports its time again afterwards.
+        model.togglePlay()
+        try await wait(for: "playback after the seek") { model.currentTime >= target + 0.1 }
+        model.player.pause()
     }
 
     @Test func steppingMovesByWholeFrames() {
@@ -347,6 +427,36 @@ final class EditorModelTests {
         #expect(model.mergeRanges(for: overlapping, cutMode: .keyframe).count == 2)
     }
 
+    /// A short segment inside the first one comes between two ranges that share a GOP.
+    @Test func mergedKeyframeCutsDoNotRepeatAnEarlierRange() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count >= 3)
+        let keyframe = model.keyframes[2]
+        let segments = [Segment(start: 0, end: keyframe + 0.1, colorIndex: 0),
+                        Segment(start: 0.1, end: 0.3, colorIndex: 1),
+                        Segment(start: keyframe + 0.2, end: model.duration, colorIndex: 2)]
+        let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+        try #require(ranges.count == 3)
+        #expect(isApproximately(ranges[0].end.seconds, keyframe + 0.1, tolerance: 0.001))
+        #expect(isApproximately(ranges[2].start.seconds, keyframe + 0.2, tolerance: 0.001))
+        #expect(isApproximately(ranges[2].end.seconds, model.duration, tolerance: 0.001))
+    }
+
+    /// The third range starts where marked. Joining the fourth to it must not move it back.
+    @Test func joiningRangesDoesNotRepeatAnEarlierOne() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count >= 3)
+        let keyframe = model.keyframes[2]
+        let segments = [Segment(start: 0, end: keyframe + 0.1, colorIndex: 0),
+                        Segment(start: 0.1, end: 0.3, colorIndex: 1),
+                        Segment(start: keyframe + 0.2, end: keyframe + 0.25, colorIndex: 2),
+                        Segment(start: keyframe + 0.3, end: model.duration, colorIndex: 3)]
+        let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+        try #require(ranges.count == 3)
+        #expect(isApproximately(ranges[2].start.seconds, keyframe + 0.2, tolerance: 0.001))
+        #expect(isApproximately(ranges[2].end.seconds, model.duration, tolerance: 0.001))
+    }
+
     // MARK: Fractional frame rates
 
     @Test func fractionalFrameRatesUseExactTimes() async throws {
@@ -441,19 +551,10 @@ final class EditorModelTests {
         try await waitForKeyframes()
         let expected = model.keyframes
 
-        let composition = AVMutableComposition()
-        // Tracks don't keep their asset alive, and the export still needs both.
-        let assets = [AVURLAsset(url: hidden), AVURLAsset(url: source)]
-        for (asset, isEnabled) in zip(assets, [false, true]) {
-            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
-            let target = try #require(composition.addMutableTrack(withMediaType: .video,
-                                                                  preferredTrackID: kCMPersistentTrackID_Invalid))
-            try target.insertTimeRange(try await track.load(.timeRange), of: track, at: .zero)
-            target.isEnabled = isEnabled
-        }
         let output = folder.appendingPathComponent("two-tracks.mov")
-        try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
-        withExtendedLifetime(assets) {}
+        try await TestVideo.combine([(hidden, .video), (source, .video)], to: output) { i, track in
+            track.isEnabled = i == 1
+        }
         let exported = AVURLAsset(url: output)
         let first = try #require(try await exported.loadTracks(withMediaType: .video).first)
         try #require(try await !first.load(.isEnabled))
@@ -497,9 +598,7 @@ final class EditorModelTests {
         await loading.value
         #expect(model.url == source)
 
-        for _ in 0..<250 where model.isExporting {
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
+        try await wait(for: "export") { !model.isExporting }
         #expect(model.exportedURLs.count == 1)
     }
 
@@ -532,9 +631,7 @@ final class EditorModelTests {
         }
         defer { observation.cancel() }
         model.export(with: ExportOptions(mode: .separate, container: .mov, cutMode: .precise, folder: folder))
-        for _ in 0..<250 where model.isExporting {
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
+        try await wait(for: "export") { !model.isExporting }
 
         #expect(started == 2)
         #expect(model.errorMessage != nil)
@@ -571,6 +668,24 @@ final class EditorModelTests {
 
         #expect(isApproximately(model.segments[0].start, 0.5, tolerance: 0.001))
         #expect(isApproximately(model.segments[0].end, 1.5, tolerance: 0.001))
+    }
+
+    @Test(arguments: [("\u{7F}", UInt16(51)), ("n", 45), ("s", 1), ("i", 34), ("o", 31), (" ", 49)])
+    func holdingAKeyDownDoesNotRepeatEdits(characters: String, keyCode: UInt16) throws {
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        model.seek(to: 1.5)
+        let segments = model.segments
+        #expect(model.handleKey(try #require(keyEvent(characters, keyCode: keyCode, isARepeat: true))))
+        #expect(model.segments == segments)
+        #expect(model.player.timeControlStatus == .paused)
+        #expect(beepCount == 0)
+    }
+
+    @Test func holdingAnArrowKeyKeepsStepping() throws {
+        model.seek(to: 0)
+        #expect(model.handleKey(try #require(keyEvent("", keyCode: 124, isARepeat: true))))
+        #expect(isApproximately(model.currentTime, frame, tolerance: 0.0001))
     }
 
     @Test func commandShortcutsAreLeftToTheMenu() throws {

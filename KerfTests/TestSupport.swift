@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreVideo
 import Foundation
+@testable import Kerf
 
 enum TestSupportError: Error {
     case writerFailed(Error?)
@@ -9,21 +10,22 @@ enum TestSupportError: Error {
 
 /// Creates small H.264 test videos on disk.
 enum TestVideo {
-    /// Writes a 64×64 H.264 QuickTime movie with a keyframe at least every
+    /// Writes a 64×64 QuickTime movie, H.264 by default, with a keyframe at least every
     /// `keyframeInterval` frames and returns its URL in the temporary directory.
     /// `frameTimes` gives each frame its own start, in units of 1/600 s, instead of a fixed rate.
     static func make(seconds: Double = 2,
                      keyframeInterval: Int = 15,
                      frameDuration: CMTime = CMTime(value: 1, timescale: 30),
                      frameTimes: [Int64]? = nil,
-                     withTimecode: Bool = false) async throws -> URL {
+                     withTimecode: Bool = false,
+                     codec: AVVideoCodecType = .h264) async throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("kerf-test-\(UUID().uuidString)")
             .appendingPathExtension("mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
 
-        let settings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+        var settings: [String: Any] = [
+            AVVideoCodecKey: codec,
             AVVideoWidthKey: 64,
             AVVideoHeightKey: 64,
             AVVideoCompressionPropertiesKey: [
@@ -32,6 +34,8 @@ enum TestVideo {
                 AVVideoAllowFrameReorderingKey: frameTimes != nil,
             ] as [String: Any],
         ]
+        // ProRes has only keyframes and refuses these settings.
+        if codec != .h264 { settings[AVVideoCompressionPropertiesKey] = nil }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
         input.mediaTimeScale = frameTimes == nil ? frameDuration.timescale : 600
@@ -113,6 +117,25 @@ enum TestVideo {
         alternate.isEnabled = false
         alternate.languageCode = "jpn"
         try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
+    }
+
+    /// Writes a movie with the first track of the given type from each source.
+    static func combine(_ sources: [(url: URL, type: AVMediaType)], to output: URL,
+                        configure: (Int, AVMutableCompositionTrack) -> Void) async throws {
+        let composition = AVMutableComposition()
+        // Tracks don't keep their asset alive, and the export still needs them all.
+        let assets = sources.map { AVURLAsset(url: $0.url) }
+        for (i, asset) in assets.enumerated() {
+            let type = sources[i].type
+            guard let track = try await asset.loadTracks(withMediaType: type).first,
+                  let target = composition.addMutableTrack(withMediaType: type,
+                                                           preferredTrackID: kCMPersistentTrackID_Invalid)
+            else { throw TestSupportError.writerFailed(nil) }
+            try target.insertTimeRange(try await track.load(.timeRange), of: track, at: .zero)
+            configure(i, target)
+        }
+        try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
+        withExtendedLifetime(assets) {}
     }
 
     /// Writes one second of silence.
