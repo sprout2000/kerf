@@ -136,14 +136,17 @@ struct CutTimeline: View {
 
     /// Stands in for the drawing, which VoiceOver can't see into. Never shown.
     private func accessibilityElements(in size: CGSize) -> some View {
-        ZStack(alignment: .topLeading) {
+        // Whole seconds during playback, so VoiceOver doesn't talk over the video all the time.
+        let playhead = model.isPlaying ? model.currentTime.rounded(.down) : model.currentTime
+        return ZStack(alignment: .topLeading) {
             if model.duration > 0 {
                 // On the ruler, so it doesn't overlap the segments.
-                Slider(value: Binding(get: { model.currentTime }, set: { model.scrub(to: $0) }),
+                Slider(value: Binding(get: { playhead }, set: { model.scrub(to: $0) }),
                        in: 0...model.duration)
                     .frame(width: size.width, height: Self.bandTop)
                     .accessibilityLabel("Playhead")
-                    .accessibilityValue(TimeFormat.spoken(model.currentTime))
+                    .accessibilityValue(TimeFormat.spoken(playhead))
+                    .accessibilityAddTraits(.updatesFrequently)
                     // The slider's own steps are a tenth of the video.
                     .accessibilityAdjustableAction { direction in
                         switch direction {
