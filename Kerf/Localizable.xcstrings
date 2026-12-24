@@ -481,6 +481,46 @@
         }
       }
     },
+    "A keyframe cut can't leave out everything between the segments: %@ in total will still play. A precise cut hides it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ein Schnitt am Schlüsselbild kann nicht alles zwischen den Segmenten weglassen. Weiterhin abgespielt werden insgesamt: %@. Ein genauer Schnitt blendet das aus."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Un corte en fotograma clave no puede eliminar todo lo que hay entre los segmentos. Total que se seguirá reproduciendo: %@. Un corte preciso lo oculta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Une coupe sur image clé ne peut pas retirer tout ce qui se trouve entre les segments. Durée totale qui sera quand même lue : %@. Une coupe précise la masque."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "キーフレームカットでは、セグメントの間をすべて取り除くことはできません。合計%@がそのまま再生されます。正確なカットなら表示されません。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Um corte no quadro-chave não consegue remover tudo o que está entre os segmentos. Total que ainda será reproduzido: %@. Um corte preciso oculta essa parte."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "关键帧剪切无法去除片段之间的全部内容，总共仍会播放%@。精确剪切则会将其隐藏。"
+          }
+        }
+      }
+    },
     "An export is still in progress." : {
       "localizations" : {
         "de" : {
@@ -4287,6 +4327,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在访达中显示"
+          }
+        }
+      }
+    },
+    "Some segments will start exactly where marked, as in a precise cut, so that no frames are repeated." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Einige Segmente beginnen wie beim genauen Schnitt exakt an der markierten Stelle, damit sich keine Bilder wiederholen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Algunos segmentos empezarán exactamente donde se marcaron, como en un corte preciso, para que no se repita ningún fotograma."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Certains segments commenceront exactement à l’endroit marqué, comme avec une coupe précise, afin qu’aucune image ne soit répétée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "同じフレームが繰り返されないように、一部のセグメントは、正確なカットと同じように、指定した位置からそのまま始まります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Alguns segmentos começarão exatamente onde foram marcados, como em um corte preciso, para que nenhum quadro se repita."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "为避免画面重复，部分片段将像精确剪切一样从标记位置精确开始。"
           }
         }
       }

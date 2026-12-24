@@ -771,12 +771,50 @@ final class EditorModelTests {
         let segments = [Segment(start: 0, end: cut, colorIndex: 0),
                         Segment(start: cut, end: model.duration, colorIndex: 1)]
 
-        let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+        let ranges = model.merge(segments, cutMode: .keyframe).ranges
         #expect(ranges.count == 1)
         #expect(ranges.first?.start == .zero)
         #expect(isApproximately(ranges.first?.end.seconds ?? -1, model.duration, tolerance: 0.001))
 
-        #expect(model.mergeRanges(for: segments, cutMode: .precise).count == 2)
+        #expect(model.merge(segments, cutMode: .precise).ranges.count == 2)
+    }
+
+    /// The second of two segments can only start from a keyframe. What lies between that and its
+    /// marked start plays too, or everything between the two if there's no keyframe there.
+    @Test func partsThatAMergeKeepsAreNoticed() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count >= 3)
+        let keyframe = model.keyframes[1]
+        let segments = [Segment(start: 0, end: keyframe + 0.1, colorIndex: 0),
+                        Segment(start: keyframe + 0.3, end: model.duration, colorIndex: 1)]
+        let merge = model.merge(segments, cutMode: .keyframe)
+        #expect(merge.ranges.count == 1)
+        #expect(isApproximately(merge.keptBetweenSegments, 0.2, tolerance: 0.001))
+        #expect(!merge.startsSomeWhereMarked)
+        #expect(model.merge(segments, cutMode: .precise).keptBetweenSegments == 0)
+
+        // The second one starts from a keyframe between the two, so only what follows that plays.
+        let separate = [Segment(start: 0, end: keyframe - 0.2, colorIndex: 0),
+                        Segment(start: keyframe + 0.1, end: model.duration, colorIndex: 1)]
+        #expect(model.merge(separate, cutMode: .keyframe).ranges.count == 2)
+        #expect(isApproximately(model.merge(separate, cutMode: .keyframe).keptBetweenSegments, 0.1, tolerance: 0.001))
+        // What plays before the first one isn't between segments.
+        #expect(model.merge([separate[1]], cutMode: .keyframe).keptBetweenSegments == 0)
+        #expect(!model.merge(separate, cutMode: .keyframe).startsSomeWhereMarked)
+    }
+
+    @Test func segmentsThatAMergeStartsWhereMarkedAreNoticed() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count >= 3)
+        let keyframe = model.keyframes[1]
+        func startsSomeWhereMarked(second start: Double) -> Bool {
+            model.merge([Segment(start: 0, end: keyframe + 0.3, colorIndex: 0),
+                         Segment(start: start, end: model.duration, colorIndex: 1)],
+                        cutMode: .keyframe).startsSomeWhereMarked
+        }
+        #expect(startsSomeWhereMarked(second: keyframe + 0.1))
+        // It starts there anyway.
+        #expect(!startsSomeWhereMarked(second: keyframe))
     }
 
     @Test func mergeKeepsSeparateAndDeliberatelyOverlappingSegments() async throws {
@@ -785,11 +823,11 @@ final class EditorModelTests {
         let last = try #require(model.keyframes.last)
         let separate = [Segment(start: 0, end: 0.3, colorIndex: 0),
                         Segment(start: last, end: model.duration, colorIndex: 1)]
-        #expect(model.mergeRanges(for: separate, cutMode: .keyframe).count == 2)
+        #expect(model.merge(separate, cutMode: .keyframe).ranges.count == 2)
 
         let overlapping = [Segment(start: 0, end: 1.5, colorIndex: 0),
                            Segment(start: 1.0, end: model.duration, colorIndex: 1)]
-        #expect(model.mergeRanges(for: overlapping, cutMode: .keyframe).count == 2)
+        #expect(model.merge(overlapping, cutMode: .keyframe).ranges.count == 2)
     }
 
     /// A short segment inside the first one comes between two ranges that share a GOP.
@@ -800,7 +838,7 @@ final class EditorModelTests {
         let segments = [Segment(start: 0, end: keyframe + 0.1, colorIndex: 0),
                         Segment(start: 0.1, end: 0.3, colorIndex: 1),
                         Segment(start: keyframe + 0.2, end: model.duration, colorIndex: 2)]
-        let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+        let ranges = model.merge(segments, cutMode: .keyframe).ranges
         try #require(ranges.count == 3)
         #expect(isApproximately(ranges[0].end.seconds, keyframe + 0.1, tolerance: 0.001))
         #expect(isApproximately(ranges[2].start.seconds, keyframe + 0.2, tolerance: 0.001))
@@ -816,7 +854,7 @@ final class EditorModelTests {
                         Segment(start: 0.1, end: 0.3, colorIndex: 1),
                         Segment(start: keyframe + 0.2, end: keyframe + 0.25, colorIndex: 2),
                         Segment(start: keyframe + 0.3, end: model.duration, colorIndex: 3)]
-        let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+        let ranges = model.merge(segments, cutMode: .keyframe).ranges
         try #require(ranges.count == 3)
         #expect(isApproximately(ranges[2].start.seconds, keyframe + 0.2, tolerance: 0.001))
         #expect(isApproximately(ranges[2].end.seconds, model.duration, tolerance: 0.001))
@@ -830,7 +868,7 @@ final class EditorModelTests {
         let segments = [Segment(start: 0, end: keyframe + 0.3, colorIndex: 0),
                         Segment(start: 0.1, end: keyframe + 0.1, colorIndex: 1),
                         Segment(start: keyframe + 0.4, end: model.duration, colorIndex: 2)]
-        let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+        let ranges = model.merge(segments, cutMode: .keyframe).ranges
         try #require(ranges.count == 3)
         #expect(isApproximately(ranges[2].start.seconds, keyframe + 0.4, tolerance: 0.001))
     }
@@ -842,7 +880,7 @@ final class EditorModelTests {
         let cut = model.keyframes[2] + 0.3
         let segments = [Segment(start: 0, end: cut + 0.02, colorIndex: 0),
                         Segment(start: cut, end: model.duration, colorIndex: 1)]
-        let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+        let ranges = model.merge(segments, cutMode: .keyframe).ranges
         try #require(ranges.count == 2)
         #expect(isApproximately(ranges[1].start.seconds, cut, tolerance: 0.001))
     }
@@ -864,7 +902,7 @@ final class EditorModelTests {
             for b in all where b.start >= a.start {
                 for c in all where c.start >= b.start {
                     let segments = [a, b, c]
-                    let ranges = model.mergeRanges(for: segments, cutMode: .keyframe)
+                    let ranges = model.merge(segments, cutMode: .keyframe).ranges
                     let isRight = moments.allSatisfy { moment in
                         let marked = segments.filter { $0.start <= moment.seconds && moment.seconds < $0.end }.count
                         let played = ranges.filter { $0.containsTime(moment) }.count

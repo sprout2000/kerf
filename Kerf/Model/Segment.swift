@@ -29,7 +29,7 @@ enum TimeFormat {
         return String(format: "%02d:%02d:%02d.%03d", h, m, s, ms)
     }
 
-    /// For VoiceOver, in the user's language: `1 minute, 5.25 seconds`
+    /// For VoiceOver and sentences, in the user's language: `1 minute, 5.25 seconds`
     static func spoken(_ seconds: Double, locale: Locale = .current) -> String {
         guard seconds.isFinite else { return "" }
         return Duration.seconds(max(0, seconds)).formatted(
