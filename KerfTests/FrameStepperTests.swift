@@ -62,6 +62,65 @@ final class FrameStepperTests {
         try await expectSteppingVisitsEveryFrame(of: source)
     }
 
+    /// Frames shorter than the average still make a segment.
+    @Test func everyFrameCanBeASegment() async throws {
+        let model = EditorModel()
+        var beeps = 0
+        model.beep = { beeps += 1 }
+        await model.load(source)
+        let frames = try await shownFrames(of: source)
+        for (start, end) in zip(frames, frames.dropFirst()) {
+            model.segments = [Segment(start: 0, end: model.duration, colorIndex: 0)]
+            let id = model.segments[0].id
+            model.selectedSegmentID = id
+            model.seek(to: start)
+            model.setStart()
+            model.seek(to: end)
+            model.setEnd()
+            #expect(isApproximately(model.segments[0].duration, end - start, tolerance: 0.0001), "\(start)")
+
+            // Dragging the edges stops at one frame too, or at an average one if that's shorter.
+            let shortest = min(end - start, 1 / model.frameRate)
+            model.moveEdge(of: id, end: model.duration)
+            model.moveEdge(of: id, end: 0)
+            #expect(isApproximately(model.segments[0].end, start + shortest, tolerance: 0.0001))
+            model.moveEdge(of: id, end: end)
+            model.moveEdge(of: id, start: 0)
+            model.moveEdge(of: id, start: model.duration)
+            #expect(isApproximately(model.segments[0].start, end - shortest, tolerance: 0.0001))
+        }
+        #expect(beeps == 0)
+    }
+
+    /// In screen recordings, a frame stays until something changes.
+    @Test func aLongStillFrameCanBeCut() async throws {
+        // One frame lasts from 0.5 to 1.8 s.
+        var times = Array(stride(from: Int64(0), through: 300, by: 20))
+        times += Array(stride(from: Int64(1080), to: 1320, by: 20))
+        let still = try await TestVideo.make(seconds: 2.2, frameTimes: times)
+        defer { try? FileManager.default.removeItem(at: still) }
+        let model = EditorModel()
+        var beeps = 0
+        model.beep = { beeps += 1 }
+        await model.load(still)
+
+        model.seek(to: 0.8)
+        model.setStart()
+        model.seek(to: 1.5)
+        model.setEnd()
+        model.seek(to: 1.2)
+        model.splitSelectedSegment()
+        #expect(beeps == 0)
+        #expect(model.segments.map(\.start) == [0.8, 1.2])
+        #expect(model.segments.map(\.end) == [1.2, 1.5])
+
+        let id = model.segments[0].id
+        model.moveEdge(of: id, end: 1)
+        model.moveEdge(of: id, start: 0.9)
+        #expect(model.segments[0].start == 0.9)
+        #expect(model.segments[0].end == 1)
+    }
+
     /// The second edit starts in the middle of a frame.
     @Test func severalEdits() async throws {
         let output = folder.appendingPathComponent("cut.mov")

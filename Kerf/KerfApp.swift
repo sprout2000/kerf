@@ -94,8 +94,8 @@ struct KerfCommands: Commands {
             Button("Open…") { model.presentOpenPanel() }
                 .keyboardShortcut("o")
                 .disabled(model.isExporting)
-        }
-        CommandGroup(replacing: .saveItem) {
+            Divider()
+            // Not in place of `.saveItem`, which has the standard Close command.
             Button("Export…") { model.isExportSheetPresented = true }
                 .keyboardShortcut("e")
                 .disabled(!model.canExport)

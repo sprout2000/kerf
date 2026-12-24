@@ -12,7 +12,7 @@ struct ContentView: View {
                 EditorView()
             }
         }
-        .frame(minWidth: 920, minHeight: 600)
+        .frame(minWidth: EditorView.minimumWidth, minHeight: 600)
         .navigationTitle(model.url?.lastPathComponent ?? "Kerf")
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first else { return false }
@@ -89,6 +89,11 @@ struct WelcomeView: View {
 }
 
 struct EditorView: View {
+    /// Fits the control bar without its button titles.
+    static let minimumWidth: CGFloat = 960
+    static let sidebarWidth: CGFloat = 300
+    static let controlBarPadding: CGFloat = 12
+
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -100,12 +105,12 @@ struct EditorView: View {
                     .padding(.horizontal, 8)
                     .padding(.top, 8)
                 ControlBar()
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, Self.controlBarPadding)
                     .padding(.vertical, 10)
             }
             Divider()
             SegmentListView()
-                .frame(width: 300)
+                .frame(width: Self.sidebarWidth)
         }
     }
 }
