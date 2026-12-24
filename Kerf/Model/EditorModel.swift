@@ -46,7 +46,7 @@ final class EditorModel: ObservableObject {
     /// start exactly where marked.
     var areKeyframesUnavailable: Bool { !isScanningKeyframes && keyframes.isEmpty }
     private var assetDuration = CMTime.zero
-    /// A multiple of the video track's timescale, so frame times convert without rounding.
+    /// Fine enough for the start of every frame, so frame times convert without rounding.
     private var timescale: CMTimeScale = 90_000
     private var frameStepper: FrameStepper?
 
@@ -114,10 +114,10 @@ final class EditorModel: ObservableObject {
     func segment(_ id: Segment.ID) -> Segment? { segments.first { $0.id == id } }
     /// The earliest end of a segment that starts at `start`: segments last at least one frame.
     /// A frame may stay on screen for seconds, as in screen recordings, so an average frame
-    /// is enough too.
+    /// is enough too. The rest of a frame isn't, if `start` is in the middle of one.
     private func earliestEnd(from start: Double) -> Double {
         guard let frameStepper else { return start }
-        return min(frameStepper.time(from: mediaTime(start), by: 1).seconds, start + 1 / frameRate)
+        return start + min(frameStepper.frameDuration(at: mediaTime(start)).seconds, 1 / frameRate)
     }
     private func latestStart(to end: Double) -> Double {
         guard let frameStepper else { return end }
@@ -128,6 +128,8 @@ final class EditorModel: ObservableObject {
     }
     /// Where the player is or, during a seek, where it will be.
     var playerTime: CMTime { pendingSeek?.time ?? player.currentTime() }
+    /// The time of the frame to save: the player goes on showing one where the video has none.
+    var snapshotTime: CMTime { frameStepper?.timeWithFrame(near: playerTime) ?? playerTime }
     /// The time for cut points and steps. During playback `currentTime` lags behind by up to 1/30 s.
     private var playheadTime: Double {
         guard player.timeControlStatus != .paused, pendingSeek == nil else { return currentTime }
@@ -174,12 +176,9 @@ final class EditorModel: ObservableObject {
                 throw EditorError.unsupported(url.lastPathComponent)
             }
             var fps = 30.0
-            var timescale: CMTimeScale = 90_000
-            let (nominal, minFrame, trackScale) = try await videoTrack.load(
-                .nominalFrameRate, .minFrameDuration, .naturalTimeScale)
-            if trackScale > 0 {
-                timescale = trackScale * max(1, 90_000 / trackScale)
-            }
+            let (nominal, minFrame, trackScale, segments) = try await videoTrack.load(
+                .nominalFrameRate, .minFrameDuration, .naturalTimeScale, .segments)
+            let timescale = FrameStepper.timescale(trackScale: trackScale, segments: segments)
             // Nominal first: on variable-frame-rate video the shortest frame
             // interval can be much shorter than the typical one.
             if nominal > 0 { fps = Double(nominal) }
@@ -189,7 +188,7 @@ final class EditorModel: ObservableObject {
             if minSeconds > 0, nominal <= 0 || abs(fps * minSeconds - 1) < 1e-5 {
                 fps = 1 / minSeconds
             }
-            let frameStepper = FrameStepper(track: videoTrack, segments: try await videoTrack.load(.segments),
+            let frameStepper = FrameStepper(track: videoTrack, segments: segments,
                                             duration: cmDuration, frameRate: fps, timescale: timescale)
             let summary = await Self.describe(tracks: tracks, fps: fps)
             guard generation == loadGeneration else { return }
@@ -316,10 +315,10 @@ final class EditorModel: ObservableObject {
         return low
     }
 
-    /// The time on the video track's own time grid. `CMTime(seconds:preferredTimescale:)`
+    /// The time on a grid that every frame starts on. `CMTime(seconds:preferredTimescale:)`
     /// truncates, which can land just before a frame and select the previous one.
     ///
-    /// Edit lists can shift keyframes off that grid, so a time that means a keyframe
+    /// Edits that change the speed can still shift keyframes off that grid, so a time that means a keyframe
     /// returns the keyframe's exact time.
     func mediaTime(_ seconds: Double) -> CMTime {
         let tick = 1 / Double(timescale)
@@ -396,7 +395,7 @@ final class EditorModel: ObservableObject {
     func stepFrame(_ count: Int) {
         guard let frameStepper else { return }
         let start = pauseAtPlayhead()
-        // Seeks to the exact time: edit lists can shift frames off the grid of `mediaTime`.
+        // Seeks to the exact time: some edits shift frames off the grid of `mediaTime`.
         let time = frameStepper.time(from: mediaTime(start), by: count)
         seek(to: time, seconds: time.seconds)
     }
@@ -556,7 +555,7 @@ final class EditorModel: ObservableObject {
     func saveSnapshot() {
         guard let asset, let url else { return }
         player.pause()
-        let time = playerTime
+        let time = snapshotTime
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .jpeg]
         panel.directoryURL = url.deletingLastPathComponent()
