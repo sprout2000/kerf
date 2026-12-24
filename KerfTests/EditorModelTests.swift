@@ -34,6 +34,13 @@ final class EditorModelTests {
         try await wait(for: "player") { model.player.currentItem?.status == .readyToPlay }
     }
 
+    /// Blocks the main thread, so the player runs on without its time being reported.
+    /// Returns the player's time.
+    private func playUnreported() -> Double {
+        Thread.sleep(forTimeInterval: 0.1)
+        return model.player.currentTime().seconds
+    }
+
     private func waitForKeyframes() async throws {
         try await wait(for: "keyframe scan") { !model.isScanningKeyframes }
     }
@@ -82,10 +89,7 @@ final class EditorModelTests {
         try await waitForPlayer()
         model.togglePlay()
         try await wait(for: "playback") { model.currentTime >= 0.2 }
-        // Block the main thread, so the player runs on without its time being reported.
-        let block = { Thread.sleep(forTimeInterval: 0.1) }
-        block()
-        let before = model.player.currentTime().seconds
+        let before = playUnreported()
         model.setEnd()
         let after = model.player.currentTime().seconds
         model.player.pause()
@@ -368,25 +372,25 @@ final class EditorModelTests {
         #expect(times.allSatisfy { $0 < 1 }, "\(times)")
     }
 
-    @Test(arguments: ["frame", "second", "keyframe"])
-    func navigatingDuringPlaybackStartsFromThePlayersOwnTime(step: String) async throws {
+    enum Navigation: CaseIterable { case frame, second, keyframe }
+
+    @Test(arguments: Navigation.allCases)
+    func navigatingDuringPlaybackStartsFromThePlayersOwnTime(by navigation: Navigation) async throws {
         try await waitForPlayer()
         try await waitForKeyframes()
-        if step == "keyframe" { model.seek(to: 0.3) }
+        // The keyframe at 0.5 s passes while the time isn't reported.
+        model.seek(to: 0.3)
         model.togglePlay()
-        try await wait(for: "playback") { model.isPlaying && model.currentTime >= 0.35 }
-        // Block the main thread, so the player runs on without its time being reported.
-        let block = { Thread.sleep(forTimeInterval: 0.3) }
-        block()
-        let before = model.player.currentTime().seconds
-        switch step {
-        case "frame":
+        try await wait(for: "playback") { model.isPlaying && model.currentTime >= 0.42 }
+        let before = playUnreported()
+        switch navigation {
+        case .frame:
             model.stepFrame(1)
             #expect(model.currentTime > before)
-        case "second":
+        case .second:
             model.seek(by: 1)
-            #expect(model.currentTime >= min(before + 1, model.duration))
-        default:
+            #expect(model.currentTime >= before + 1)
+        case .keyframe:
             model.jumpToKeyframe(forward: true)
             #expect(model.currentTime > before)
         }
