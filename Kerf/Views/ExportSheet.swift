@@ -44,7 +44,16 @@ struct ExportSheet: View {
                     }
                     .pickerStyle(.radioGroup)
                 } footer: {
-                    footnote(cutModeDescription)
+                    VStack(alignment: .leading, spacing: 6) {
+                        footnote(cutModeDescription)
+                        if let keptPartsWarning {
+                            Label { footnote(keptPartsWarning) } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                    }
                 }
 
                 Section {
@@ -100,6 +109,16 @@ struct ExportSheet: View {
         }
     }
 
+    private var merge: EditorModel.Merge? {
+        mode == .merge ? model.merge(model.enabledSegments, cutMode: cutMode) : nil
+    }
+
+    private var keptPartsWarning: String? {
+        // Less is shown as 0 seconds.
+        guard let kept = merge?.keptBetweenSegments, kept >= 0.005 else { return nil }
+        return String(localized: "A keyframe cut can't leave out everything between the segments: \(TimeFormat.spoken(kept)) in total will stay in the file. A precise cut leaves it out.")
+    }
+
     private var cutModeDescription: String {
         switch cutMode {
         case .keyframe:
@@ -110,6 +129,9 @@ struct ExportSheet: View {
                 text += " " + String(localized: "The keyframes of this video couldn't be read, so segments will start exactly where marked, as in a precise cut.")
             } else if model.hasSegmentsWithoutKeyframe {
                 text += " " + String(localized: "Segments with no keyframe before them will start exactly where marked, as in a precise cut.")
+            }
+            if merge?.startsSomeWhereMarked == true {
+                text += " " + String(localized: "Some segments will start exactly where marked, as in a precise cut, so that no frames are repeated.")
             }
             return text
         case .precise:

@@ -730,36 +730,49 @@ final class EditorModel: ObservableObject {
         return enabledSegments.contains { keyframe(before: max($0.start, firstFrame)) == nil }
     }
 
-    /// The ranges to join for a merged export of `segments`, which must be sorted by start.
+    /// What a merged export joins, and how that differs from what was marked.
+    struct Merge {
+        var ranges: [CMTimeRange] = []
+        /// How much between the segments stays in the file, in seconds.
+        var keptBetweenSegments: Double = 0
+        /// A keyframe cut starts some segments where marked, as moving them back would repeat frames.
+        var startsSomeWhereMarked = false
+    }
+
+    /// `segments` must be sorted by start.
     ///
     /// A keyframe cut can move a start back into an earlier range. If that's the previous one and
     /// nothing before it lasts longer, the two are joined, so that nothing plays twice. Otherwise
     /// the later one starts where marked instead. Parts that the user made overlap still play once
     /// for each segment.
-    func mergeRanges(for segments: [Segment], cutMode: CutMode) -> [CMTimeRange] {
-        guard cutMode == .keyframe else { return segments.map { exportRange(for: $0, cutMode: cutMode) } }
-        var ranges: [CMTimeRange] = []
+    func merge(_ segments: [Segment], cutMode: CutMode) -> Merge {
+        guard cutMode == .keyframe else {
+            return Merge(ranges: segments.map { exportRange(for: $0, cutMode: cutMode) })
+        }
+        var merge = Merge()
         for segment in segments {
             let range = exportRange(for: segment, cutMode: .keyframe)
             let markedStart = mediaTime(segment.start)
-            let latestEnd = ranges.map(\.end).max() ?? .zero
-            if let last = ranges.last, last.end == latestEnd, range.start <= last.end, last.end <= markedStart {
+            let latestEnd = merge.ranges.map(\.end).max() ?? .zero
+            if let last = merge.ranges.last, last.end == latestEnd, range.start <= last.end, last.end <= markedStart {
                 // Keep the start: moving it back could repeat a range before the last one.
-                ranges[ranges.count - 1] = CMTimeRange(start: last.start, end: range.end)
+                merge.ranges[merge.ranges.count - 1] = CMTimeRange(start: last.start, end: range.end)
+                merge.keptBetweenSegments += (markedStart - last.end).seconds
             } else if range.start < markedStart, range.start < latestEnd {
-                ranges.append(exportRange(for: segment, cutMode: .precise))
+                merge.ranges.append(exportRange(for: segment, cutMode: .precise))
+                merge.startsSomeWhereMarked = true
             } else {
-                ranges.append(range)
+                merge.ranges.append(range)
             }
         }
-        return ranges
+        return merge
     }
 
     /// Why an export with these options would leave out the video's timecode, or nil if it has none
     /// or keeps it.
     func timecodeLoss(mode: ExportMode, container: ContainerFormat, cutMode: CutMode) -> TimecodeLoss? {
         guard hasTimecode, let url else { return nil }
-        let merged = mode == .merge ? mergeRanges(for: enabledSegments, cutMode: cutMode) : []
+        let merged = mode == .merge ? merge(enabledSegments, cutMode: cutMode).ranges : []
         return Exporter.timecodeLoss(merging: merged, fileType: Exporter.fileType(for: container, source: url).0)
     }
 
@@ -785,7 +798,7 @@ final class EditorModel: ObservableObject {
         let (fileType, ext) = Exporter.fileType(for: options.container, source: url)
         let baseName = url.deletingPathExtension().lastPathComponent
         let ranges = options.mode == .merge
-            ? mergeRanges(for: selected, cutMode: options.cutMode)
+            ? merge(selected, cutMode: options.cutMode).ranges
             : selected.map { exportRange(for: $0, cutMode: options.cutMode) }
 
         /// Not on the main thread: if the folder's volume doesn't respond, this waits for it.
