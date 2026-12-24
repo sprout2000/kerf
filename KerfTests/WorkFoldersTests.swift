@@ -218,4 +218,28 @@ final class WorkFoldersTests {
         #expect(!exists(moved.appendingPathComponent(path)))
         #expect(next.leftovers().isEmpty)
     }
+
+    /// A copy made before the export has the same UUID, but not the folder.
+    @Test func aCopyOfTheDiskIsNotMistakenForIt() throws {
+        let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
+        let (copyVolume, copy) = (folder.appendingPathComponent("copy"), folder.appendingPathComponent("copy.dmg"))
+        let disk = try makeDisk("disk")
+        try FileManager.default.copyItem(at: disk, to: copy)
+        defer {
+            for url in [volume, moved, copyVolume] where exists(url) { try? hdiutil("detach", url.path, "-force") }
+        }
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        let id = WorkFolders.volume(of: left)
+        try hdiutil("detach", volume.path, "-force")
+
+        try hdiutil("attach", copy.path, "-nobrowse", "-mountpoint", copyVolume.path)
+        #expect(WorkFolders.volume(of: copyVolume) == id)
+        removeLeftovers()
+        #expect(next.leftovers().map(\.path) == [left.path])
+
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", moved.path)
+        removeLeftovers()
+        #expect(next.leftovers().isEmpty)
+    }
 }
