@@ -17,10 +17,21 @@ struct FrameStepper {
     init(track: AVAssetTrack, segments: [AVAssetTrackSegment], duration: CMTime,
          frameRate: Double, timescale: CMTimeScale) {
         self.track = track
-        self.edits = segments.filter { !$0.isEmpty }.map(\.timeMapping)
+        self.edits = segments.filter { !$0.isEmpty && $0.timeMapping.target.start < duration }
+            .map { Self.trimmed($0.timeMapping, to: duration) }
         self.duration = duration
         self.typicalFrame = CMTime(seconds: 1 / frameRate, preferredTimescale: timescale)
         self.tolerance = CMTime(value: 1, timescale: timescale)
+    }
+
+    /// The video may end a little before its track does.
+    private static func trimmed(_ edit: CMTimeMapping, to duration: CMTime) -> CMTimeMapping {
+        guard edit.target.end > duration else { return edit }
+        let target = CMTimeRange(start: edit.target.start, end: duration)
+        // Equal lengths stay exactly equal: they mean that the speed is unchanged.
+        let length = edit.source.duration == edit.target.duration ? target.duration
+            : CMTimeMapDurationFromRangeToRange(target.duration, fromRange: edit.target, toRange: edit.source)
+        return CMTimeMapping(source: CMTimeRange(start: edit.source.start, duration: length), target: target)
     }
 
     /// Frame starts read from the asset, moved off the frame before if they were rounded down.
@@ -74,10 +85,9 @@ struct FrameStepper {
         }
         guard let cursor = cursor(at: shown, in: edit) else { return time + typicalFrame }
         // Before the first frame, the cursor is already on the next one.
-        guard cursor.presentationTimeStamp > mediaTime(shown, in: edit)
-                || cursor.stepInPresentationOrder(byCount: 1) == 1,
-              cursor.presentationTimeStamp < edit.source.end
-        else { return edit.target.end }
+        if cursor.presentationTimeStamp <= mediaTime(shown, in: edit),
+           cursor.stepInPresentationOrder(byCount: 1) != 1 { return edit.target.end }
+        guard cursor.presentationTimeStamp < edit.source.end else { return edit.target.end }
         return timelineTime(cursor.presentationTimeStamp, in: edit)
     }
 
@@ -86,9 +96,6 @@ struct FrameStepper {
         let shown = time + tolerance
         if let edit = edits.last(where: { $0.target.containsTime(shown) }) {
             guard let cursor = cursor(at: shown, in: edit) else { return time - typicalFrame }
-            // The video may end before its track does. The last frame then still comes before the end.
-            let start = timelineTime(cursor.presentationTimeStamp, in: edit)
-            if shown >= duration, start + tolerance < duration { return start }
             if cursor.presentationTimeStamp > edit.source.start,
                cursor.stepInPresentationOrder(byCount: -1) == -1 {
                 return timelineTime(cursor.presentationTimeStamp, in: edit)
@@ -96,14 +103,11 @@ struct FrameStepper {
             // Already on the first frame of this edit.
             time = edit.target.start
         }
-        guard let edit = edits.last(where: { $0.target.end <= time + tolerance }) else {
-            return max(time - typicalFrame, .zero)
-        }
-        // No frames between that edit and this time.
-        if time - edit.target.end > tolerance {
-            return max(time - typicalFrame, edit.target.end)
-        }
-        return lastFrame(of: edit) ?? time - typicalFrame
+        let edit = edits.last { $0.target.end <= time + tolerance }
+        // No frames between that edit, or the start of the video, and this time.
+        let gapStart = edit?.target.end ?? .zero
+        if time - gapStart > tolerance { return max(time - typicalFrame, gapStart) }
+        return edit.flatMap(lastFrame) ?? time - typicalFrame
     }
 
     private func lastFrame(of edit: CMTimeMapping) -> CMTime? {
