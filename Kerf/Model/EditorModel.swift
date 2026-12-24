@@ -90,6 +90,8 @@ final class EditorModel: ObservableObject {
     /// Bumped by each `load` and export, so a slower, older load can't replace the video.
     private var loadGeneration = 0
     private var exportTask: Task<Void, Never>?
+    /// The latest snapshot being saved in each file.
+    private var snapshotTasks: [URL: Task<Void, Never>] = [:]
 
     init() {
         player.actionAtItemEnd = .pause
@@ -593,12 +595,23 @@ final class EditorModel: ObservableObject {
     }
 
     func saveSnapshot(of asset: AVAsset, at time: CMTime, to output: URL) async {
+        let previous = snapshotTasks[output]
+        let task = Task { await saveSnapshot(of: asset, at: time, to: output, after: previous) }
+        snapshotTasks[output] = task
+        await task.value
+        if snapshotTasks[output] == task { snapshotTasks[output] = nil }
+    }
+
+    /// Waits for `previous`, which saves an older frame in the same file, so that it can't replace this one.
+    private func saveSnapshot(of asset: AVAsset, at time: CMTime, to output: URL,
+                              after previous: Task<Void, Never>?) async {
         do {
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
             generator.requestedTimeToleranceBefore = .zero
             generator.requestedTimeToleranceAfter = .zero
             let (image, _) = try await generator.image(at: time)
+            await previous?.value
             try await BlockingIO.run { [writeSnapshot] _ in
                 let rep = NSBitmapImageRep(cgImage: image)
                 let isPNG = output.pathExtension.lowercased() == "png"

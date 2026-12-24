@@ -902,6 +902,38 @@ final class EditorModelTests {
         #expect(!volume.hasAnswered)
     }
 
+    /// Otherwise the older one could finish last and replace the newer one.
+    @Test func snapshotsInTheSameFileAreSavedInOrder() async throws {
+        let asset = try #require(model.asset)
+        let volume = StuckVolume()
+        defer { volume.release() }
+        let (writes, write) = AsyncStream.makeStream(of: (file: String, isAfterFirst: Bool).self)
+        model.writeSnapshot = { _, output in
+            if volume.wasAsked {
+                write.yield((output.lastPathComponent, volume.hasAnswered))
+            } else {
+                volume.block()
+            }
+        }
+        func save(_ name: String) {
+            Task { [model] in await model.saveSnapshot(of: asset, at: .zero, to: URL(fileURLWithPath: "/\(name)")) }
+        }
+        save("same.png")
+        try await wait(for: "first write") { volume.wasAsked }
+        save("same.png")
+        // Time for the second one to overtake the first.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        save("other.png")
+
+        // Only the same file has to wait.
+        var iterator = writes.makeAsyncIterator()
+        let other = await iterator.next()
+        #expect(other?.file == "other.png" && other?.isAfterFirst == false)
+        volume.release()
+        let same = await iterator.next()
+        #expect(same?.file == "same.png" && same?.isAfterFirst == true)
+    }
+
     @Test func snapshotsAfterTheLastFrameShowThatFrame() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         let short = try await TestVideo.make(seconds: 0.4)
