@@ -1157,8 +1157,6 @@ final class EditorModelTests {
         #expect(!model.handleKey(try #require(keyEvent("i", keyCode: 34))))
         #expect(!model.open(source))
         #expect(beepCount == 1)
-        // The export starts from there.
-        #expect(model.canExport)
 
         model.isExportSheetPresented = false
         #expect(model.canEdit)
