@@ -114,10 +114,10 @@ final class EditorModel: ObservableObject {
     func segment(_ id: Segment.ID) -> Segment? { segments.first { $0.id == id } }
     /// The earliest end of a segment that starts at `start`: segments last at least one frame.
     /// A frame may stay on screen for seconds, as in screen recordings, so an average frame
-    /// is enough too.
+    /// is enough too. The rest of a frame isn't, if `start` is in the middle of one.
     private func earliestEnd(from start: Double) -> Double {
         guard let frameStepper else { return start }
-        return min(frameStepper.time(from: mediaTime(start), by: 1).seconds, start + 1 / frameRate)
+        return start + min(frameStepper.frameDuration(at: mediaTime(start)).seconds, 1 / frameRate)
     }
     private func latestStart(to end: Double) -> Double {
         guard let frameStepper else { return end }
@@ -128,6 +128,8 @@ final class EditorModel: ObservableObject {
     }
     /// Where the player is or, during a seek, where it will be.
     var playerTime: CMTime { pendingSeek?.time ?? player.currentTime() }
+    /// `playerTime`, or where the video has no frame, the time of the one the player still shows.
+    var snapshotTime: CMTime { frameStepper?.timeWithFrame(near: playerTime) ?? playerTime }
     /// The time for cut points and steps. During playback `currentTime` lags behind by up to 1/30 s.
     private var playheadTime: Double {
         guard player.timeControlStatus != .paused, pendingSeek == nil else { return currentTime }
@@ -175,8 +177,8 @@ final class EditorModel: ObservableObject {
             }
             var fps = 30.0
             var timescale: CMTimeScale = 90_000
-            let (nominal, minFrame, trackScale) = try await videoTrack.load(
-                .nominalFrameRate, .minFrameDuration, .naturalTimeScale)
+            let (nominal, minFrame, trackScale, segments) = try await videoTrack.load(
+                .nominalFrameRate, .minFrameDuration, .naturalTimeScale, .segments)
             if trackScale > 0 {
                 timescale = trackScale * max(1, 90_000 / trackScale)
             }
@@ -189,7 +191,7 @@ final class EditorModel: ObservableObject {
             if minSeconds > 0, nominal <= 0 || abs(fps * minSeconds - 1) < 1e-5 {
                 fps = 1 / minSeconds
             }
-            let frameStepper = FrameStepper(track: videoTrack, segments: try await videoTrack.load(.segments),
+            let frameStepper = FrameStepper(track: videoTrack, segments: segments,
                                             duration: cmDuration, frameRate: fps, timescale: timescale)
             let summary = await Self.describe(tracks: tracks, fps: fps)
             guard generation == loadGeneration else { return }
@@ -240,7 +242,7 @@ final class EditorModel: ObservableObject {
             do {
                 let found = try await scanForKeyframes(asset, track)
                 guard !Task.isCancelled, asset === self.asset else { return }
-                keyframeTimes = found
+                keyframeTimes = frameStepper?.undoingRounding(of: found) ?? found
             } catch {
                 // Editing still works without keyframes; see `areKeyframesUnavailable`.
             }
@@ -319,15 +321,15 @@ final class EditorModel: ObservableObject {
     /// The time on the video track's own time grid. `CMTime(seconds:preferredTimescale:)`
     /// truncates, which can land just before a frame and select the previous one.
     ///
-    /// Edit lists can shift keyframes off that grid, so a time that means a keyframe
-    /// returns the keyframe's exact time.
+    /// Edit lists can shift frames off that grid, so a time that means the start of a frame
+    /// returns its exact time.
     func mediaTime(_ seconds: Double) -> CMTime {
         let tick = 1 / Double(timescale)
         let i = keyframeIndex(from: seconds - tick)
         if i < keyframes.count, keyframes[i] <= seconds + tick { return keyframeTimes[i] }
 
         let time = CMTime(value: CMTimeValue((seconds * Double(timescale)).rounded()), timescale: timescale)
-        return CMTimeMinimum(time, assetDuration)
+        return CMTimeMinimum(frameStepper?.frameStart(at: time) ?? time, assetDuration)
     }
 
     func seek(to time: Double) {
@@ -432,9 +434,10 @@ final class EditorModel: ObservableObject {
     func addSegment() {
         guard hasVideo else { return }
         let start = playheadTime
-        guard isLongEnough(from: start, to: duration) else { beep(); return }
-        let nextStart = segments.map(\.start).sorted().first { isLongEnough(from: start, to: $0) }
-        addSegment(start: start, end: nextStart ?? duration)
+        // Up to the next segment. If that's too close, going on past it would cover it.
+        let end = segments.map(\.start).filter { $0 > start + 1 / Double(timescale) }.min() ?? duration
+        guard isLongEnough(from: start, to: end) else { beep(); return }
+        addSegment(start: start, end: end)
     }
 
     func setStart() {
@@ -556,7 +559,7 @@ final class EditorModel: ObservableObject {
     func saveSnapshot() {
         guard let asset, let url else { return }
         player.pause()
-        let time = playerTime
+        let time = snapshotTime
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .jpeg]
         panel.directoryURL = url.deletingLastPathComponent()
