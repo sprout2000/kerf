@@ -95,10 +95,8 @@ private struct CurrentTimeLabel: View {
     var body: some View {
         Text(TimeFormat.string(0))
             .hidden()
-            .overlay {
-                GeometryReader { _ in
-                    Text(TimeFormat.string(playhead.time)).fixedSize()
-                }
+            .overlay(alignment: .topLeading) {
+                Text(TimeFormat.string(playhead.time)).fixedSize()
             }
     }
 }
