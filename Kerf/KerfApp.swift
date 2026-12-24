@@ -46,7 +46,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // they work no matter which view currently has focus.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.shouldHandle(event) else { return event }
-            return self.model.handleKey(event) ? nil : event
+            if self.model.handleKey(event) { return nil }
+            // The video has its own keys, such as Space, which must not work behind an export.
+            if !self.model.canEdit, Self.isForPlayer(event, focus: event.window?.firstResponder) {
+                // Some menu shortcuts have no Command key, such as Globe-F for full screen.
+                _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
+                return nil
+            }
+            return event
         }
         // Closing the window quits the app. Keep it open during an export, so the progress and
         // Cancel stay in reach; quitting asks first.
@@ -101,7 +108,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func isControlFocused(_ responder: NSResponder?, keyboardNavigation: Bool) -> Bool {
         guard keyboardNavigation, let responder else { return false }
         if responder is NSWindow || responder is NSTableView { return false }
-        return !sequence(first: responder, next: \.nextResponder).contains { $0 is AVPlayerView }
+        return !isInPlayer(responder)
+    }
+
+    /// Whether the video would get the key. Command shortcuts, Tab and Escape do something else.
+    static func isForPlayer(_ event: NSEvent, focus responder: NSResponder?) -> Bool {
+        guard let responder, isInPlayer(responder) else { return false }
+        return !event.modifierFlags.contains(.command) && ![48, 53].contains(event.keyCode)  // Tab, Escape
+    }
+
+    private static func isInPlayer(_ responder: NSResponder) -> Bool {
+        sequence(first: responder, next: \.nextResponder).contains { $0 is AVPlayerView }
     }
 }
 
