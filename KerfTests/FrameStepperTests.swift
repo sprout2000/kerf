@@ -192,4 +192,46 @@ final class FrameStepperEditTests {
                                     end.seconds + 0.5 - 1.0 / 30, tolerance: 0.0001))
         }
     }
+    /// The duration in the file is a little shorter than the video track.
+    @Test func steppingBackFromTheEndOfALongerVideoTrack() async throws {
+        let edit = range(0, 2)
+        let end = CMTime(value: 1990, timescale: 1000)
+        try await withStepper(edits: [(edit, edit)], duration: end, timescale: 76_800) { stepper in
+            // As `EditorModel.mediaTime` rounds it.
+            for time in [end, CMTimeConvertScale(end, timescale: 76_800, method: .roundTowardZero)] {
+                #expect(isApproximately(stepper.time(from: time, by: -1).seconds, 59.0 / 30, tolerance: 0.0001))
+                #expect(isApproximately(stepper.time(from: time, by: -2).seconds, 58.0 / 30, tolerance: 0.0001))
+            }
+            #expect(isApproximately(stepper.frameDuration(at: end).seconds, 1.99 - 59.0 / 30, tolerance: 0.0001))
+        }
+        // The last frame would start right at the end, so it's never shown.
+        let lastStart = CMTime(value: 59, timescale: 30)
+        try await withStepper(edits: [(edit, edit)], duration: lastStart) { stepper in
+            #expect(isApproximately(stepper.time(from: lastStart, by: -1).seconds, 58.0 / 30, tolerance: 0.0001))
+        }
+    }
+
+    /// The edit starts 0.1 s before the first frame.
+    @Test func theFirstFrameAfterTheStartIsNotSkipped() async throws {
+        let edits = [(source: range(-0.1, 1), target: range(0, 1.1))]
+        try await withStepper(edits: edits, duration: seconds(1.1)) { stepper in
+            for (count, expected) in [(1, 0.1), (2, 0.1 + 1.0 / 30)] {
+                #expect(isApproximately(stepper.time(from: .zero, by: count).seconds, expected, tolerance: 0.0001))
+            }
+            #expect(isApproximately(stepper.time(from: seconds(0.05), by: 1).seconds, 0.1, tolerance: 0.0001))
+            #expect(stepper.time(from: seconds(0.1), by: -1) == .zero)
+        }
+    }
+
+    /// Audio starts half a second before the video.
+    @Test func steppingBackBeforeTheVideoStarts() async throws {
+        let edits = [(source: range(0, 1), target: range(0.5, 1.5))]
+        try await withStepper(edits: edits, duration: seconds(1.5)) { stepper in
+            for time in [0.5, 0.3] {
+                #expect(isApproximately(stepper.time(from: seconds(time), by: -1).seconds, time - 1.0 / 30,
+                                        tolerance: 0.0001))
+            }
+            #expect(stepper.time(from: seconds(0.01), by: -1) == .zero)
+        }
+    }
 }
