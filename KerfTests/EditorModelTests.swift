@@ -186,6 +186,26 @@ final class EditorModelTests {
         #expect(model.errorMessage?.contains("\n\n") == false)
     }
 
+    @Test func theMenusFollowTheModelButNotItsTime() async throws {
+        let menus = MenuState(model: model)
+        var updates = 0
+        let observation = menus.objectWillChange.sink { updates += 1 }
+        defer { observation.cancel() }
+        #expect(menus.values.canEdit && menus.values.canExport && menus.values.isSelectedSegmentEnabled)
+
+        model.seek(to: 1)
+        #expect(model.currentTime == 1)
+        // Long enough for an update.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(updates == 0)
+
+        model.toggleSelectedSegment()
+        try await wait(for: "excluded segment") { !menus.values.isSelectedSegmentEnabled }
+        #expect(!menus.values.canExport)
+        #expect(menus.values.canEdit)
+        #expect(updates == 1)
+    }
+
     @Test func spacePressesOnlyAFocusedControl() {
         func isFocused(_ responder: NSResponder, keyboardNavigation: Bool = true) -> Bool {
             AppDelegate.isControlFocused(responder, keyboardNavigation: keyboardNavigation)
