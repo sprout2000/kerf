@@ -93,7 +93,8 @@ final class EditorModel: ObservableObject {
     /// Tests replace it to act like a folder that doesn't respond.
     var findUniqueURL: (_ folder: URL, _ baseName: String, _ suffix: String, _ ext: String) -> URL
         = Exporter.uniqueURL(in:baseName:suffix:ext:)
-    /// Tests replace it for the same reason.
+    /// Tests replace these for the same reason.
+    var makeWorkFolder: (URL) throws -> URL = WorkFolders().make(for:)
     var writeSnapshot: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
 
     // MARK: UI state
@@ -125,6 +126,8 @@ final class EditorModel: ObservableObject {
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
     private var keyframeTask: Task<Void, Never>?
+    /// How long a cancelled export may take to clean up: its volume may not respond.
+    var cancelLimit = Duration.seconds(5)
     /// Bumped by each `load` and export, so a slower, older load can't replace the video.
     private var loadGeneration = 0
     private var exportTask: Task<Void, Never>?
@@ -932,8 +935,11 @@ final class EditorModel: ObservableObject {
                         let stamp = "-\(TimeFormat.fileStamp(selected[i].start))-\(TimeFormat.fileStamp(selected[i].end))"
                         let output = try await uniqueURL(suffix: stamp)
                         let count = Double(ranges.count)
-                        let saved = try await Exporter.export(asset: asset, timeRange: range, to: output, fileType: fileType) { p in
-                            Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
+                        let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
+                            try await Exporter.export(asset: asset, timeRange: range, to: output, fileType: fileType,
+                                                      makeWorkFolder: makeWorkFolder) { p in
+                                Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
+                            }
                         }
                         outputs.append(saved)
                     }
@@ -942,8 +948,11 @@ final class EditorModel: ObservableObject {
                         ? String(localized: "Exporting…")
                         : String(localized: "Merging \(selected.count) segments…")
                     let output = try await uniqueURL(suffix: "-cut")
-                    let saved = try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: fileType) { p in
-                        Task { @MainActor in self.exportProgress = p }
+                    let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
+                        try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: fileType,
+                                                        makeWorkFolder: makeWorkFolder) { p in
+                            Task { @MainActor in self.exportProgress = p }
+                        }
                     }
                     outputs.append(saved)
                 }

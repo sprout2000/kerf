@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Combine
 import Foundation
+import os
 import Testing
 import UniformTypeIdentifiers
 @testable import Kerf
@@ -1696,6 +1697,38 @@ final class EditorModelTests {
         #expect(!volume.hasAnswered)
         #expect(model.exportResult == nil)
         #expect(model.errorMessage == nil)
+    }
+
+    /// The same, but once the export itself has begun.
+    @Test(arguments: [ExportMode.separate, .merge])
+    func cancellingDoesNotWaitForeverForAFolderThatDoesNotRespond(mode: ExportMode) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let volume = StuckVolume()
+        defer { volume.release() }
+        let workFolder = OSAllocatedUnfairLock<URL?>(initialState: nil)
+        model.makeWorkFolder = { url in
+            volume.block()
+            let made = try WorkFolders().make(for: url)
+            workFolder.withLock { $0 = made }
+            return made
+        }
+        model.cancelLimit = .milliseconds(100)
+        startExport(of: model, to: folder, mode: mode)
+        try await wait(for: "work folder") { volume.wasAsked }
+
+        try await stopExport(of: model)
+        #expect(!volume.hasAnswered)
+        #expect(!model.isCancellingExport)
+        #expect(model.exportResult == nil)
+        #expect(model.errorMessage == nil)
+
+        // Once the volume responds again, nothing is left there.
+        volume.release()
+        try await wait(for: "cleanup") {
+            workFolder.withLock { $0 }.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
     @Test func cancellingAfterTheFirstFileSaysSo() async throws {
