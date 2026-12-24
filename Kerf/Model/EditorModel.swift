@@ -318,6 +318,8 @@ final class EditorModel: ObservableObject {
     /// go on from the older position though, or stop if that's the end.
     private func seek(to time: CMTime, seconds: Double) {
         currentTime = seconds
+        // Already on its way there, as when Home is held.
+        if pendingSeek?.time == time { return }
         if pendingSeek == nil || player.timeControlStatus != .paused {
             startSeek(to: time)
         } else {
