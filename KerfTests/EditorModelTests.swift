@@ -2,8 +2,8 @@ import AppKit
 import AVFoundation
 import Combine
 import Foundation
-import os
 import Testing
+import UniformTypeIdentifiers
 @testable import Kerf
 
 @MainActor
@@ -872,6 +872,68 @@ final class EditorModelTests {
 
     // MARK: Snapshots
 
+    @Test(arguments: [("png", UTType.png), ("jpg", .jpeg)])
+    func snapshotsAreSavedInTheChosenFormat(pathExtension: String, type: UTType) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let output = folder.appendingPathComponent("frame").appendingPathExtension(pathExtension)
+        await model.saveSnapshot(of: try #require(model.asset), at: .zero, to: output)
+
+        #expect(model.errorMessage == nil)
+        let image = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
+        #expect(CGImageSourceGetType(image) as String? == type.identifier)
+        #expect(CGImageSourceCreateImageAtIndex(image, 0, nil)?.width == 64)
+    }
+
+    @Test func aSnapshotThatCannotBeSavedIsReported() async throws {
+        let output = URL(fileURLWithPath: "/missing-\(UUID().uuidString)/frame.png")
+        await model.saveSnapshot(of: try #require(model.asset), at: .zero, to: output)
+        #expect(model.errorMessage != nil)
+    }
+
+    /// Such as one on a network volume that lost its connection.
+    @Test func savingASnapshotToAFolderThatDoesNotRespondDoesNotFreezeTheApp() async throws {
+        let asset = try #require(model.asset)
+        let volume = StuckVolume()
+        defer { volume.release() }
+        model.writeSnapshot = { _, _ in volume.block() }
+        Task { [model] in await model.saveSnapshot(of: asset, at: .zero, to: URL(fileURLWithPath: "/frame.png")) }
+        try await wait(for: "write") { volume.wasAsked }
+        #expect(!volume.hasAnswered)
+    }
+
+    /// Otherwise the older one could finish last and replace the newer one.
+    @Test func snapshotsInTheSameFileAreSavedInOrder() async throws {
+        let asset = try #require(model.asset)
+        let volume = StuckVolume()
+        defer { volume.release() }
+        let (writes, write) = AsyncStream.makeStream(of: (file: String, isAfterFirst: Bool).self)
+        model.writeSnapshot = { _, output in
+            if volume.wasAsked {
+                write.yield((output.lastPathComponent, volume.hasAnswered))
+            } else {
+                volume.block()
+            }
+        }
+        func save(_ name: String) {
+            Task { [model] in await model.saveSnapshot(of: asset, at: .zero, to: URL(fileURLWithPath: "/\(name)")) }
+        }
+        save("same.png")
+        try await wait(for: "first write") { volume.wasAsked }
+        save("same.png")
+        // Time for the second one to overtake the first.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        save("other.png")
+
+        // Only the same file has to wait.
+        var iterator = writes.makeAsyncIterator()
+        let other = await iterator.next()
+        #expect(other?.file == "other.png" && other?.isAfterFirst == false)
+        volume.release()
+        let same = await iterator.next()
+        #expect(same?.file == "same.png" && same?.isAfterFirst == true)
+    }
+
     @Test func snapshotsAfterTheLastFrameShowThatFrame() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         let short = try await TestVideo.make(seconds: 0.4)
@@ -1122,23 +1184,18 @@ final class EditorModelTests {
     func aFolderThatDoesNotRespondDoesNotFreezeTheApp(mode: ExportMode) async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let volume = DispatchSemaphore(value: 0)
-        defer { volume.signal() }
-        let wasAsked = OSAllocatedUnfairLock(initialState: false)
-        let hasAnswered = OSAllocatedUnfairLock(initialState: false)
+        let volume = StuckVolume()
+        defer { volume.release() }
         model.findUniqueURL = { folder, _, _, _ in
-            wasAsked.withLock { $0 = true }
-            // Answers in the end, so that a frozen app fails the test instead of hanging it.
-            _ = volume.wait(timeout: .now() + 3)
-            hasAnswered.withLock { $0 = true }
+            volume.block()
             return folder.appendingPathComponent("cut.mov")
         }
         startExport(of: model, to: folder, mode: mode)
-        try await wait(for: "lookup") { wasAsked.withLock { $0 } }
+        try await wait(for: "lookup") { volume.wasAsked }
 
         model.cancelExport()
         try await wait(for: "cancel") { !model.isExporting }
-        #expect(!hasAnswered.withLock { $0 })
+        #expect(!volume.hasAnswered)
         #expect(model.exportResult == nil)
         #expect(model.errorMessage == nil)
     }

@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreVideo
 import Foundation
+import os
 @testable import Kerf
 
 enum TestSupportError: Error {
@@ -201,4 +202,21 @@ func isApproximately(_ a: Double, _ b: Double, tolerance: Double = 0.01) -> Bool
 func range(_ start: Double, _ end: Double) -> CMTimeRange {
     CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
                 end: CMTime(seconds: end, preferredTimescale: 600))
+}
+
+/// Acts like a network volume that lost its connection.
+final class StuckVolume: Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+    private let state = OSAllocatedUnfairLock(initialState: (wasAsked: false, hasAnswered: false))
+    var wasAsked: Bool { state.withLock { $0.wasAsked } }
+    var hasAnswered: Bool { state.withLock { $0.hasAnswered } }
+
+    /// Answers in the end, so that a frozen app fails its test instead of hanging it.
+    func block() {
+        state.withLock { $0.wasAsked = true }
+        _ = semaphore.wait(timeout: .now() + 3)
+        state.withLock { $0.hasAnswered = true }
+    }
+
+    func release() { semaphore.signal() }
 }

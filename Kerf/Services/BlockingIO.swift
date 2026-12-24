@@ -1,11 +1,12 @@
 import Foundation
 import os
 
-/// Runs work that may block for long, such as reading from a network volume that doesn't respond,
+/// Runs work that may block for long, such as using a file on a network volume that doesn't respond,
 /// on a thread of its own. Swift's own threads are few: blocked ones would hold up other tasks.
-enum BlockingRead {
+enum BlockingIO {
     /// Cancelling the caller ends its wait at once. The work can't be interrupted, so it goes on
-    /// until it next checks `isCancelled`, and its result is dropped.
+    /// until it next checks `isCancelled`, and its result is dropped. So don't write files in a
+    /// task that may be cancelled: they could still appear afterwards.
     static func run<Output>(_ work: @escaping (_ isCancelled: () -> Bool) throws -> Output) async throws -> Output {
         try Task.checkCancellation()
         let cancelled = OSAllocatedUnfairLock(initialState: false)
@@ -13,7 +14,7 @@ enum BlockingRead {
         result.onTermination = { reason in
             if case .cancelled = reason { cancelled.withLock { $0 = true } }
         }
-        DispatchQueue(label: "BlockingRead", qos: .userInitiated).async {
+        DispatchQueue(label: "BlockingIO", qos: .userInitiated).async {
             do {
                 result.yield(try work { cancelled.withLock { $0 } })
                 result.finish()
