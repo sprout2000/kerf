@@ -804,6 +804,28 @@ final class EditorModelTests {
         model.player.pause()
     }
 
+    /// After a seek to the end during playback, the player reports a time slightly after it.
+    @Test func theEndReachedDuringPlaybackIsTheEndOfTheVideo() async throws {
+        // Not a round number of seconds, for which the player may report the exact end.
+        let video = try await TestVideo.make(seconds: 1.7)
+        defer { try? FileManager.default.removeItem(at: video) }
+        await model.load(video)
+        try await waitForPlayer()
+        var latest = 0.0
+        let observation = model.playhead.$time.sink { latest = max(latest, $0) }
+        defer { observation.cancel() }
+        model.togglePlay()
+        try await wait(for: "playback") { model.isPlaying && model.currentTime >= 0.1 }
+        model.seek(to: model.duration)
+        try await wait(for: "the end") { model.player.timeControlStatus == .paused }
+        // The last time may still be on its way.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(latest == model.duration)
+
+        model.setEnd()
+        #expect(model.segments[0].end == model.duration)
+    }
+
     /// Holding Home or End asks for the same time again and again.
     @Test func repeatingASeekDuringPlaybackDoesNotRestartIt() async throws {
         try await waitForPlayer()
