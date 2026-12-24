@@ -168,13 +168,29 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// Opens the first one, and says so if there are more.
+    @discardableResult
+    func open(_ urls: [URL]) -> Bool {
+        guard let url = urls.first, open(url) else { return false }
+        if urls.count > 1 {
+            reportError(String(localized: "Only one video can be open at a time. The others were ignored."))
+        }
+        return true
+    }
+
     /// Refused during an export or while choosing its options, and for web links.
     @discardableResult
     func open(_ url: URL) -> Bool {
         // A link dragged from a browser is a URL too.
         guard canOpen, url.isFileURL else { beep(); return false }
+        restoreWindow()
         Task { await load(url) }
         return true
+    }
+
+    /// A minimized window would show nothing of what was chosen in the menu.
+    private func restoreWindow() {
+        NSApp.windows.filter(\.isMiniaturized).forEach { $0.deminiaturize(nil) }
     }
 
     func load(_ url: URL) async {
@@ -733,8 +749,7 @@ final class EditorModel: ObservableObject {
     }
 
     func presentExportSheet() {
-        // A minimized window would show the sheet only once it is restored.
-        NSApp.windows.filter(\.isMiniaturized).forEach { $0.deminiaturize(nil) }
+        restoreWindow()
         // Such as an alert. The options might never be shown, but everything would wait for them.
         guard !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { beep(); return }
         // It couldn't be stopped behind the sheet.

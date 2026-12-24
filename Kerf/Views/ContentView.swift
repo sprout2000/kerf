@@ -18,8 +18,7 @@ struct ContentView: View {
         .frame(minWidth: EditorView.minimumWidth, minHeight: 600)
         .navigationTitle(model.url?.lastPathComponent ?? "Kerf")
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first else { return false }
-            return model.open(url)
+            model.open(urls)
         } isTargeted: { isDropTargeted = $0 }
         .overlay {
             if isDropTargeted {
