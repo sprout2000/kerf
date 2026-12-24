@@ -75,9 +75,19 @@ final class EditorModel: ObservableObject {
     /// Also counts selecting the segment that already was. Not published: `selectedSegmentID` is each time.
     private(set) var selectionCount = 0
     private var nextColorIndex = 0
+    /// The first segment as it was when the video was opened, and all that were exported since.
+    private var settledSegments: [Segment] = []
+    /// Edits can't be undone, so opening another video would lose these for good.
+    private var hasSegmentsToLose: Bool {
+        !segments.allSatisfy { segment in
+            settledSegments.contains { $0.id == segment.id && $0.start == segment.start && $0.end == segment.end }
+        }
+    }
 
     /// Called when an action can't be performed. Tests replace it to stay silent.
     var beep: () -> Void = { NSSound.beep() }
+    /// Asks whether to open the video at the URL and lose the segments of this one. Tests replace it.
+    lazy var confirmDiscardingSegments: (URL) async -> Bool = { [unowned self] in await askToDiscardSegments(for: $0) }
     /// Tests replace it to make the scan fail.
     var scanForKeyframes: (AVAsset, AVAssetTrack) async throws -> [CMTime] = KeyframeScanner.scan
     /// Tests replace it to act like a folder that doesn't respond.
@@ -95,6 +105,7 @@ final class EditorModel: ObservableObject {
     /// Files saved before an export failed, offered along with `errorMessage`.
     @Published private(set) var exportedBeforeError: [URL] = []
     @Published private(set) var isExporting = false
+    @Published private var isConfirmingDiscard = false
     /// Nothing new can be started then, as quitting wouldn't wait for it.
     @Published private(set) var isQuitting = false
     @Published private(set) var exportProgress: Double = 0
@@ -134,8 +145,9 @@ final class EditorModel: ObservableObject {
         segments.filter { $0.isEnabled && $0.duration > 0 }.sorted { $0.start < $1.start }
     }
     /// Opening, playback and edits wait while an export's options or progress cover the window:
-    /// what is exported must not change unseen. Nor can anything be started while quitting.
-    var canOpen: Bool { !isExporting && !isExportSheetPresented && !isQuitting }
+    /// what is exported must not change unseen. The same goes for the question whether to discard
+    /// the segments. Nor can anything be started while quitting.
+    var canOpen: Bool { !isExporting && !isExportSheetPresented && !isConfirmingDiscard && !isQuitting }
     var canEdit: Bool { hasVideo && canOpen }
     var canExport: Bool { canEdit && !enabledSegments.isEmpty }
     var canSaveSnapshot: Bool { hasVideo && !isQuitting }
@@ -188,7 +200,7 @@ final class EditorModel: ObservableObject {
         return open(url, ignoringOthers: urls.count > 1)
     }
 
-    /// Refused during an export or while choosing its options, and for web links.
+    /// Refused while `canOpen` is false, and for web links.
     @discardableResult
     func open(_ url: URL, ignoringOthers: Bool = false) -> Bool {
         // A link dragged from a browser is a URL too.
@@ -206,6 +218,23 @@ final class EditorModel: ObservableObject {
     /// A minimized window would hide the opened video or the export sheet.
     private func restoreWindows() {
         NSApp.windows.filter(\.isMiniaturized).forEach { $0.deminiaturize(nil) }
+    }
+
+    private func askToDiscardSegments(for newURL: URL) async -> Bool {
+        restoreWindows()
+        // Not `canBecomeMain`: it's false while the app is hidden or the window leaves the Dock.
+        guard let url, let window = NSApp.windows.first(where: { $0.styleMask.contains(.miniaturizable) })
+        else { return false }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Discard your segments and open “\(newURL.lastPathComponent)”?")
+        alert.informativeText = String(localized: "Your segments in “\(url.lastPathComponent)” will be lost.")
+        let discard = alert.addButton(withTitle: String(localized: "Discard and Open"))
+        discard.hasDestructiveAction = true
+        // Not with Return, which would be too easy.
+        discard.keyEquivalent = ""
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        // Unlike `runModal`, this doesn't block the main actor. It waits for a sheet that is still open.
+        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
     }
 
     /// Returns whether the video is open now.
@@ -237,10 +266,17 @@ final class EditorModel: ObservableObject {
             let chapterLocales = (try? await asset.load(.availableChapterLocales)) ?? []
             guard generation == loadGeneration else { return false }
 
-            keyframeTask?.cancel()
             player.pause()
             // Its options were opened for the previous video while this one was loading.
             isExportSheetPresented = false
+            // Only now: the video can be opened, and edits made while it was loading count too.
+            if hasSegmentsToLose {
+                isConfirmingDiscard = true
+                defer { isConfirmingDiscard = false }
+                guard await confirmDiscardingSegments(url), generation == loadGeneration else { return false }
+            }
+
+            keyframeTask?.cancel()
             chosenExportFolder = nil
 
             self.asset = asset
@@ -259,6 +295,7 @@ final class EditorModel: ObservableObject {
             self.nextColorIndex = 0
             self.segments = []
             addSegment(start: 0, end: seconds)
+            self.settledSegments = self.segments
 
             let item = AVPlayerItem(asset: asset)
             itemObservation = item.observe(\.status) { [weak self] _, _ in
@@ -851,6 +888,7 @@ final class EditorModel: ObservableObject {
                     }
                     outputs.append(saved)
                 }
+                settledSegments += selected
                 exportResult = .finished(outputs)
             } catch where error is CancellationError || Task.isCancelled {
                 // A cancelled step may throw its own error rather than CancellationError.
