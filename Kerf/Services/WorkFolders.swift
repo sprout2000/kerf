@@ -22,7 +22,7 @@ struct WorkFolders {
         let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                  appropriateFor: target.appendingPathComponent(url.lastPathComponent),
                                                  create: true)
-        try? Data().write(to: Self.marker(in: folder))
+        try? Data(launch.utf8).write(to: Self.marker(in: folder))
         remember(folder, volume: Self.volume(of: folder))
         return folder
     }
@@ -73,11 +73,12 @@ struct WorkFolders {
     /// it isn't found there. It may still exist then, as a copy of a disk can have the same UUID.
     private static func location(of folder: URL, entry: [String: Any]) -> URL? {
         guard let volume = entry["volume"] as? String, volume != self.volume(of: folder) else { return folder }
-        guard let path = entry["pathOnVolume"] as? String else { return nil }
+        guard let path = entry["pathOnVolume"] as? String, let launch = entry["launch"] as? String else { return nil }
         return localVolumes().lazy
             .filter { (try? $0.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString == volume }
             .map { $0.appendingPathComponent(path, isDirectory: true) }
-            .first { FileManager.default.fileExists(atPath: marker(in: $0).path) }
+            // A newer export may be using the same path there.
+            .first { (try? Data(contentsOf: marker(in: $0))) == Data(launch.utf8) }
     }
 
     /// Unlike `FileManager`, this asks no volume for its properties: one on the network may not respond.
