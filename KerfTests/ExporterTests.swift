@@ -101,8 +101,9 @@ struct ExporterWorkFolderTests {
         func device(_ url: URL) throws -> Int? {
             try FileManager.default.attributesOfItem(atPath: url.path)[.systemNumber] as? Int
         }
-        let workFolder = try Exporter.makeWorkFolder(for: link.appendingPathComponent("a.mov"))
-        defer { try? FileManager.default.removeItem(at: workFolder) }
+        let workFolders = WorkFolders()
+        let workFolder = try workFolders.make(for: link.appendingPathComponent("a.mov"))
+        defer { workFolders.remove(workFolder) }
         #expect(try device(workFolder) == device(volume))
         #expect(try device(workFolder) != device(folder))
     }
