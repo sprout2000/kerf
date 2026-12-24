@@ -212,7 +212,12 @@ enum Exporter {
     /// a long export has finished. Creates a file to find out: permission bits alone don't tell,
     /// for example on network volumes or in folders protected by the system.
     private static func checkCanCreateFile(at url: URL) throws {
-        let probe = url.deletingLastPathComponent().appendingPathComponent(".kerf-\(UUID().uuidString)")
+        let folder = url.deletingLastPathComponent()
+        // Some shared folders let files be added but not deleted. The one made here would stay.
+        if access(folder.path, Int32(_RMFILE_OK)) != 0, FileManager.default.isWritableFile(atPath: folder.path) {
+            return
+        }
+        let probe = folder.appendingPathComponent(".kerf-\(UUID().uuidString)")
         do {
             try Data().write(to: probe, options: .withoutOverwriting)
         } catch let error as CocoaError {

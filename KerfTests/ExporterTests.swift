@@ -265,6 +265,22 @@ final class ExporterExportTests {
         #expect(recorder.last == nil)
     }
 
+    /// Shared folders may let files be added but not deleted.
+    @Test func anAddOnlyFolderOnlyGetsTheExport() async throws {
+        func chmod(_ arguments: String...) throws {
+            let process = try Process.run(URL(fileURLWithPath: "/bin/chmod"), arguments: arguments + [folder.path])
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0)
+        }
+        defer { try? chmod("-R", "-N") }
+        try chmod("+a", "everyone deny delete_child")
+        try chmod("+a", "everyone deny delete,file_inherit")
+
+        try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil,
+                                  to: folder.appendingPathComponent("a.mov"), fileType: .mov) { _ in }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["a.mov"])
+    }
+
     @Test func exportInAnAlreadyCancelledTaskThrowsCancellation() async throws {
         let output = folder.appendingPathComponent("cancelled.mov")
         let asset = AVURLAsset(url: source)
