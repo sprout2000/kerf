@@ -1188,6 +1188,15 @@ final class EditorModelTests {
         #expect(model.currentTime == 0)
     }
 
+    /// On a German keyboard, the Russian "ъ" is on the key for "+", which adds a segment.
+    @Test func onlyLettersAndBracketsAreLookedUpInTheLatinLayout() throws {
+        let event = try #require(keyEvent("ъ", keyCode: 30))
+        #expect(KeyboardLayout.shortcutCharacters(for: event) { _, _ in "+" } == "ъ")
+        #expect(KeyboardLayout.shortcutCharacters(for: event) { _, _ in "]" } == "]")
+        #expect(KeyboardLayout.shortcutCharacters(for: event) { _, _ in "N" } == "N")
+        #expect(KeyboardLayout.shortcutCharacters(for: event) { _, _ in nil } == "ъ")
+    }
+
     @Test func otherKeysInNonLatinLayoutsAreNotConsumed() throws {
         #expect(!model.handleKey(try #require(keyEvent("й", keyCode: try keyCode(for: "q")))))
     }
