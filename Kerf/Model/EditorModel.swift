@@ -199,11 +199,17 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Opens the first one, and says so if there are more.
+    /// Opens the first video, and says so if there are more. Without any, an error names the first file.
     @discardableResult
     func open(_ urls: [URL]) -> Bool {
-        guard let url = urls.first else { return false }
-        return open(url, ignoringOthers: urls.count > 1)
+        // By name only, as reading the files could take long. So an alias among other files isn't recognized.
+        func isVideo(_ url: URL) -> Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true }
+        // Aliases have no usable extension. The system doesn't know MKV, just like subtitles.
+        func mayBeVideo(_ url: URL) -> Bool {
+            isVideo(url) || UTType(filenameExtension: url.pathExtension) == nil || url.pathExtension.lowercased() == "mkv"
+        }
+        guard let url = urls.first(where: isVideo) ?? urls.first else { return false }
+        return open(url, ignoringOthers: urls.filter(mayBeVideo).count > 1)
     }
 
     /// Refused while `canOpen` is false, and for web links.
@@ -243,13 +249,25 @@ final class EditorModel: ObservableObject {
         return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
     }
 
+    /// The file that a Finder alias stands for. Other files, and symbolic links, stay as they are.
+    private static func original(of url: URL) async throws -> URL {
+        try await BlockingIO.run { _ in
+            let values = try? url.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey])
+            guard values?.isAliasFile == true, values?.isSymbolicLink != true,
+                  // An alias that was overwritten with a video is still marked as one.
+                  (try? URL.bookmarkData(withContentsOf: url)) != nil else { return url }
+            return try URL(resolvingAliasFileAt: url)
+        }
+    }
+
     /// Returns whether the video is open now.
     @discardableResult
     func load(_ url: URL) async -> Bool {
         loadGeneration += 1
         let generation = loadGeneration
-        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         do {
+            let url = try await Self.original(of: url)
+            let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             let (isPlayable, cmDuration, tracks) = try await asset.load(.isPlayable, .duration, .tracks)
             let seconds = cmDuration.seconds
             guard isPlayable, seconds.isFinite, seconds > 0 else {
