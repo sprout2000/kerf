@@ -62,12 +62,10 @@ struct SegmentListView: View {
                         }
                     }
                     .listStyle(.inset)
-                    // Such as after adding or splitting one.
-                    .onChange(of: model.selectedSegmentID) { _, id in
-                        if let id { list.scrollTo(id) }
+                    // Not of the ID: clicking the selected segment in the timeline scrolls back to it.
+                    .onChange(of: model.selectionCount) {
+                        if let id = model.selectedSegmentID { list.scrollTo(id) }
                     }
-                    // Such as by clicking the selected one in the timeline, which changes nothing.
-                    .onReceive(model.segmentSelections) { list.scrollTo($0) }
                 }
             }
 
@@ -155,6 +153,7 @@ private struct SegmentRow: View {
                         .foregroundStyle(segment.isEnabled ? .primary : .tertiary)
                 }
             }
+            .padding(.vertical, 3)
             .contentShape(Rectangle())
             // The list reports only a changed selection. Not on the checkbox, which doesn't seek.
             .simultaneousGesture(TapGesture().onEnded {
@@ -162,7 +161,6 @@ private struct SegmentRow: View {
                 model.selectSegment(segment.id, seek: true)
             })
         }
-        .padding(.vertical, 3)
     }
 }
 

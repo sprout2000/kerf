@@ -35,14 +35,19 @@ struct SegmentListViewTests {
         #expect(isVisible(0) && !isVisible(19))
 
         model.selectSegment(model.segments[19].id, seek: false)
-        for _ in 0..<100 where !isVisible(19) { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(isVisible(19))
+        try await wait(for: "scroll") { isVisible(19) }
 
         // Clicking it in the timeline again scrolls back to it.
         table.scrollRowToVisible(0)
         #expect(!isVisible(19))
         model.selectSegment(model.segments[19].id, seek: false)
-        for _ in 0..<100 where !isVisible(19) { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(isVisible(19))
+        try await wait(for: "scroll back") { isVisible(19) }
+
+        // The new half of a split segment has a new row.
+        table.scrollRowToVisible(0)
+        model.seek(to: 1.95)
+        model.splitSelectedSegment()
+        try #require(model.segments.count == 21)
+        try await wait(for: "scroll to the new row") { table.numberOfRows == 21 && isVisible(20) }
     }
 }
