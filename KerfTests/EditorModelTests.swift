@@ -1744,6 +1744,7 @@ final class EditorModelTests {
         await model.load(source)
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
         #expect(asked == 0)
+        #expect(!delegate.lossesWhileExporting.contains(model.segmentsLostNote))
 
         model.seek(to: 1)
         model.splitSelectedSegment()
@@ -1753,7 +1754,8 @@ final class EditorModelTests {
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
         #expect(asked == 2)
 
-        // During an export, there is one question only.
+        // During an export, there is one question only, which mentions them.
+        #expect(delegate.lossesWhileExporting.contains(model.segmentsLostNote))
         var askedWhileExporting = 0
         delegate.confirmQuitWhileExporting = { askedWhileExporting += 1; return false }
         startExport(of: model, to: folder)
@@ -1765,27 +1767,30 @@ final class EditorModelTests {
         #expect(asked == 2)
     }
 
-    @Test func closingAWindowCanDoSomethingElse() {
-        final class Original: NSObject, NSWindowDelegate {
-            var resized = 0
-            func windowShouldClose(_ sender: NSWindow) -> Bool { true }
-            func windowDidResize(_ notification: Notification) { resized += 1 }
-        }
+    /// Also with the Close command, which is `performClose`.
+    @Test func closingTheWindowQuitsInstead() async throws {
+        let delegate = AppDelegate()
+        var quits = 0
+        delegate.startQuitting = { quits += 1 }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
                               styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        let original = Original()
-        window.delegate = original
-        var closed = 0
-        let closeGuard = WindowCloseGuard(window) { closed += 1 }
+        var closed = false
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: nil) { _ in closed = true }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        delegate.quitInsteadOfClosing(window)
 
-        #expect(window.delegate?.windowShouldClose?(window) == false)
-        #expect(closed == 1)
+        try #require(window.standardWindowButton(.closeButton)).performClick(nil)
+        #expect(quits == 1)
+        window.performClose(nil)
+        #expect(quits == 2)
 
-        // The rest still goes to the window's own delegate.
-        window.setContentSize(NSSize(width: 200, height: 200))
-        #expect(original.resized > 0)
-        withExtendedLifetime(closeGuard) {}
+        // Quitting twice wouldn't wait for snapshots.
+        await delegate.model.finishForQuitting(within: .zero)
+        window.performClose(nil)
+        #expect(quits == 2)
+        #expect(!closed)
     }
 
     @Test func quittingWaitsForASnapshot() async throws {
