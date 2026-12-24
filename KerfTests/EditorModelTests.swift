@@ -1765,11 +1765,10 @@ final class EditorModelTests {
         #expect(asked == 2)
     }
 
-    @Test func aWindowClosesOnlyIfItMay() {
+    @Test func closingAWindowCanDoSomethingElse() {
         final class Original: NSObject, NSWindowDelegate {
-            var answer = true
             var resized = 0
-            func windowShouldClose(_ sender: NSWindow) -> Bool { answer }
+            func windowShouldClose(_ sender: NSWindow) -> Bool { true }
             func windowDidResize(_ notification: Notification) { resized += 1 }
         }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
@@ -1777,14 +1776,11 @@ final class EditorModelTests {
         window.isReleasedWhenClosed = false
         let original = Original()
         window.delegate = original
-        var mayClose = false
-        let closeGuard = WindowCloseGuard(window) { mayClose }
+        var closed = 0
+        let closeGuard = WindowCloseGuard(window) { closed += 1 }
 
         #expect(window.delegate?.windowShouldClose?(window) == false)
-        mayClose = true
-        #expect(window.delegate?.windowShouldClose?(window) == true)
-        original.answer = false
-        #expect(window.delegate?.windowShouldClose?(window) == false)
+        #expect(closed == 1)
 
         // The rest still goes to the window's own delegate.
         window.setContentSize(NSSize(width: 200, height: 200))
