@@ -36,13 +36,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = String(localized: "If you quit now, the unfinished file is discarded.")
         alert.addButton(withTitle: String(localized: "Continue Exporting"))
         alert.addButton(withTitle: String(localized: "Stop and Quit"))
-        return alert.runModal() == .alertSecondButtonReturn
+        return AppDelegate.runInFront(alert) == .alertSecondButtonReturn
     }
     /// Asks whether to quit and lose the segments. Tests replace it.
     lazy var confirmQuitLosingSegments: () -> Bool = { [unowned self] in
         model.player.pause()
-        return model.discardAlert(title: String(localized: "Discard your segments and quit?"),
-                                  button: String(localized: "Discard and Quit")).runModal() == .alertFirstButtonReturn
+        let alert = model.discardAlert(title: String(localized: "Discard your segments and quit?"),
+                                       button: String(localized: "Discard and Quit"))
+        return AppDelegate.runInFront(alert) == .alertFirstButtonReturn
     }
     /// Quits after `.terminateLater`. Tests replace it.
     var quit: () -> Void = { NSApp.reply(toApplicationShouldTerminate: true) }
@@ -70,7 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .merge(with: NSApp.windows.publisher)
             .filter { $0.isEditorWindow && !($0.delegate is WindowCloseGuard) }
             .sink { [weak self] window in
-                self?.closeGuard = WindowCloseGuard(window) { NSApp.terminate(nil) }
+                self?.closeGuard = WindowCloseGuard(window) {
+                    // Quitting again would no longer wait for snapshots.
+                    if self?.model.isQuitting != true { NSApp.terminate(nil) }
+                }
             }
         // Closing the window quits the app. Keep it open during an export, so the progress and
         // Cancel stay in reach; quitting asks first.
@@ -104,6 +108,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             quit()
         }
         return .terminateLater
+    }
+
+    /// The Dock can quit an app that is hidden or behind others, where nobody would see the question.
+    private static func runInFront(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        // Once the alert is open: before, a hidden app would only be shown, but stay behind others.
+        RunLoop.main.perform(inModes: [.modalPanel]) { NSApp.activate(ignoringOtherApps: true) }
+        return alert.runModal()
     }
 
     private func shouldHandle(_ event: NSEvent) -> Bool {
