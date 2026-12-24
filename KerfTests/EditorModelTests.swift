@@ -53,6 +53,42 @@ final class EditorModelTests {
                          isARepeat: isARepeat, keyCode: keyCode)
     }
 
+    // MARK: Timecode
+
+    /// Compares what the export sheet says with what the exported file has.
+    @Test(arguments: [ExportMode.separate, .merge], [ContainerFormat.source, .mov, .mp4])
+    func theTimecodeNoteMatchesTheExport(mode: ExportMode, container: ContainerFormat) async throws {
+        let rich = try await TestVideo.make(seconds: 2, withTimecode: true)
+        defer { try? FileManager.default.removeItem(at: rich) }
+        await model.load(rich)
+
+        for hasGap in [false, true] {
+            model.seek(to: 1)
+            model.splitSelectedSegment()
+            try #require(model.segments.count == 2)
+            if hasGap { model.moveEdge(of: model.segments[1].id, start: 1.5) }
+
+            let loss = model.timecodeLoss(mode: mode, container: container, cutMode: .precise)
+            #expect(loss == (mode == .merge && hasGap ? .gaps : container == .mp4 ? .format : nil))
+
+            let folder = try TestVideo.makeTemporaryFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            model.exportedURLs = []
+            model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
+            try await wait(for: "export") { !model.isExporting }
+            try #require(model.exportedURLs.count == (mode == .merge ? 1 : 2))
+            for url in model.exportedURLs {
+                let timecodes = try await AVURLAsset(url: url).loadTracks(withMediaType: .timecode)
+                #expect(timecodes.isEmpty == (loss != nil))
+            }
+            await model.load(rich)
+        }
+    }
+
+    @Test func videosWithoutTimecodeHaveNoTimecodeNote() {
+        #expect(model.timecodeLoss(mode: .merge, container: .mp4, cutMode: .precise) == nil)
+    }
+
     // MARK: Loading
 
     @Test func loadingCreatesOneSegmentCoveringTheWholeVideo() {
