@@ -41,10 +41,11 @@ final class EditorModel: ObservableObject {
         didSet { keyframes = keyframeTimes.map(\.seconds) }
     }
     private(set) var keyframes: [Double] = []
-    @Published private(set) var isScanningKeyframes = false
-    /// Every video has keyframes, so finding none means the scan failed. Keyframe cuts then
-    /// start exactly where marked.
-    var areKeyframesUnavailable: Bool { !isScanningKeyframes && keyframes.isEmpty }
+    private enum KeyframeScan { case scanning, failed, finished }
+    @Published private var keyframeScan = KeyframeScan.finished
+    var isScanningKeyframes: Bool { keyframeScan == .scanning }
+    /// The scan failed. Keyframe cuts then start exactly where marked.
+    var areKeyframesUnavailable: Bool { keyframeScan == .failed }
     private var assetDuration = CMTime.zero
     /// A multiple of the video track's timescale, so frame times convert without rounding.
     private var timescale: CMTimeScale = 90_000
@@ -199,7 +200,6 @@ final class EditorModel: ObservableObject {
             self.mediaSummary = summary
             self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
             self.keyframeTimes = []
-            self.isScanningKeyframes = false
             self.pendingSeek = nil
             self.currentTime = 0
             self.nextColorIndex = 0
@@ -247,16 +247,17 @@ final class EditorModel: ObservableObject {
     }
 
     private func scanKeyframes(asset: AVAsset, track: AVAssetTrack) {
-        isScanningKeyframes = true
+        keyframeScan = .scanning
         keyframeTask = Task {
             do {
                 let found = try await scanForKeyframes(asset, track)
                 guard !Task.isCancelled, asset === self.asset else { return }
                 keyframeTimes = frameStepper?.undoingRounding(of: found) ?? found
+                keyframeScan = .finished
             } catch {
-                // Editing still works without keyframes; see `areKeyframesUnavailable`.
+                // Editing still works without keyframes.
+                if asset === self.asset { keyframeScan = .failed }
             }
-            if asset === self.asset { isScanningKeyframes = false }
         }
     }
 
@@ -621,11 +622,22 @@ final class EditorModel: ObservableObject {
 
     func exportRange(for segment: Segment, cutMode: CutMode) -> CMTimeRange {
         var start = mediaTime(segment.start)
-        if cutMode == .keyframe {
-            let next = keyframeIndex(from: (segment.start + 0.0005).nextUp)
-            if next > 0 { start = keyframeTimes[next - 1] }
-        }
+        if cutMode == .keyframe, let keyframe = keyframe(before: segment.start) { start = keyframe }
         return CMTimeRange(start: start, end: mediaTime(segment.end))
+    }
+
+    /// The last keyframe at or before `seconds`, give or take rounding.
+    private func keyframe(before seconds: Double) -> CMTime? {
+        let next = keyframeIndex(from: (seconds + 0.0005).nextUp)
+        return next > 0 ? keyframeTimes[next - 1] : nil
+    }
+
+    /// Whether a keyframe cut would start some segments in the middle of a GOP, because an edit list
+    /// hides the keyframe that their first frame needs. Precise cuts make such videos.
+    var hasSegmentsWithoutKeyframe: Bool {
+        guard keyframeScan == .finished, let firstFrame = frameStepper?.firstFrame?.seconds else { return false }
+        // A segment that starts before the video track does needs none until the first frame.
+        return enabledSegments.contains { keyframe(before: max($0.start, firstFrame)) == nil }
     }
 
     /// The ranges to join for a merged export of `segments`, which must be sorted by start.

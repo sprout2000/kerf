@@ -944,6 +944,54 @@ final class EditorModelTests {
         #expect(model.errorMessage == nil)
     }
 
+    /// Opens a precise cut of the video, which hides the frames before its start.
+    private func loadPreciseCut(_ timeRange: CMTimeRange) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let output = folder.appendingPathComponent("cut.mov")
+        try await Exporter.export(asset: AVURLAsset(url: source), timeRange: timeRange,
+                                  to: output, fileType: .mov) { _ in }
+        await model.load(output)
+        try await waitForKeyframes()
+    }
+
+    /// Between two keyframes, there's nothing wrong with finding none.
+    @Test func aCutWithoutKeyframesIsNotAFailedScan() async throws {
+        try await loadPreciseCut(range(0.6, 0.9))
+        try #require(model.keyframes.isEmpty)
+        #expect(!model.areKeyframesUnavailable)
+        #expect(model.hasSegmentsWithoutKeyframe)
+    }
+
+    @Test func segmentsBeforeTheFirstKeyframeAreNoticed() async throws {
+        try await waitForKeyframes()
+        #expect(!model.hasSegmentsWithoutKeyframe)
+
+        try await loadPreciseCut(range(0.7, 1.9))
+        let first = try #require(model.keyframes.first)
+        try #require(first > 0.2)
+        #expect(model.hasSegmentsWithoutKeyframe)
+        #expect(model.exportRange(for: model.segments[0], cutMode: .keyframe).start == .zero)
+
+        model.segments = [Segment(start: first, end: model.duration, colorIndex: 0)]
+        #expect(!model.hasSegmentsWithoutKeyframe)
+        // Segments that aren't exported don't count.
+        var disabled = Segment(start: 0, end: first, colorIndex: 1)
+        disabled.isEnabled = false
+        model.segments.append(disabled)
+        #expect(!model.hasSegmentsWithoutKeyframe)
+    }
+
+    /// The first frame is a keyframe, but the video starts before it.
+    @Test func aLateFirstFrameNeedsNoKeyframeBeforeIt() async throws {
+        let url = try await makeDelayedVideo()
+        defer { try? FileManager.default.removeItem(at: url) }
+        await model.load(url)
+        try await waitForKeyframes()
+        try #require(model.segments[0].start == 0)
+        #expect(!model.hasSegmentsWithoutKeyframe)
+    }
+
     /// The disabled first track has a different frame rate and keyframes.
     @Test func keyframesComeFromTheEnabledVideoTrack() async throws {
         let hidden = try await TestVideo.make(seconds: 2, keyframeInterval: 5, frameDuration: CMTime(value: 1, timescale: 10))

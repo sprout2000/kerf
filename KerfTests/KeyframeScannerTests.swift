@@ -54,6 +54,33 @@ final class KeyframeScannerTests {
         expect(try await scan(output), toMatch: expected)
     }
 
+    /// Between two keyframes, there are none to see.
+    @Test func aPreciseCutMayHideAllKeyframes() async throws {
+        let output = folder.appendingPathComponent("cut.mov")
+        try await Exporter.export(asset: AVURLAsset(url: source), timeRange: range(0.6, 0.9),
+                                  to: output, fileType: .mov) { _ in }
+        #expect(try await scan(output).isEmpty)
+    }
+
+    /// As after a download that stopped early: the header is there, but no frames.
+    @Test func aVideoWithoutItsFramesFails() async throws {
+        let output = folder.appendingPathComponent("header.mp4")
+        let session = try #require(AVAssetExportSession(asset: AVURLAsset(url: source),
+                                                        presetName: AVAssetExportPresetPassthrough))
+        session.outputURL = output
+        session.outputFileType = .mp4
+        session.shouldOptimizeForNetworkUse = true
+        await session.export()
+        try #require(session.status == .completed)
+
+        let data = try Data(contentsOf: output)
+        let header = try #require(data.range(of: Data("moov".utf8)))
+        let frames = try #require(data.range(of: Data("mdat".utf8), in: header.upperBound..<data.endIndex))
+        try data[..<frames.upperBound].write(to: output)
+
+        await #expect(throws: (any Error).self) { try await self.scan(output) }
+    }
+
     @Test func firstKeyframeIsAtZero() async throws {
         let keyframes = try await scan()
         #expect(isApproximately(try #require(keyframes.first), 0, tolerance: 0.001))
