@@ -1,21 +1,33 @@
-import AVKit
+import AVFoundation
 import SwiftUI
 
+/// Only shows the video. `AVPlayerView` would also let scrolling, its own keys and the media keys
+/// change the time or play, even while the model doesn't allow it.
 struct PlayerView: NSViewRepresentable {
     @EnvironmentObject private var model: EditorModel
 
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.player = model.player
-        view.controlsStyle = .none
-        view.videoGravity = .resizeAspect
-        view.showsFullScreenToggleButton = false
-        return view
+    func makeNSView(context: Context) -> PlayerLayerView {
+        PlayerLayerView(player: model.player)
     }
 
-    func updateNSView(_ view: AVPlayerView, context: Context) {
-        if view.player !== model.player {
-            view.player = model.player
-        }
+    func updateNSView(_ view: PlayerLayerView, context: Context) {}
+}
+
+final class PlayerLayerView: NSView {
+    private let player: AVPlayer
+
+    init(player: AVPlayer) {
+        self.player = player
+        super.init(frame: .zero)
+        wantsLayer = true
     }
+
+    override func makeBackingLayer() -> CALayer {
+        let layer = AVPlayerLayer(player: player)
+        layer.videoGravity = .resizeAspect
+        return layer
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
