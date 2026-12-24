@@ -74,6 +74,15 @@ struct CutTimelineTests {
         #expect(clicked(11, spans + [(id: "c", startX: 10, endX: endX - 2)], selected: "a") == "c")
     }
 
+    /// Two segments of a few seconds in a video of hours.
+    @Test(arguments: [false, true])
+    func veryShortSegmentsSideBySideCanBothBeClicked(onHandle: Bool) {
+        let spans = [(id: "a", startX: CGFloat(100), endX: CGFloat(100.4)), (id: "b", startX: 100.4, endX: 100.8)]
+        #expect(clicked(102, spans, selected: "a", onHandle: onHandle) == "b")
+        #expect(clicked(98, spans, selected: "b", onHandle: onHandle) == "a")
+        #expect(clicked(98, spans, selected: "a", onHandle: onHandle) == "a")
+    }
+
     @Test func theSelectedSegmentDoesNotHideANarrowerOne() {
         let spans = [(id: "long", startX: CGFloat(10), endX: CGFloat(500)), (id: "inner", startX: 100, endX: 200)]
         #expect(clicked(150, spans, selected: "long") == "inner")

@@ -163,8 +163,10 @@ struct CutTimeline: View {
             .min { $0.endX - $0.startX < $1.endX - $1.startX }
         guard let clicked = short ?? long else { return nil }
 
+        // Very short ones can be that close side by side too; those stay apart.
         let looksSelected = spans.contains {
             $0.id == selected && abs($0.startX - clicked.startX) < 1 && abs($0.endX - clicked.endX) < 1
+                && $0.startX < clicked.endX && clicked.startX < $0.endX
         }
         return looksSelected ? selected : clicked.id
     }
