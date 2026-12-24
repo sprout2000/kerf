@@ -691,6 +691,9 @@ final class EditorModel: ObservableObject {
         guard canEdit else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if mods.contains(.command) || mods.contains(.control) { return false }
+        // The system has shortcuts with the Globe key, such as Globe-E for the emoji. Arrows and the
+        // like always have this modifier.
+        if event.modifierFlags.contains(.function), event.specialKey == nil { return false }
         let characters = KeyboardLayout.shortcutCharacters(for: event)
         // Before ruling out Option: some keyboards, such as German ones, need it for brackets.
         switch mods.contains(.option) ? event.characters : characters {
