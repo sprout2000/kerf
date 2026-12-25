@@ -24,9 +24,8 @@ enum KeyframeScanner {
 
             var times: [CMTime] = []
             var hasKeyframes = false
-            // The reader stops at missing frames as if the video ended there, without an error. Only
-            // at its real end, it marks that nothing follows. That isn't documented, so having read
-            // up to the end is enough too.
+            // The reader stops at missing frames without an error. At the real end, it adds a
+            // `permanentEmptyMedia` marker, but isn't documented to, so reaching `end` counts too.
             var isComplete = false
             while let sample = output.copyNextSampleBuffer() {
                 if isCancelled() {
@@ -34,20 +33,17 @@ enum KeyframeScanner {
                     reader.cancelReading()
                     throw CancellationError()
                 }
-                if CMGetAttachment(sample, key: kCMSampleBufferAttachmentKey_PermanentEmptyMedia,
-                                   attachmentModeOut: nil) != nil { isComplete = true }
+                if sample.attachments[.permanentEmptyMedia] != nil { isComplete = true }
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
-                if sample.outputPresentationTimeStamp + sample.outputDuration >= end { isComplete = true }
+                let t = sample.outputPresentationTimeStamp
+                if t + sample.outputDuration >= end { isComplete = true }
 
                 let attachments = sample.sampleAttachments.first
                 let isSync = !(attachments?[.notSync] as? Bool ?? false)
                 if isSync { hasKeyframes = true }
                 // Only decoded to reach later frames; an edit list hides it.
                 let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
-                if isSync, !isHidden {
-                    let t = sample.outputPresentationTimeStamp
-                    if t.isNumeric { times.append(t) }
-                }
+                if isSync, !isHidden, t.isNumeric { times.append(t) }
             }
             if reader.status == .failed, let error = reader.error { throw error }
             guard hasKeyframes, isComplete else { throw CocoaError(.fileReadCorruptFile) }
