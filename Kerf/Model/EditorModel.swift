@@ -38,6 +38,7 @@ final class Playhead: ObservableObject {
 final class EditorModel: ObservableObject {
     // MARK: Media
     let player = AVPlayer()
+    /// Nil once the disk with the video is disconnected. See `releaseVideo`.
     private(set) var asset: AVURLAsset?
     @Published private(set) var url: URL?
     @Published private(set) var duration: Double = 0
@@ -73,8 +74,6 @@ final class EditorModel: ObservableObject {
     private var volumeObservations: Set<AnyCancellable> = []
     /// Where the disk with the video is mounted.
     private var volume: URL?
-    /// The video can't be played from then on, even once its disk is back.
-    private var isDisconnected = false
     /// All since the launch, for a video that is still being opened. See `volumeChanged`.
     private var changedVolumes: [String] = []
 
@@ -175,7 +174,7 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Derived
 
-    var hasVideo: Bool { asset != nil }
+    var hasVideo: Bool { url != nil }
     var enabledSegments: [Segment] {
         segments.filter { $0.isEnabled && $0.duration > 0 }.sorted { $0.start < $1.start }
     }
@@ -357,7 +356,6 @@ final class EditorModel: ObservableObject {
             self.asset = asset
             self.url = url
             self.volume = volume
-            self.isDisconnected = false
             self.duration = seconds
             self.assetDuration = cmDuration
             self.timescale = timescale
@@ -492,10 +490,26 @@ final class EditorModel: ObservableObject {
         changedVolumes.append(old.path)
         guard old.path == volume?.path else { return }
         volume = new
-        guard new == nil else { return }
+        guard new == nil, let url else { return }
         // The player itself doesn't notice: its time goes on without a picture.
-        isDisconnected = true
-        playbackFailed(of: player.currentItem)
+        releaseVideo()
+        reportUnplayable(url)
+    }
+
+    /// Lets go of everything that uses the file, which can't be read anymore even once its disk is
+    /// back. The system refuses to open the file again before that. The segments and the time stay.
+    private func releaseVideo() {
+        playhead.time = pauseAtPlayhead()
+        // Without a video the player would report its start. This seek waits until one is opened.
+        pendingSeek = (UUID(), mediaTime(currentTime))
+        keyframeTask?.cancel()
+        keyframeTask = nil
+        if isScanningKeyframes { keyframeScan = .failed }
+        itemObservation = nil
+        failureObservation = nil
+        frameStepper = nil
+        asset = nil
+        player.replaceCurrentItem(with: nil)
     }
 
     private func playbackFailed(of item: AVPlayerItem?) {
@@ -513,8 +527,8 @@ final class EditorModel: ObservableObject {
 
     func togglePlay() {
         guard hasVideo else { return }
-        if isDisconnected || player.currentItem?.status == .failed {
-            playbackFailed(of: player.currentItem)
+        if let url, asset == nil || player.currentItem?.status == .failed {
+            reportUnplayable(url)
         } else if player.timeControlStatus == .paused {
             // Interrupts a running seek, so playback never starts from an older position.
             if currentTime >= duration - 0.01 {
@@ -618,7 +632,10 @@ final class EditorModel: ObservableObject {
     }
 
     func stepFrame(_ count: Int) {
-        guard let frameStepper else { return }
+        guard let frameStepper else {
+            if hasVideo { beep() }
+            return
+        }
         let start = pauseAtPlayhead()
         // Seeks to the exact time: edit lists can shift frames off the grid of `mediaTime`.
         let time = frameStepper.time(from: mediaTime(start), by: count)
@@ -812,7 +829,8 @@ final class EditorModel: ObservableObject {
     // MARK: - Snapshot
 
     func saveSnapshot() {
-        guard canSaveSnapshot, let asset, let url else { return }
+        guard canSaveSnapshot, let url else { return }
+        guard let asset else { reportUnplayable(url); return }
         player.pause()
         let time = snapshotTime
         let panel = NSSavePanel()
@@ -958,13 +976,20 @@ final class EditorModel: ObservableObject {
         // Such as an alert. The options might never be shown, but everything would wait for them.
         // Between two errors, no alert is open for a moment.
         guard errors.isEmpty, !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { beep(); return }
+        if let url, asset == nil { reportUnplayable(url); return }
         // It couldn't be stopped behind the sheet.
         player.pause()
         isExportSheetPresented = true
     }
 
     func export(with options: ExportOptions) {
-        guard let asset, let url else { return }
+        guard let url else { return }
+        guard let asset else {
+            // Its disk was disconnected while the options were open.
+            isExportSheetPresented = false
+            reportUnplayable(url)
+            return
+        }
         let selected = enabledSegments
         guard !selected.isEmpty else {
             reportError(ExportError.nothingToExport.localizedDescription)
