@@ -11,8 +11,7 @@ import AVFoundation
 enum KeyframeScanner {
     /// Runs off the main actor. Cancelling it doesn't wait for a volume that doesn't respond.
     static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> [CMTime] {
-        let end = try await track.load(.timeRange).end
-        return try await BlockingIO.run { isCancelled in
+        try await BlockingIO.run { isCancelled in
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
@@ -24,8 +23,8 @@ enum KeyframeScanner {
 
             var times: [CMTime] = []
             var hasKeyframes = false
-            // The reader stops at missing frames without an error. At the real end, it adds a
-            // `permanentEmptyMedia` marker, but isn't documented to, so reaching `end` counts too.
+            // The reader stops at missing frames without an error, but only marks the real end with
+            // `permanentEmptyMedia`. The times can't tell: hidden frames may reach the end early.
             var isComplete = false
             while let sample = output.copyNextSampleBuffer() {
                 if isCancelled() {
@@ -35,15 +34,16 @@ enum KeyframeScanner {
                 }
                 if sample.attachments[.permanentEmptyMedia] != nil { isComplete = true }
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
-                let t = sample.outputPresentationTimeStamp
-                if t + sample.outputDuration >= end { isComplete = true }
 
                 let attachments = sample.sampleAttachments.first
                 let isSync = !(attachments?[.notSync] as? Bool ?? false)
                 if isSync { hasKeyframes = true }
                 // Only decoded to reach later frames; an edit list hides it.
                 let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
-                if isSync, !isHidden, t.isNumeric { times.append(t) }
+                if isSync, !isHidden {
+                    let t = sample.outputPresentationTimeStamp
+                    if t.isNumeric { times.append(t) }
+                }
             }
             if reader.status == .failed, let error = reader.error { throw error }
             guard hasKeyframes, isComplete else { throw CocoaError(.fileReadCorruptFile) }
