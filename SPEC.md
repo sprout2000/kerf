@@ -69,7 +69,7 @@ After opening a video, Kerf scans the whole file in the background. Editing and 
 - **Missing parts**, such as after a download that stopped early, can't be exported. Neither can segments that include them.
 - **Damaged parts** are H.264 or HEVC frames that are clearly broken. They can be exported, but stay damaged. Small damage isn't detected.
 
-Missing and damaged parts are hatched on the timeline, and a notice appears in the sidebar.
+Missing and damaged parts are hatched on the timeline, with lines in opposite directions, and a notice appears in the sidebar.
 
 ## 3. Window
 
@@ -94,7 +94,7 @@ Missing and damaged parts are hatched on the timeline, and a notice appears in t
 
 - Moving less than 3 points counts as a click.
 - On the ruler at the top, only the playhead moves.
-- Even very short segments can be clicked in an area at least 8 points wide.
+- Even very short segments can be clicked in an area at least 8 points wide. The playhead stays within the segment.
 
 ### Segment list
 
@@ -253,6 +253,7 @@ Edits can't be undone and aren't saved, so Kerf asks before they are lost.
 | `Kerf/Services/KeyframeScanner.swift` | Finds keyframes and missing parts |
 | `Kerf/Services/FrameChecker.swift` | Finds damaged frames |
 | `Kerf/Services/FrameStepper.swift` | Exact frame times |
+| `Kerf/Services/MediaSummary.swift` | Describes the codecs, size, and frame rate |
 | `Kerf/Services/KeyboardLayout.swift` | Makes shortcuts work with different keyboard layouts |
 | `Kerf/Services/WorkFolders.swift` | Temporary folders for exports |
 | `Kerf/Services/FollowedItem.swift` | Finds files and folders again after their disk was renamed |

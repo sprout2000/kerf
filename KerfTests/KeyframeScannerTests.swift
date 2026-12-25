@@ -340,6 +340,19 @@ final class KeyframeScannerTests {
         #expect(isApproximately(try #require(parts.first).end.seconds, 0.9))
     }
 
+    @Test func damageDoesNotSpreadFromAFrameThatNoOthersNeed() async throws {
+        let video = try copyOfSource()
+        try await TestVideo.damage(video, 0.7..<0.73)
+        var frames = try await TestVideo.samples(of: video, .video)
+        frames[21].sampleAttachments[0][.isDependedOnByOthers] = false
+        var damage = KeyframeScanner.Damage()
+        frames.forEach { damage.add($0) }
+        let parts = KeyframeScanner.merged(damage.parts)
+        #expect(parts.count == 1)
+        #expect(isApproximately(try #require(parts.first).start.seconds, 0.7))
+        #expect(isApproximately(try #require(parts.first).end.seconds, 0.7 + 1.0 / 30))
+    }
+
     @Test func damageGoesOnToTheEndWithoutAnotherKeyframe() async throws {
         let video = try copyOfSource()
         try await TestVideo.damage(video, 1.7..<1.8)

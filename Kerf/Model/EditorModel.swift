@@ -236,7 +236,9 @@ final class EditorModel: ObservableObject {
     /// times up to here fit into the integers of `CMTime`.
     static let longestDuration = 1e9
     /// Bumped by each `load` and export, so a slower, older load can't replace the video.
-    private var loadGeneration = 0
+    private(set) var loadGeneration = 0
+    /// Another number each time editing starts anew, but not when a disconnected video is back.
+    private(set) var editingSession = 0
     private var exportTask: Task<Void, Never>?
     /// The latest snapshot saved in each file, kept until all are done.
     private var snapshotTasks: [URL: Task<Void, Never>] = [:]
@@ -281,7 +283,8 @@ final class EditorModel: ObservableObject {
     /// what is exported must not change unseen. The same goes for the question whether to discard
     /// the segments. Nor can anything be started while quitting.
     var canOpen: Bool { !isExporting && !isExportSheetPresented && !isConfirmingDiscard && !isQuitting }
-    var canEdit: Bool { hasVideo && canOpen }
+    /// Not behind a message either: it may name segments by their numbers.
+    var canEdit: Bool { hasVideo && canOpen && errorMessage == nil && exportResult == nil }
     var canExport: Bool { canEdit && !enabledSegments.isEmpty }
     var canSaveSnapshot: Bool { hasVideo && !isQuitting }
     var selectedIndex: Int? { segments.firstIndex { $0.id == selectedSegmentID } }
@@ -469,7 +472,7 @@ final class EditorModel: ObservableObject {
             }
             let frameSource = try await FrameStepper.Source(videoTrack, duration: cmDuration)
             let frameStepper = frameSource.frames()
-            let summary = await Self.describe(tracks: tracks)
+            let summary = await MediaSummary.describe(tracks)
             let chapterLocales = (try? await asset.load(.availableChapterLocales)) ?? []
             guard generation == loadGeneration else { return false }
             loadingURL = nil
@@ -523,6 +526,7 @@ final class EditorModel: ObservableObject {
                     }
                 }
             } else {
+                self.editingSession += 1
                 self.chosenExportFolder = nil
                 self.pendingSeek = nil
                 self.playhead.time = 0
@@ -611,50 +615,6 @@ final class EditorModel: ObservableObject {
                 guard asset === self.asset else { return }
                 keyframeScan = .failed
             }
-        }
-    }
-
-    private static func describe(tracks: [AVAssetTrack]) async -> String {
-        var parts: [String] = []
-        for track in tracks {
-            guard let loaded = try? await track.load(.formatDescriptions, .naturalSize, .preferredTransform),
-                  let format = loaded.0.first
-            else { continue }
-            let (size, transform) = (loaded.1, loaded.2)
-            let codec = codecName(CMFormatDescriptionGetMediaSubType(format))
-            switch track.mediaType {
-            case .video:
-                let rect = CGRect(origin: .zero, size: size).applying(transform)
-                var part = "\(codec) \(Int(abs(rect.width)))×\(Int(abs(rect.height)))"
-                if let fps = try? await FrameStepper.frameRate(of: track) {
-                    // Three digits tell 23.976 from 24.
-                    part += " \(fps.formatted(.number.precision(.fractionLength(0...3)))) fps"
-                }
-                parts.append(part)
-            case .audio:
-                parts.append(codec)
-            default:
-                break
-            }
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private static func codecName(_ code: FourCharCode) -> String {
-        switch code {
-        case kCMVideoCodecType_H264: return "H.264"
-        case kCMVideoCodecType_HEVC, kCMVideoCodecType_HEVCWithAlpha: return "HEVC"
-        case kCMVideoCodecType_AppleProRes422, kCMVideoCodecType_AppleProRes422HQ,
-             kCMVideoCodecType_AppleProRes422LT, kCMVideoCodecType_AppleProRes422Proxy,
-             kCMVideoCodecType_AppleProRes4444, kCMVideoCodecType_AppleProRes4444XQ: return "ProRes"
-        case kAudioFormatMPEG4AAC: return "AAC"
-        case kAudioFormatLinearPCM: return "PCM"
-        case kAudioFormatAppleLossless: return "ALAC"
-        case kAudioFormatAC3: return "AC-3"
-        case kAudioFormatEnhancedAC3: return "E-AC-3"
-        default:
-            let bytes = [24, 16, 8, 0].map { UInt8((code >> $0) & 0xFF) }
-            return (String(bytes: bytes, encoding: .ascii) ?? "?").trimmingCharacters(in: .whitespaces)
         }
     }
 
@@ -1232,6 +1192,8 @@ final class EditorModel: ObservableObject {
         loadingURL = nil
         isExporting = true
         exportProgress = 0
+        // Not that of the last export until the folder's disk responds.
+        exportStatus = String(localized: "Exporting…")
         exportTask = Task {
             defer {
                 isExporting = false
@@ -1271,9 +1233,7 @@ final class EditorModel: ObservableObject {
                         }
                     }
                 case .merge:
-                    exportStatus = selected.count == 1
-                        ? String(localized: "Exporting…")
-                        : String(localized: "Merging \(selected.count) segments…")
+                    if selected.count > 1 { exportStatus = String(localized: "Merging \(selected.count) segments…") }
                     let suffix = "-cut"
                     let name = try await freeName(in: folder, suffix: suffix)
                     let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder, assetCopy, cutPlacements] in
