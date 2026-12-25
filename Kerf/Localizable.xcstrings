@@ -3365,6 +3365,46 @@
         }
       }
     },
+    "Part of this video is missing from its file. The file may be damaged, or its download may have stopped early. Only segments that leave out the missing part can be exported." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Teil dieses Videos fehlt in der Datei. Die Datei ist möglicherweise beschädigt oder wurde nicht vollständig heruntergeladen. Nur Segmente ohne den fehlenden Teil lassen sich exportieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falta una parte de este vídeo en el archivo. Es posible que el archivo esté dañado o que la descarga se haya interrumpido. Solo se pueden exportar los segmentos que no incluyan la parte que falta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une partie de cette vidéo est absente du fichier. Le fichier est peut-être endommagé ou son téléchargement a été interrompu. Seuls les segments qui ne contiennent pas la partie manquante peuvent être exportés."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この動画は、ファイルの一部が欠けています。ファイルが壊れているか、ダウンロードが途中で止まった可能性があります。書き出せるのは、欠けた部分を含まないセグメントだけです。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parte deste vídeo está ausente do arquivo. O arquivo pode estar danificado ou o download pode ter sido interrompido. Só é possível exportar os segmentos sem a parte ausente."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此视频文件缺少部分内容。文件可能已损坏，或下载中途停止。只能导出不包含缺失部分的片段。"
+          }
+        }
+      }
+    },
     "Play / Pause" : {
       "localizations" : {
         "de" : {
