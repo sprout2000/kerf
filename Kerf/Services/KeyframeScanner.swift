@@ -14,6 +14,8 @@ enum KeyframeScanner {
         /// The parts that can't be exported, as frames, sound or other data are missing, in order, on
         /// the asset's timeline.
         let missing: [CMTimeRange]
+        /// The keyframes that are there, as `scan` returns them.
+        let keyframes: [CMTime]
     }
 
     /// Runs off the main actor. Cancelling it doesn't wait for a volume that doesn't respond.
@@ -29,7 +31,7 @@ enum KeyframeScanner {
                 missing += (try? await missingParts(of: other)) ?? []
             }
             try Task.checkCancellation()
-            throw IncompleteVideo(missing: merged(missing))
+            throw IncompleteVideo(missing: merged(missing), keyframes: error.keyframes)
         }
     }
 
@@ -72,9 +74,13 @@ enum KeyframeScanner {
                 }
             }
             if reader.status == .failed || !isComplete {
-                let (isAtEnd, missing) = try missingFrames(
+                let (isAtEnd, missing, keyframes) = try missingFrames(
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, isCancelled: isCancelled)
-                if !missing.isEmpty { throw IncompleteVideo(missing: shown(missing, edits: edits)) }
+                if !missing.isEmpty {
+                    // Not those read above: there can be more after the missing frames.
+                    throw IncompleteVideo(missing: shown(missing, edits: edits),
+                                          keyframes: keyframes.flatMap { shown($0, edits: edits) }.sorted())
+                }
                 if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
             }
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
@@ -88,17 +94,20 @@ enum KeyframeScanner {
 
     /// Whether `lastRead` is known to be the last frame, and which parts after it need frames that the
     /// file ends before. Those go on until the next keyframe, as the frames up to it build on them.
+    /// If any are missing, `keyframes` are all that are there.
     /// There may be none: the reader may also have stopped because the file couldn't be read for a
     /// moment, or at all, as when its disk was disconnected.
     private static func missingFrames(of track: AVAssetTrack, after lastRead: CMTime,
-                                      isCancelled: () -> Bool) throws -> (isAtEnd: Bool, missing: [CMTimeRange]) {
-        guard let frame = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return (false, []) }
+                                      isCancelled: () -> Bool)
+        throws -> (isAtEnd: Bool, missing: [CMTimeRange], keyframes: [CMTimeRange]) {
+        guard let frame = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return (false, [], []) }
         let end = frame.decodeTimeStamp
         // The frames of a MOV file can be in another file.
         let storage = frame.currentChunkStorageURL
-        guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return (false, []) }
+        guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return (false, [], []) }
         let fileSize = try size(of: url)
         var missing: [CMTimeRange] = []
+        var keyframes: [CMTimeRange] = []
         // The frames that are there, back from the next keyframe, or from the end.
         var dependent: CMTimeRange?
         // Usually the missing ones are the last ones, but frames can be stored in another order.
@@ -109,6 +118,7 @@ enum KeyframeScanner {
                 add(dependent?.union(shown) ?? shown, to: &missing)
                 dependent = nil
             } else if frame.currentSampleSyncInfo.sampleIsFullSync.boolValue {
+                keyframes.append(shown)
                 // Only frames shown before the keyframe can build on those before it.
                 dependent = dependent.flatMap {
                     $0.start < shown.start ? CMTimeRange(start: $0.start, end: shown.start) : nil
@@ -116,8 +126,8 @@ enum KeyframeScanner {
             } else {
                 dependent = dependent?.union(shown) ?? shown
             }
-        } while frame.decodeTimeStamp > lastRead && frame.stepInDecodeOrder(byCount: -1) == -1
-        return (lastRead == end, missing)
+        } while (frame.decodeTimeStamp > lastRead || !missing.isEmpty) && frame.stepInDecodeOrder(byCount: -1) == -1
+        return (lastRead == end, missing, keyframes)
     }
 
     /// The parts of a track that the file ends before, on the asset's timeline.
@@ -140,7 +150,9 @@ enum KeyframeScanner {
                 // the chunk that the file ends in.
                 let chunk = sample.currentChunkStorageRange
                 let before = max(0, sample.currentSampleIndexInChunk)
-                let end = sample.presentationTimeStamp + sample.currentSampleDuration
+                var end = sample.presentationTimeStamp + sample.currentSampleDuration
+                // Compressed sound also needs the packet before it.
+                if track.mediaType == .audio { end = end + sample.currentSampleDuration }
                 if !isMissing(chunk, fileSize: fileSize) {
                     _ = sample.stepInDecodeOrder(byCount: -before)
                 } else if chunk.offset >= fileSize {
@@ -167,6 +179,11 @@ enum KeyframeScanner {
         } else {
             ranges.append(range)
         }
+    }
+
+    /// When the edits start to show a frame of a track. They may show only the end of it.
+    private static func shown(_ frame: CMTimeRange, edits: [CMTimeMapping]) -> [CMTime] {
+        shown([frame], edits: edits).map(\.start)
     }
 
     /// Where the edits show these parts of a track.
