@@ -188,8 +188,8 @@ final class ExporterExportTests {
                     asset: asset, ranges: [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)], placement: placement)
                 _ = try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov,
                                               progress: { _ in })
-                if try await Exporter.showsFrameTooEarly(in: AVURLAsset(url: output), composition: composition,
-                                                         source: asset) {
+                if try await Exporter.earlyFrame(in: AVURLAsset(url: output), composition: composition,
+                                                 source: asset) != nil {
                     noticed[placement, default: 0] += 1
                 }
             }
@@ -197,6 +197,40 @@ final class ExporterExportTests {
         // Which of the videos show it is up to the encoder.
         #expect(noticed[.unchanged, default: 0] > 0)
         #expect(noticed[.frameEnd] == nil)
+    }
+
+    /// Which of the videos need another placement is up to the encoder. With `.unchanged` alone, some
+    /// show a frame too early.
+    @Test func onlyAnExportWithAnEarlyFrameIsMadeAgain() async throws {
+        var early = 0
+        for framesBeforeCuts in Int64(17)...20 {
+            let still = try await makeStillVideo(framesBeforeCut: framesBeforeCuts, codec: .hevc,
+                                                 keepsFrameOrder: false)
+            defer { try? FileManager.default.removeItem(at: still) }
+            func export(_ placements: [Exporter.CutPlacement]) async throws -> (Exporter.MergedExport, count: Int) {
+                let count = OSAllocatedUnfairLock(initialState: 0)
+                let merged = try await Exporter.exportMerged(
+                    asset: AVURLAsset(url: still), ranges: [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)],
+                    to: folder.appendingPathComponent("\(framesBeforeCuts) \(placements.count).mov"),
+                    fileType: .mov, placements: placements,
+                    makeWorkFolder: { url in
+                        count.withLock { $0 += 1 }
+                        return try WorkFolders().make(for: url)
+                    }, progress: { _ in })
+                return (merged, count.withLock { $0 })
+            }
+            // The same again can't help.
+            let (unchanged, count) = try await export([.unchanged, .unchanged])
+            #expect(count == 1)
+            let (moved, countWithOther) = try await export([.unchanged, .unchanged, .frameEnd])
+            #expect(moved.earlyFrame == nil)
+            #expect(countWithOther == (unchanged.earlyFrame == nil ? 1 : 2))
+            guard let time = unchanged.earlyFrame else { continue }
+            early += 1
+            // In the last segment, which starts in the still part.
+            #expect(time >= range(2.1, 3).start && time < range(4.5, 5).start, "\(time.seconds)")
+        }
+        #expect(early > 0)
     }
 
     /// Rounding may shorten each segment a little, which adds up.
@@ -213,8 +247,8 @@ final class ExporterExportTests {
         let composition = try await Exporter.makeComposition(asset: asset, ranges: ranges)
         _ = try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov,
                                       progress: { _ in })
-        #expect(try await !Exporter.showsFrameTooEarly(in: AVURLAsset(url: output), composition: composition,
-                                                       source: asset))
+        #expect(try await Exporter.earlyFrame(in: AVURLAsset(url: output), composition: composition,
+                                              source: asset) == nil)
     }
 
     /// There are frames from 0 to 1, 1 to 5 and 5 to 6 seconds.
@@ -334,7 +368,7 @@ final class ExporterExportTests {
         let output = folder.appendingPathComponent(name)
         return merged
             ? try await Exporter.exportMerged(asset: asset, ranges: [range(0, 0.3), last],
-                                              to: output, fileType: type) { _ in }
+                                              to: output, fileType: type) { _ in }.url
             : try await Exporter.export(asset: asset, timeRange: last, to: output, fileType: type) { _ in }
     }
 

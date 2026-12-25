@@ -121,6 +121,53 @@
         }
       }
     },
+    "“%@” was saved, but a later picture may appear too early around %@. If it does, export it again with “Separate file for each segment”." : {
+      "comment" : "After merging segments: a file name and a time such as 00:01:02.345.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "„%1$@“ wurde gesichert, aber um %2$@ erscheint möglicherweise ein späteres Bild zu früh. Exportiere in diesem Fall noch einmal mit „Eine Datei pro Segment“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” was saved, but a later picture may appear too early around %2$@. If it does, export it again with “Separate file for each segment”."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Se ha guardado “%1$@”, pero es posible que hacia %2$@ aparezca demasiado pronto una imagen posterior. Si es así, vuelve a exportar con “Un archivo por segmento”."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "« %1$@ » a été enregistré, mais une image ultérieure risque d’apparaître trop tôt vers %2$@. Si c’est le cas, exportez à nouveau avec « Un fichier par segment »."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%1$@”を保存しましたが、%2$@付近で、後の場面が早く表示される可能性があります。その場合は、“セグメントごとに別ファイル”を選んで書き出し直してください。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%1$@” foi salvo, mas uma imagem posterior pode aparecer cedo demais por volta de %2$@. Se isso acontecer, exporte novamente com “Um arquivo por segmento”."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%1$@”已保存，但在 %2$@ 附近，后面的画面可能会过早出现。如果出现这种情况，请选择“每个片段单独一个文件”重新导出。"
+          }
+        }
+      }
+    },
     "%@ to %@" : {
       "comment" : "VoiceOver value of a segment: its start and end time, such as “5 seconds to 1 minute, 2 seconds”.",
       "localizations" : {
