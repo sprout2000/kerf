@@ -41,6 +41,8 @@ enum ExportError: LocalizedError {
     case folderNotFound(String)
     /// Frames or sound to be exported are missing from the file.
     case incompleteVideo
+    /// Only timecode or chapters to be exported are missing from the file. MP4 files don't have these anyway.
+    case incompleteTimecodeOrChapters
     /// The file of the video with this name can't be read.
     case unreadableVideo(String)
 
@@ -59,6 +61,8 @@ enum ExportError: LocalizedError {
             return String(localized: "The folder “\(name)” can't be found. It may have been moved or renamed. Choose where to save again.")
         case .incompleteVideo:
             return String(localized: "Part of this video is missing from its file, so it can't be exported. The file may be damaged, or its download may have stopped early. Segments that leave out the missing part can still be exported.")
+        case .incompleteTimecodeOrChapters:
+            return String(localized: "The timecode or chapters of this video are missing from its file, so it can't be exported in this format. Try MP4 instead, which leaves them out.")
         case .unreadableVideo(let name):
             return String(localized: "“\(name)” can no longer be played. Its disk may have been disconnected, or the file may be damaged.")
         }
@@ -70,7 +74,7 @@ enum Exporter {
     /// Whether other ranges of the same video may still be exported to the same folder after this error.
     static func mayOnlyAffectOneRange(_ error: Error) -> Bool {
         switch error {
-        case ExportError.incompleteVideo, ExportError.failed: return true
+        case ExportError.incompleteVideo, ExportError.incompleteTimecodeOrChapters, ExportError.failed: return true
         case let error as AVError: return error.code != .diskFull
         default: return false
         }
@@ -184,10 +188,25 @@ enum Exporter {
         // The video matters more than these, so it's exported even if they can't be read.
         let details = (try? await trackDetails(of: asset, in: composition, for: fileType)) ?? [:]
         // A composition has no metadata of its own.
-        return try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
-                                to: url, fileType: fileType, makeWorkFolder: makeWorkFolder, progress: progress) { file in
-            try await add(details, to: file, fileType: fileType)
+        do {
+            return try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata), to: url,
+                                    fileType: fileType, makeWorkFolder: makeWorkFolder, progress: progress) { file in
+                try await add(details, to: file, fileType: fileType)
+            }
+        } catch ExportError.incompleteVideo {
+            throw await whatIsIncomplete(in: asset, ranges: ranges, fileType: fileType)
         }
+    }
+
+    /// The error for an export of these ranges that failed as something is missing from the file.
+    private static func whatIsIncomplete(in asset: AVAsset, ranges: [CMTimeRange],
+                                         fileType: AVFileType) async -> ExportError {
+        guard fileType != .mp4,
+              (try? await KeyframeScanner.missesOnlyTimecodeOrChapters(asset, in: ranges)) == true,
+              await AVAssetExportSession.compatibility(ofExportPreset: AVAssetExportPresetPassthrough,
+                                                       with: asset, outputFileType: .mp4)
+        else { return .incompleteVideo }
+        return .incompleteTimecodeOrChapters
     }
 
     /// What composition tracks can't hold: names, tags such as the one for commentary, and which
@@ -326,6 +345,9 @@ enum Exporter {
             return saved
         } catch {
             try? await BlockingIO.runToEnd(removeWorkFolder)
+            if case ExportError.incompleteVideo = error, let timeRange {
+                throw await whatIsIncomplete(in: asset, ranges: [timeRange], fileType: fileType)
+            }
             throw error
         }
     }

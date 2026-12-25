@@ -28,10 +28,26 @@ enum KeyframeScanner {
         try Task.checkCancellation()
         // Timecode and chapters are left out of some exports, such as to MP4. If only those are missing,
         // everything can still be exported that way.
-        guard !found.missing.isEmpty || others.contains(where: { ![.timecode, .text].contains($0.type) }) else {
+        guard !found.missing.isEmpty || others.contains(where: { !timecodeAndChapters.contains($0.type) }) else {
             return found.keyframes
         }
         throw IncompleteVideo(missing: merged(found.missing + others.flatMap(\.parts)), keyframes: found.keyframes)
+    }
+
+    private static let timecodeAndChapters: Set<AVMediaType> = [.timecode, .text]
+
+    /// Whether the file ends before timecode or chapters in these ranges, but has all their frames and sound.
+    static func missesOnlyTimecodeOrChapters(_ asset: AVAsset, in ranges: [CMTimeRange]) async throws -> Bool {
+        var missesAny = false
+        for track in try await asset.load(.tracks) {
+            let isIncomplete = try await missingParts(of: track).contains { part in
+                ranges.contains { !$0.intersection(part).isEmpty }
+            }
+            guard isIncomplete else { continue }
+            guard timecodeAndChapters.contains(track.mediaType) else { return false }
+            missesAny = true
+        }
+        return missesAny
     }
 
     /// What the file ends before in each of the other tracks that miss something, as far as they can be read.
