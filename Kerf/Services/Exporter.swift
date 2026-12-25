@@ -41,6 +41,8 @@ enum ExportError: LocalizedError {
     case folderNotFound(String)
     /// Frames or sound to be exported are missing from the file.
     case incompleteVideo
+    /// The file of the video with this name can't be read.
+    case unreadableVideo(String)
 
     var errorDescription: String? {
         switch self {
@@ -57,6 +59,8 @@ enum ExportError: LocalizedError {
             return String(localized: "The folder “\(name)” can't be found. It may have been moved or renamed. Choose where to save again.")
         case .incompleteVideo:
             return String(localized: "Part of this video is missing from its file, so it can't be exported. The file may be damaged, or its download may have stopped early. Segments that leave out the missing part can still be exported.")
+        case .unreadableVideo(let name):
+            return String(localized: "“\(name)” can no longer be played. Its disk may have been disconnected, or the file may be damaged.")
         }
     }
 }
@@ -342,8 +346,14 @@ enum Exporter {
         guard session.status != .completed else { return }
         // A session cancelled around its start may end as `.failed`, not `.cancelled`.
         if session.status == .cancelled || Task.isCancelled { throw CancellationError() }
-        // The system's message is about an invalid “sample cursor”.
-        if (session.error as? AVError)?.code == .invalidSampleCursor { throw ExportError.incompleteVideo }
+        // The system's message is about an invalid “sample cursor”. It's the same whether frames
+        // are missing from the file or all of it, as when its disk was disconnected.
+        if (session.error as? AVError)?.code == .invalidSampleCursor {
+            if let source = sourceURL(of: asset), try await !BlockingIO.run({ _ in canRead(source) }) {
+                throw ExportError.unreadableVideo(source.lastPathComponent)
+            }
+            throw ExportError.incompleteVideo
+        }
         // `supportedFileTypes` doesn't depend on the streams, so they may still not fit. Only
         // asked after a failure, so that a wrong answer can't block an export that works, and
         // only for the matching error, so that others, such as a full disk, are still shown.
@@ -353,6 +363,18 @@ enum Exporter {
             throw ExportError.unsupportedFileType(fileType)
         }
         throw session.error ?? ExportError.failed
+    }
+
+    /// The file of a video, or of the one that a composition was made from.
+    private static func sourceURL(of asset: AVAsset) -> URL? {
+        if let asset = asset as? AVURLAsset { return asset.url }
+        return (asset as? AVComposition)?.tracks.lazy.flatMap(\.segments).compactMap(\.sourceURL).first
+    }
+
+    private static func canRead(_ file: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: 1))?.isEmpty == false
     }
 
     /// Throws if the folder of `url` can't be written to, which would otherwise only show once
