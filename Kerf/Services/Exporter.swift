@@ -493,10 +493,15 @@ enum Exporter {
         guard keepsChapters(in: fileType),
               (try? await KeyframeScanner.missesOnlyTimecodeOrChapters(
                 asset, in: ranges, includesTimecode: includesTimecode)) == true,
-              await AVAssetExportSession.compatibility(ofExportPreset: AVAssetExportPresetPassthrough,
-                                                       with: asset, outputFileType: .mp4)
+              await fitsMP4(asset)
         else { return .incompleteVideo }
         return .incompleteTimecodeOrChapters
+    }
+
+    /// Whether the video can be exported to MP4, which leaves out timecode and chapters.
+    static func fitsMP4(_ asset: AVAsset) async -> Bool {
+        await AVAssetExportSession.compatibility(ofExportPreset: AVAssetExportPresetPassthrough,
+                                                 with: asset, outputFileType: .mp4)
     }
 
     /// What composition tracks can't hold: names, tags such as the one for commentary, and which

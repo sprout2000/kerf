@@ -465,6 +465,19 @@ final class KeyframeScannerTests {
         #expect(try await missingRanges(of: video) == missing)
     }
 
+    /// Only MP4 files leave out the timecode of a single segment, and they can't hold ProRes.
+    @Test(arguments: [false, true])
+    func missingTimecodeCountsIfTheVideoDoesNotFitMP4(missesFrames: Bool) async throws {
+        let original = try await TestVideo.make(seconds: 2, withTimecode: true, codec: .proRes422)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
+        if missesFrames { try TestVideo.moveFramesPastTheEnd(of: video) { $0 - 1 } }
+        await expectExportToFail(of: video, in: range(0.3, 0.6))
+        let missing = try await missingRanges(of: video)
+        #expect(missing.count == 1 && missing.first?.start == .zero, "\(missing)")
+    }
+
     /// No export can leave these out.
     @Test func missingSubtitlesAreNoticed() async throws {
         let original = try await TestVideo.make(seconds: 2, withSubtitles: true)
