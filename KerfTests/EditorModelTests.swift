@@ -1999,6 +1999,31 @@ final class EditorModelTests {
         #expect(!model.hasSegmentsToLose)
     }
 
+    /// Cancelled before or after one that can be exported was saved.
+    @Test(arguments: [0, 1])
+    func cancellingStillTellsWhichSegmentsFailed(saved: Int) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await loadIncompleteVideo(from: source, in: folder)
+        model.segments = [Segment(start: 0, end: 2, colorIndex: 0), Segment(start: 0.1, end: 0.4, colorIndex: 1),
+                          Segment(start: 0.2, end: 0.4, colorIndex: 2)]
+        var started = 0
+        let observation = model.$exportStatus.dropFirst().sink { [model] _ in
+            started += 1
+            if started == saved + 2 { model.cancelExport() }
+        }
+        defer { observation.cancel() }
+        startExport(of: model, to: folder, mode: .separate)
+        try await wait(for: "export") { !model.isExporting }
+
+        #expect(model.exportResult == nil)
+        #expect(model.exportedDespiteError.count == saved)
+        let message = try #require(model.errorMessage)
+        #expect(message.contains("#1") && !message.contains("#2") && !message.contains("#3"), "\(message)")
+        #expect(message.contains(try #require(ExportError.incompleteVideo.errorDescription)))
+        #expect(message.hasSuffix(String(localized: "Segments exported before you cancelled: \(saved) of \(3)")))
+    }
+
     /// If none can be exported, a list of them wouldn't add anything.
     @Test func ifNoSegmentCanBeExportedOnlyTheReasonIsGiven() async throws {
         let folder = try TestVideo.makeTemporaryFolder()

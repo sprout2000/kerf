@@ -42,9 +42,9 @@ struct ExportFailures {
         }
     }
 
-    /// Each reason once, with its segments unless it's the only one and nothing was exported.
-    func message(exported: Int, of count: Int) -> String {
-        if exported == 0, reasons.count == 1 { return reasons[0].text }
+    /// Each reason once, with its segments unless it kept all of them from being exported.
+    func message(exported: Int, of count: Int, isCancelled: Bool = false) -> String {
+        if exported == 0, reasons.count == 1, !isCancelled { return reasons[0].text }
         var parts = reasons.map { reason in
             guard !reason.segments.isEmpty else { return reason.text }
             // An alert can't be scrolled.
@@ -52,7 +52,9 @@ struct ExportFailures {
             let list = reason.segments.count > 10 ? shown + ", …" : shown
             return String(localized: "Segments not exported: \(list)") + "\n" + reason.text
         }
-        parts.append(String(localized: "Segments exported: \(exported) of \(count)"))
+        parts.append(isCancelled
+            ? String(localized: "Segments exported before you cancelled: \(exported) of \(count)")
+            : String(localized: "Segments exported: \(exported) of \(count)"))
         return parts.joined(separator: "\n\n")
     }
 }
@@ -1102,6 +1104,7 @@ final class EditorModel: ObservableObject {
             }
             var outputs: [URL] = []
             var failures = ExportFailures()
+            var isCancelled = false
             do {
                 switch options.mode {
                 case .separate:
@@ -1140,16 +1143,18 @@ final class EditorModel: ObservableObject {
                 }
             } catch where error is CancellationError || Task.isCancelled {
                 // A cancelled step may throw its own error rather than CancellationError.
-                if !outputs.isEmpty { exportResult = .cancelled(outputs, segmentCount: ranges.count) }
-                return
+                isCancelled = true
             } catch {
                 // The remaining segments weren't tried.
                 failures.add(error.localizedDescription, segment: nil)
             }
-            if failures.isEmpty {
+            if !failures.isEmpty {
+                reportError(failures.message(exported: outputs.count, of: ranges.count, isCancelled: isCancelled),
+                            savedFiles: outputs)
+            } else if !isCancelled {
                 exportResult = .finished(outputs)
-            } else {
-                reportError(failures.message(exported: outputs.count, of: ranges.count), savedFiles: outputs)
+            } else if !outputs.isEmpty {
+                exportResult = .cancelled(outputs, segmentCount: ranges.count)
             }
         }
     }
