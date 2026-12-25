@@ -1269,8 +1269,7 @@ final class EditorModel: ObservableObject {
                 failures.add(error.localizedDescription, segment: nil)
             }
             // The first ones may have been saved before the disk was renamed.
-            if !outputs.isEmpty, let usedFolder,
-               let folder = try? await BlockingIO.run(givingUpAfter: cancelLimit, { try await usedFolder.currentURL }) {
+            if let folder = usedFolder?.lastKnownURL {
                 outputs = outputs.map { folder.appendingPathComponent($0.lastPathComponent) }
             }
             if !failures.isEmpty {
