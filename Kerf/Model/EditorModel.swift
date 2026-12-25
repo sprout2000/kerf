@@ -324,12 +324,11 @@ final class EditorModel: ObservableObject {
         func isVideo(_ url: URL) -> Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true }
         // Aliases have no usable extension. The system doesn't know MKV, just like subtitles.
         func mayBeVideo(_ url: URL) -> Bool {
-            guard !url.hasDirectoryPath else { return false }
-            return isVideo(url) || UTType(filenameExtension: url.pathExtension) == nil
-                || url.pathExtension.lowercased() == "mkv"
+            isVideo(url) || UTType(filenameExtension: url.pathExtension) == nil || url.pathExtension.lowercased() == "mkv"
         }
-        guard let url = urls.first(where: isVideo) ?? urls.first else { return false }
-        return open(url, ignoringOthers: urls.filter(mayBeVideo).count > 1)
+        let files = urls.filter { !$0.hasDirectoryPath }
+        guard let url = files.first(where: isVideo) ?? files.first ?? urls.first else { return false }
+        return open(url, ignoringOthers: files.filter(mayBeVideo).count > 1)
     }
 
     /// Refused while `canOpen` is false, and for web links.

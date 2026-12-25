@@ -770,11 +770,10 @@ enum Exporter {
             } catch CocoaError.fileWriteFileExists {
                 let name = url.deletingPathExtension().lastPathComponent
                 // A number may follow the suffix.
-                let suffixStart = name.range(of: suffix, options: .backwards)?.lowerBound
+                let baseEnd = name.range(of: suffix, options: .backwards)?.lowerBound ?? name.endIndex
                 destination = try await BlockingIO.runToEnd {
                     uniqueURL(in: url.deletingLastPathComponent(),
-                              baseName: String(name[..<(suffixStart ?? name.endIndex)]),
-                              suffix: suffixStart == nil ? "" : suffix, ext: url.pathExtension)
+                              baseName: String(name[..<baseEnd]), suffix: suffix, ext: url.pathExtension)
                 }
             }
         }

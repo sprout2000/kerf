@@ -328,8 +328,9 @@ final class EditorModelTests {
         #expect(model.url == source)
     }
 
-    @Test func foldersAreNotCalledIgnoredVideos() async throws {
-        let folder = URL(fileURLWithPath: "/Notes", isDirectory: true)
+    @Test(arguments: ["Notes", "Clips.mov"])
+    func foldersBesideAVideoDoNotMatter(name: String) async throws {
+        let folder = URL(fileURLWithPath: "/\(name)", isDirectory: true)
         #expect(model.open([folder, source]))
         try await wait(for: "the video") { model.loadingURL == nil }
         #expect(model.url == source)

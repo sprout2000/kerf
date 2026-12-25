@@ -582,13 +582,14 @@ final class ExporterExportTests {
     /// Exports `last`, after another range if `merged`.
     @discardableResult
     private func export(_ asset: AVAsset, _ last: CMTimeRange, merged: Bool,
-                        to name: String, _ type: AVFileType = .mov, source: URL? = nil) async throws -> URL {
+                        to name: String, suffix: String = "", _ type: AVFileType = .mov,
+                        source: URL? = nil) async throws -> URL {
         let output = folder.appendingPathComponent(name)
         return merged
             ? try await Exporter.exportMerged(asset: asset, source: source, ranges: [range(0, 0.3), last],
-                                              to: output, fileType: type) { _ in }.url
+                                              to: output, suffix: suffix, fileType: type) { _ in }.url
             : try await Exporter.export(asset: asset, source: source, timeRange: last,
-                                        to: output, fileType: type) { _ in }
+                                        to: output, suffix: suffix, fileType: type) { _ in }
     }
 
     @Test(arguments: [false, true])
@@ -1016,11 +1017,8 @@ final class ExporterExportTests {
         for number in 2...3 {
             // Taken after the name was chosen.
             try? Data().write(to: output, options: .withoutOverwriting)
-            let saved = merged
-                ? try await Exporter.exportMerged(asset: asset, ranges: [range(0, 1)], to: output, suffix: suffix,
-                                                  fileType: .mov) { _ in }.url
-                : try await Exporter.export(asset: asset, timeRange: range(0, 1), to: output, suffix: suffix,
-                                            fileType: .mov) { _ in }
+            let saved = try await export(asset, range(0.5, 1), merged: merged, to: output.lastPathComponent,
+                                         suffix: suffix)
             #expect(saved.lastPathComponent.hasSuffix("a\(suffix) \(number).mov"), "\(saved.lastPathComponent)")
         }
     }
