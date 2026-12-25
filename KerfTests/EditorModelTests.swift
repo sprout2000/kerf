@@ -318,6 +318,30 @@ final class EditorModelTests {
         #expect(await model.load(source))
     }
 
+    /// The one that hangs must not replace the other once its disk responds again.
+    @Test func anotherVideoCanBeOpenedWhileADiskDoesNotRespond() async throws {
+        let other = try await TestVideo.make(seconds: 1)
+        defer { try? FileManager.default.removeItem(at: other) }
+        let volume = StuckVolume()
+        defer { volume.release() }
+        model.findOriginal = { [source] url in
+            if url == source { volume.block() }
+            return url
+        }
+        let hanging = Task { await model.load(source) }
+        try await wait(for: "disk") { volume.wasAsked }
+        #expect(model.loadingURL == source)
+
+        #expect(await model.load(other))
+        #expect(!volume.hasAnswered)
+
+        volume.release()
+        #expect(await !hanging.value)
+        #expect(model.url == other)
+        #expect(model.loadingURL == nil)
+        #expect(model.errorMessage == nil)
+    }
+
     @Test func aFileThatCannotBeOpenedAsksNothing() async throws {
         let damaged = try TestVideo.makeDamaged()
         defer { try? FileManager.default.removeItem(at: damaged) }
