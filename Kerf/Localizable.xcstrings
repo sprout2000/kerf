@@ -544,7 +544,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "キーフレームカットでは、セグメントの間をすべて取り除くことはできません。合計%@がそのまま再生されます。正確なカットなら表示されません。"
+            "value" : "キーフレームカットでは、セグメントの間を完全には取り除けません。合計で%@が残り、そのまま再生されます。正確なカットなら再生されません。"
           }
         },
         "pt" : {
@@ -943,8 +943,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "カット"
+            "state" : "machine_translated",
+            "value" : "カット方法"
           }
         },
         "pt" : {
@@ -1464,8 +1464,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "各セグメントは指定した位置ちょうどから始まります。カットより前のフレームはファイルに残りますが、edit list で隠されます。一部のプレーヤーや編集ソフトは edit list を無視します。"
+            "state" : "machine_translated",
+            "value" : "各セグメントは、指定した位置ちょうどから始まります。それより前のフレームもファイルに残りますが、エディットリストという設定で非表示になります。この設定を無視するプレーヤーや編集ソフトもあります。"
           }
         },
         "pt" : {
@@ -2265,7 +2265,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "書き出しに含める / 除外"
+            "value" : "書き出しに含める／除外"
           }
         },
         "pt" : {
@@ -2507,8 +2507,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "キーフレームを解析中です。解析が終わるまでは、指定した位置からそのまま始まります。"
+            "state" : "machine_translated",
+            "value" : "キーフレームを解析中です。解析が終わるまでは、セグメントは指定した位置ちょうどから始まります。"
           }
         },
         "pt" : {
@@ -3789,8 +3789,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "N キーで再生位置にセグメントを追加します。"
+            "state" : "machine_translated",
+            "value" : "N キーを押すと、再生位置にセグメントを追加できます。"
           }
         },
         "pt" : {
@@ -4556,7 +4556,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "キャンセルの前に書き出したセグメント：%2$lld 個中 %1$lld 個"
+            "value" : "キャンセル前に書き出したセグメント：%2$lld 個中 %1$lld 個"
           }
         },
         "pt" : {
@@ -4682,7 +4682,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "前にキーフレームがないセグメントは、正確なカットと同じように、指定した位置からそのまま始まります。"
+            "value" : "前にキーフレームがないセグメントは正確なカットと同じように、指定した位置ちょうどから始まります。"
           }
         },
         "pt" : {
@@ -4721,8 +4721,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "セグメント：%lld · 再エンコードせずにストリームをコピーします"
+            "state" : "machine_translated",
+            "value" : "セグメント：%lld · 再エンコードせずにコピーします"
           }
         },
         "pt" : {
@@ -5042,7 +5042,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "同じフレームが繰り返されないように、一部のセグメントは、正確なカットと同じように、指定した位置からそのまま始まります。"
+            "value" : "同じフレームの繰り返しを防ぐため、一部のセグメントは正確なカットと同じように、指定した位置ちょうどから始まります。"
           }
         },
         "pt" : {
@@ -5401,8 +5401,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "この動画のキーフレームを読み取れなかったため、正確なカットと同じように、指定した位置からそのまま始まります。"
+            "state" : "machine_translated",
+            "value" : "この動画のキーフレームを読み取れなかったため、セグメントは正確なカットと同じように、指定した位置ちょうどから始まります。"
           }
         },
         "pt" : {
@@ -5441,8 +5441,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "この動画のストリームは、再エンコードせずに %@ へ書き出すことができません。MOV を試してください。"
+            "state" : "machine_translated",
+            "value" : "この動画には、再エンコードせずに %@ へ書き出せないデータが含まれています。MOV を試してください。"
           }
         },
         "pt" : {
@@ -5521,8 +5521,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "書き出す対象のセグメントがありません。"
+            "state" : "machine_translated",
+            "value" : "書き出し対象のセグメントがありません。"
           }
         },
         "pt" : {
@@ -5561,8 +5561,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "この動画は再エンコードせずに書き出すことができません。"
+            "state" : "machine_translated",
+            "value" : "この動画は、再エンコードなしでは書き出せません。"
           }
         },
         "pt" : {
