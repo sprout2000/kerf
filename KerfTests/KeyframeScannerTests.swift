@@ -74,13 +74,20 @@ final class KeyframeScannerTests {
     }
 
     private func missingRanges(of video: URL) async throws -> [CMTimeRange] {
-        do {
-            _ = try await scan(video)
-            Issue.record("Nothing is missing")
-            return []
-        } catch let error as KeyframeScanner.IncompleteVideo {
-            return error.missing
+        try await incompleteVideo(video).missing
+    }
+
+    private func incompleteVideo(_ video: URL) async throws -> KeyframeScanner.IncompleteVideo {
+        try #require(await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) })
+    }
+
+    /// The keyframes that are left are the same as those of the complete video.
+    private func expectKeyframes(of incomplete: KeyframeScanner.IncompleteVideo, among all: [Double]) {
+        let left = all.filter { time in
+            !incomplete.missing.contains { $0.start.seconds - 0.001 < time && time < $0.end.seconds - 0.001 }
         }
+        #expect(left.count > 0 && left.count < all.count)
+        expect(incomplete.keyframes.map(\.seconds), toMatch: left)
     }
 
     enum VideoKind: CaseIterable {
@@ -112,9 +119,15 @@ final class KeyframeScannerTests {
         }
         let video = try await TestVideo.exportWithHeaderFirst(
             AVURLAsset(url: original), as: kind.fitsMP4 ? .mp4 : .mov, in: folder)
+        let keyframes = try await scan(video)
         try TestVideo.keepFrames(kept, of: video)
-        let missing = try await missingRanges(of: video)
+        let incomplete = try await incompleteVideo(video)
+        let missing = incomplete.missing
         #expect(missing.count == 1, "\(missing)")
+        // Other tracks can end before the picture does.
+        if kind == .plain || kind == .reordered { expectKeyframes(of: incomplete, among: keyframes) }
+        let readable = keyframes.filter { $0 < (missing.first?.start.seconds ?? 0) - 0.001 }
+        expect(Array(incomplete.keyframes.map(\.seconds).prefix(readable.count)), toMatch: readable)
         let start = try #require(missing.first).start
         #expect(start.seconds > 0.2 && start.seconds < 3.9)
         #expect(isApproximately(try #require(missing.last).end.seconds, 4, tolerance: 0.1))
@@ -158,7 +171,9 @@ final class KeyframeScannerTests {
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
         let keyframes = try await scan(video)
         try moveFramesPastTheEnd(of: video) { $0 / 2 }
-        let missing = try await missingRanges(of: video)
+        let incomplete = try await incompleteVideo(video)
+        expectKeyframes(of: incomplete, among: keyframes)
+        let missing = incomplete.missing
         #expect(missing.count == 1)
         let end = try #require(missing.first).end
         #expect(end.seconds < 5.9)
@@ -227,10 +242,13 @@ final class KeyframeScannerTests {
         let reversed = (0..<count).reversed().map { data.subdata(in: edits + $0 * 12..<edits + ($0 + 1) * 12) }
         data.replaceSubrange(edits..<edits + count * 12, with: Data(reversed.joined()))
         try data.write(to: video)
-        #expect(try await scan(video).count >= 7)
+        let keyframes = try await scan(video)
+        #expect(keyframes.count >= 7)
 
         try moveFramesPastTheEnd(of: video) { _ in 0 }
-        let missing = try await missingRanges(of: video)
+        let incomplete = try await incompleteVideo(video)
+        expectKeyframes(of: incomplete, among: keyframes)
+        let missing = incomplete.missing
         // The first edit shows 1.8 s from the end of the video.
         #expect(missing.count == 1)
         #expect(isApproximately(try #require(missing.first).start.seconds, 1.8, tolerance: 0.04), "\(missing)")

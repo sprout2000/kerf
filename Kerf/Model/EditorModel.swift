@@ -58,7 +58,7 @@ final class EditorModel: ObservableObject {
     @Published private var keyframeScan = KeyframeScan.finished
     var isScanningKeyframes: Bool { keyframeScan == .scanning }
     /// The scan failed. Keyframe cuts then start exactly where marked.
-    var areKeyframesUnavailable: Bool { keyframeScan == .failed || isVideoIncomplete }
+    var areKeyframesUnavailable: Bool { keyframeScan == .failed }
     /// The scan found that frames are missing from the end of the file.
     var isVideoIncomplete: Bool {
         if case .incompleteVideo = keyframeScan { true } else { false }
@@ -464,6 +464,7 @@ final class EditorModel: ObservableObject {
                 keyframeScan = .finished
             } catch let error as KeyframeScanner.IncompleteVideo {
                 guard asset === self.asset else { return }
+                keyframeTimes = frameStepper?.undoingRounding(of: error.keyframes) ?? error.keyframes
                 keyframeScan = .incompleteVideo(missing: error.missing.compactMap { range in
                     let start = clamped(range.start.seconds), end = clamped(range.end.seconds)
                     return start < end ? start...end : nil
@@ -946,16 +947,22 @@ final class EditorModel: ObservableObject {
         return CMTimeRange(start: start, end: mediaTime(segment.end))
     }
 
-    /// The last keyframe at or before `seconds`, give or take rounding.
+    /// The last keyframe at or before `seconds`, give or take rounding. None if some of the video is
+    /// missing in between, as an export from there would fail.
     private func keyframe(before seconds: Double) -> CMTime? {
         let next = keyframeIndex(from: (seconds + 0.0005).nextUp)
-        return next > 0 ? keyframeTimes[next - 1] : nil
+        guard next > 0 else { return nil }
+        let keyframe = keyframes[next - 1]
+        let isCutOff = missingRanges.contains { $0.upperBound > keyframe + 0.0005 && $0.upperBound <= seconds + 0.0005 }
+        return isCutOff ? nil : keyframeTimes[next - 1]
     }
 
     /// Whether a keyframe cut would start some segments in the middle of a GOP, because an edit list
-    /// hides the keyframe that their first frame needs. Precise cuts make such videos.
+    /// hides the keyframe that their first frame needs, or the video is incomplete after it. Precise
+    /// cuts make such edit lists.
     var hasSegmentsWithoutKeyframe: Bool {
-        guard keyframeScan == .finished, let firstFrame = frameStepper?.firstFrame?.seconds else { return false }
+        guard !isScanningKeyframes, !areKeyframesUnavailable,
+              let firstFrame = frameStepper?.firstFrame?.seconds else { return false }
         // A segment that starts before the video track does needs none until the first frame.
         return enabledSegments.contains { keyframe(before: max($0.start, firstFrame)) == nil }
     }
