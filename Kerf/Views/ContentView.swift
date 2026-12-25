@@ -16,7 +16,7 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: EditorView.minimumWidth, minHeight: 600)
-        .navigationTitle(model.url?.lastPathComponent ?? "Kerf")
+        .navigationTitle(model.url?.shownName ?? "Kerf")
         .dropDestination(for: URL.self) { urls, _ in
             model.open(urls)
         } isTargeted: { isDropTargeted = $0 }
@@ -138,7 +138,7 @@ struct LoadingView: View {
                     ProgressView()
                         .controlSize(.small)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Opening “\(url.lastPathComponent)”…")
+                        Text("Opening “\(url.shownName)”…")
                             .lineLimit(1)
                             .truncationMode(.middle)
                         if isSlow {
