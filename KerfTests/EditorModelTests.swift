@@ -1518,6 +1518,60 @@ final class EditorModelTests {
         #expect(model.player.timeControlStatus != .paused)
     }
 
+    /// The system refuses to open it while anything of the old one is still in use.
+    @Test func aVideoCanBeOpenedAgainOnceItsDiskIsBack() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let volume = folder.appendingPathComponent("volume")
+        defer {
+            if FileManager.default.fileExists(atPath: volume.path) { try? hdiutil("detach", volume.path, "-force") }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let disk = try await BlockingIO.runToEnd {
+            let disk = try makeDisk("disk", in: folder)
+            try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+            return disk
+        }
+        let video = volume.appendingPathComponent("holiday.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        // The view uses the video too.
+        let (window, _) = makeWindow(showing: PlayerView().environmentObject(model), width: 300, height: 200)
+        window.orderFront(nil)
+        defer { window.close() }
+        try #require(await model.load(video))
+        try await waitForPlayer()
+        try await waitForKeyframes()
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+
+        try await BlockingIO.runToEnd { try hdiutil("detach", volume.path, "-force") }
+        try await wait(for: "the message") { model.errorMessage != nil }
+        // Long enough for the player to report its time.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(model.hasVideo)
+        #expect(model.currentTime == 1)
+        #expect(model.playerTime.seconds == 1)
+        #expect(model.segments.count == 2)
+        for action in [model.togglePlay, model.presentExportSheet, model.saveSnapshot] {
+            model.dismissError()
+            action()
+            #expect(model.errorMessage?.contains("holiday.mov") == true)
+            #expect(!model.isExportSheetPresented)
+        }
+        model.dismissError()
+        model.seek(to: 0.5)
+        #expect(model.currentTime == 0.5)
+
+        try await BlockingIO.runToEnd {
+            try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        }
+        #expect(await model.load(video))
+        #expect(model.errorMessage == nil)
+        try await waitForPlayer()
+        model.togglePlay()
+        #expect(model.player.timeControlStatus != .paused)
+        try await wait(for: "playback") { model.currentTime > 0.1 }
+    }
+
     /// Its segments would be lost for a video that can't be played, or isn't there anymore.
     @Test(arguments: [false, true])
     func theOpenVideoStaysIfTheDiskOfTheNextOneIsGone(isRenamed: Bool) async throws {
