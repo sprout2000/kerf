@@ -1001,6 +1001,47 @@
         }
       }
     },
+    "Damaged part" : {
+      "comment" : "VoiceOver label of a part of the timeline whose frames are damaged in the video file.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Beschädigter Teil"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Parte dañada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Partie endommagée"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "壊れた部分"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Parte danificada"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "损坏部分"
+          }
+        }
+      }
+    },
     "Delete" : {
       "localizations" : {
         "de" : {
@@ -3362,6 +3403,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "输出"
+          }
+        }
+      }
+    },
+    "Part of this video is damaged and may not play properly. It can be exported, but stays damaged." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ein Teil dieses Videos ist beschädigt und wird möglicherweise nicht richtig wiedergegeben. Er lässt sich exportieren, bleibt aber beschädigt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Una parte de este vídeo está dañada y es posible que no se reproduzca correctamente. Se puede exportar, pero seguirá dañada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Une partie de cette vidéo est endommagée et risque de ne pas être lue correctement. Elle peut être exportée, mais restera endommagée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "この動画は一部が壊れていて、正しく再生できない可能性があります。壊れた部分も書き出せますが、壊れたままになります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Parte deste vídeo está danificada e pode não ser reproduzida corretamente. Ela pode ser exportada, mas continuará danificada."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此视频有一部分已损坏，可能无法正常播放。该部分可以导出，但仍会是损坏的。"
           }
         }
       }

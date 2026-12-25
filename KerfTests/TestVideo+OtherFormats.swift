@@ -51,7 +51,7 @@ extension TestVideo {
     }
 
     /// The compressed samples of the first track of this type.
-    private static func samples(of url: URL, _ type: AVMediaType) async throws -> [CMSampleBuffer] {
+    static func samples(of url: URL, _ type: AVMediaType) async throws -> [CMSampleBuffer] {
         let asset = AVURLAsset(url: url)
         let track = try #require(try await asset.loadTracks(withMediaType: type).first)
         let reader = try AVAssetReader(asset: asset)
