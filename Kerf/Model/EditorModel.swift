@@ -51,11 +51,13 @@ final class EditorModel: ObservableObject {
         didSet { keyframes = keyframeTimes.map(\.seconds) }
     }
     private(set) var keyframes: [Double] = []
-    private enum KeyframeScan { case scanning, failed, finished }
+    private enum KeyframeScan { case scanning, failed, incompleteVideo, finished }
     @Published private var keyframeScan = KeyframeScan.finished
     var isScanningKeyframes: Bool { keyframeScan == .scanning }
     /// The scan failed. Keyframe cuts then start exactly where marked.
-    var areKeyframesUnavailable: Bool { keyframeScan == .failed }
+    var areKeyframesUnavailable: Bool { keyframeScan == .failed || isVideoIncomplete }
+    /// The scan found that frames are missing from the end of the file.
+    var isVideoIncomplete: Bool { keyframeScan == .incompleteVideo }
     private var assetDuration = CMTime.zero
     /// A multiple of the video track's timescale, so frame times convert without rounding.
     private var timescale: CMTimeScale = 90_000
@@ -453,7 +455,8 @@ final class EditorModel: ObservableObject {
                 keyframeScan = .finished
             } catch {
                 // Editing still works without keyframes.
-                if asset === self.asset { keyframeScan = .failed }
+                guard asset === self.asset else { return }
+                keyframeScan = error is KeyframeScanner.IncompleteVideo ? .incompleteVideo : .failed
             }
         }
     }

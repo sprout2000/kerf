@@ -70,7 +70,20 @@ final class KeyframeScannerTests {
         // The whole file can be scanned, so only the missing frames can make it fail.
         #expect(try await scan(video).count >= 4)
         try TestVideo.keepFrames(kept, of: video)
-        await #expect(throws: (any Error).self) { try await self.scan(video) }
+        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
+    }
+
+    /// Older MOV files can start with other parts than those of today.
+    @Test(arguments: ["pnot", "udta"])
+    func missingFramesAreNoticedWhateverTheFileStartsWith(type: String) async throws {
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), in: folder)
+        var data = try Data(contentsOf: video)
+        data.replaceSubrange(4..<8, with: Data(type.utf8))
+        let renamed = folder.appendingPathComponent("\(type).mov")
+        try data.write(to: renamed)
+        #expect(try await scan(renamed).count >= 4)
+        try TestVideo.keepFrames(0.6, of: renamed)
+        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(renamed) }
     }
 
     /// Frames after the end of an edit are read, but hidden. Before a last edit of one frame,
@@ -87,7 +100,84 @@ final class KeyframeScannerTests {
         let video = try await TestVideo.exportWithHeaderFirst(composition, in: folder)
         _ = try await scan(video)
         try TestVideo.keepFrames(0.9, of: video)
-        await #expect(throws: (any Error).self) { try await self.scan(video) }
+        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
+    }
+
+    /// The reader doesn't mark the end of these.
+    @Test func aCompleteAVIIsNotCalledIncomplete() async throws {
+        #expect(try await scan(TestVideo.makeAVI(frames: 60, in: folder)).count == 60)
+    }
+
+    /// These don't have a list with the locations of their frames.
+    @Test func aCompleteTransportStreamIsNotCalledIncomplete() async throws {
+        let all = try await scan()
+        let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
+        #expect(try await scan(stream).count == all.count)
+    }
+
+    /// Edits can show the end of the video first. Having read the last frame doesn't mean then that
+    /// the other edits were read too.
+    @Test func framesMissingInALaterEditAreNoticed() async throws {
+        let long = try await TestVideo.make(seconds: 5)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let composition = try await Exporter.makeComposition(
+            asset: AVURLAsset(url: long), ranges: [range(0, 2.2), range(3.2, 5)])
+        let video = try await TestVideo.exportWithHeaderFirst(composition, in: folder)
+        var data = try Data(contentsOf: video)
+        // Edits of 12 bytes each, after the version and count.
+        let edits = try #require(data.range(of: Data("elst".utf8))).upperBound + 8
+        let version = data[edits - 8], count = Int(data[edits - 1])
+        try #require(version == 0 && count >= 2)
+        let reversed = (0..<count).reversed().map { data.subdata(in: edits + $0 * 12..<edits + ($0 + 1) * 12) }
+        data.replaceSubrange(edits..<edits + count * 12, with: Data(reversed.joined()))
+        try data.write(to: video)
+        #expect(try await scan(video).count >= 7)
+
+        try moveFramesPastTheEnd(of: video) { _ in 0 }
+        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
+    }
+
+    /// Makes the file end before the group of frames that `pick` returns for the number of groups.
+    private func moveFramesPastTheEnd(of video: URL, pick: (Int) -> Int) throws {
+        var data = try Data(contentsOf: video)
+        // The locations of the groups of frames, after the version and count.
+        let table = try #require(data.range(of: Data("stco".utf8))).upperBound + 4
+        let count = data[table..<table + 4].reduce(0) { $0 << 8 | Int($1) }
+        try #require(count >= 3)
+        let entry = table + 4 + pick(count) * 4
+        withUnsafeBytes(of: UInt32(data.count + 1000).bigEndian) { data.replaceSubrange(entry..<entry + 4, with: $0) }
+        try data.write(to: video)
+    }
+
+    /// The last frame is there, but not those that are stored after it.
+    @Test func framesMissingBeforeTheLastOneAreNoticed() async throws {
+        let long = try await TestVideo.make(seconds: 5)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
+        try moveFramesPastTheEnd(of: video) { $0 / 2 }
+        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
+    }
+
+    @Test(arguments: [(0, 100, false), (90, 10, false), (90, 11, true), (101, 0, true), (-1, 0, false),
+                      (.min, 10, false), (10, .min, false), (.max, .max, true)] as [(Int64, Int64, Bool)])
+    func aFrameIsMissingIfTheFileEndsBeforeIt(offset: Int64, length: Int64, isMissing: Bool) {
+        let location = AVSampleCursorStorageRange(offset: offset, length: length)
+        #expect(KeyframeScanner.isMissing(location, fileSize: 100) == isMissing)
+    }
+
+    /// The reader may stop without an error there too.
+    @Test func aVideoThatIsGoneIsNotCalledIncomplete() async throws {
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), in: folder)
+        try TestVideo.keepFrames(0.6, of: video)
+        let asset = AVURLAsset(url: video)
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        try FileManager.default.removeItem(at: video)
+        do {
+            _ = try await KeyframeScanner.scan(asset: asset, track: track)
+            Issue.record("Scanned without the file")
+        } catch {
+            #expect(!(error is KeyframeScanner.IncompleteVideo))
+        }
     }
 
     @Test func firstKeyframeIsAtZero() async throws {
