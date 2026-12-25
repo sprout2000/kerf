@@ -98,21 +98,36 @@ enum Exporter {
         }
     }
 
-    /// `name` plus `suffix`, with `name` shortened if needed. File names hold 255 UTF-16 units,
-    /// counted after Foundation has decomposed characters such as “が” into two.
-    static func fileName(_ name: String, suffix: String) -> String {
-        func length(_ s: String) -> Int { s.decomposedStringWithCanonicalMapping.utf16.count }
+    /// `name` plus `suffix`, with `name` shortened if needed. File names hold 255 UTF-16 units, but only
+    /// 255 bytes on many network drives, where “あ” takes three. Either is counted after Foundation has
+    /// decomposed characters such as “が” into two.
+    static func fileName(_ name: String, suffix: String, isOnNetwork: Bool) -> String {
+        func length(_ s: String) -> Int {
+            let decomposed = s.decomposedStringWithCanonicalMapping
+            return isOnNetwork ? decomposed.utf8.count : decomposed.utf16.count
+        }
         var name = name
         while !name.isEmpty, length(name) + length(suffix) > 255 { name.removeLast() }
         return name + suffix
     }
 
-    static func uniqueURL(in folder: URL, baseName: String, suffix: String = "", ext: String) -> URL {
-        var url = folder.appendingPathComponent(fileName(baseName, suffix: "\(suffix).\(ext)"))
+    private static func isOnNetwork(_ folder: URL) -> Bool {
+        let values = try? folder.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeIsLocalKey])
+        return values?.volumeIsLocal == false
+    }
+
+    /// Finds out by itself whether the folder `isOnNetwork`, unless told.
+    static func uniqueURL(in folder: URL, baseName: String, suffix: String = "", ext: String,
+                          isOnNetwork: Bool? = nil) -> URL {
+        let isOnNetwork = isOnNetwork ?? Self.isOnNetwork(folder)
+        func candidate(_ suffix: String) -> URL {
+            folder.appendingPathComponent(fileName(baseName, suffix: "\(suffix).\(ext)", isOnNetwork: isOnNetwork))
+        }
+        var url = candidate(suffix)
         var n = 2
         // Unlike `fileExists`, this also finds a symbolic link whose target is missing.
         while (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil {
-            url = folder.appendingPathComponent(fileName(baseName, suffix: "\(suffix) \(n).\(ext)"))
+            url = candidate("\(suffix) \(n)")
             n += 1
         }
         return url

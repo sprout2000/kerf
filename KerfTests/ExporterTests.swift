@@ -60,15 +60,25 @@ struct ExporterUniqueURLTests {
         #expect(url.lastPathComponent == "clip 2.mov")
     }
 
-    @Test(arguments: ["a", "が", "😀"])
-    func longNamesAreShortenedToFit(character: String) throws {
+    /// Many network drives allow only 255 bytes. Local disks keep as much of a name as they can.
+    @Test(arguments: ["a", "あ", "が", "😀"], [false, true])
+    func longNamesAreShortenedToFit(character: String, isOnNetwork: Bool) throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let long = String(repeating: character, count: 250 / character.utf16.count)
 
         for ending in ["-stamp.mov", "-stamp 2.mov"] {
-            let url = Exporter.uniqueURL(in: folder, baseName: long, suffix: "-stamp", ext: "mov")
-            #expect(url.lastPathComponent.hasPrefix(character) && url.lastPathComponent.hasSuffix(ending))
+            let url = Exporter.uniqueURL(in: folder, baseName: long, suffix: "-stamp", ext: "mov",
+                                         isOnNetwork: isOnNetwork)
+            let name = url.lastPathComponent
+            #expect(name.hasPrefix(character) && name.hasSuffix(ending))
+            // As it's saved: “が” takes two characters then. One more wouldn't fit.
+            func length(_ s: String) -> Int {
+                let saved = s.decomposedStringWithCanonicalMapping
+                return isOnNetwork ? saved.utf8.count : saved.utf16.count
+            }
+            #expect(length(name) <= 255)
+            #expect(length(name) + length(character) > 255 || name == long + ending)
             try Data().write(to: url)
         }
     }
