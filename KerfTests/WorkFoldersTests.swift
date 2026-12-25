@@ -134,25 +134,7 @@ final class WorkFoldersTests {
         #expect(next.leftovers().isEmpty)
     }
 
-    /// Runs `hdiutil`, whose disk images stand in for external disks.
-    private func hdiutil(_ arguments: String...) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-        process.arguments = arguments
-        process.standardOutput = FileHandle.nullDevice
-        let errors = Pipe()
-        process.standardError = errors
-        try process.run()
-        let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
-        try #require(process.terminationStatus == 0, "hdiutil \(arguments.joined(separator: " ")): \(message)")
-    }
-
-    private func makeDisk(_ name: String) throws -> URL {
-        let image = folder.appendingPathComponent(name + ".dmg")
-        try hdiutil("create", "-size", "10m", "-fs", "HFS+", "-volname", "KerfTest", image.path)
-        return image
-    }
+    private func makeDisk(_ name: String) throws -> URL { try KerfTests.makeDisk(name, in: folder) }
 
     /// Otherwise the finished file would be copied across volumes, without a way to cancel.
     @Test func theFolderIsOnTheVolumeBehindASymbolicLink() throws {
