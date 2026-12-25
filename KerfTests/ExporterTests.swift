@@ -223,28 +223,45 @@ final class ExporterExportTests {
         try TestVideo.moveFramesPastTheEnd(of: video, track: missing.track) { _ in 0 }
         try TestVideo.moveFramesPastTheEnd(of: video) { $0 - 1 }
         let asset = AVURLAsset(url: video)
-        func export(_ start: Double, _ end: Double, _ type: AVFileType) async throws {
-            let output = folder.appendingPathComponent("output-\(start)")
-            // Without a gap, which would leave out the timecode.
-            let middle = (start + end) / 2
-            _ = merged
-                ? try await Exporter.exportMerged(asset: asset, ranges: [range(start, middle), range(middle, end)],
-                                                  to: output, fileType: type) { _ in }
-                : try await Exporter.export(asset: asset, timeRange: range(start, end),
-                                            to: output, fileType: type) { _ in }
-        }
 
+        // Without a gap to the range it's merged with, which would leave out the timecode.
         do {
-            try await export(0.5, 1, missing.type)
+            try await export(asset, range(0.3, 1), merged: merged, to: "incomplete", missing.type)
             Issue.record("Exported without the timecode or chapters")
         } catch ExportError.incompleteTimecodeOrChapters {}
-        try await export(0.5, 1, .mp4)
+        try await export(asset, range(0.3, 1), merged: merged, to: "complete.mp4", .mp4)
 
         // Frames are missing there, too.
         do {
-            try await export(3, 4, missing.type)
+            try await export(asset, range(0.3, 4), merged: merged, to: "incomplete", missing.type)
             Issue.record("Exported without all frames")
         } catch ExportError.incompleteVideo {}
+    }
+
+    /// They are kept in MP4 files, too.
+    @Test func missingSubtitlesDoNotSuggestMP4() async throws {
+        let original = try await TestVideo.make(seconds: 2, withSubtitles: true)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
+        for (name, type) in [("subtitles.mov", AVFileType.mov), ("subtitles.mp4", .mp4)] {
+            do {
+                try await export(AVURLAsset(url: video), range(0.5, 1), merged: false, to: name, type)
+                Issue.record("Exported without the subtitles to \(name)")
+            } catch ExportError.incompleteVideo {}
+        }
+    }
+
+    /// Something else must have kept the export from working if it leaves out the timecode anyway.
+    @Test func missingTimecodeOnlyCountsIfItIsExported() async throws {
+        let original = try await TestVideo.make(seconds: 2, withTimecode: true)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
+        for includesTimecode in [true, false] {
+            #expect(try await KeyframeScanner.missesOnlyTimecodeOrChapters(
+                AVURLAsset(url: video), in: [range(0.5, 1)], includesTimecode: includesTimecode) == includesTimecode)
+        }
     }
 
     /// Then MP4 wouldn't work either.

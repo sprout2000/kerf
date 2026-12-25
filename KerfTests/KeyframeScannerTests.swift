@@ -313,6 +313,18 @@ final class KeyframeScannerTests {
                                   to: folder.appendingPathComponent("part.mp4"), fileType: .mp4) { _ in }
     }
 
+    /// No export can leave these out.
+    @Test func missingSubtitlesAreNoticed() async throws {
+        let original = try await TestVideo.make(seconds: 2, withSubtitles: true)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        let keyframes = try await scan(video)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
+        let incomplete = try await incompleteVideo(video)
+        #expect(incomplete.keyframes.map(\.seconds) == keyframes)
+        #expect(!incomplete.missing.isEmpty)
+    }
+
     /// Compressed sound needs what comes right before it, too.
     @Test func soundCanBeExportedFromTheEndOfAMissingPart() async throws {
         let original = try await TestVideo.makeWithSound(seconds: 8, compressed: true, in: folder)
