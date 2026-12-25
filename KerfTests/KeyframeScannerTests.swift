@@ -73,6 +73,19 @@ final class KeyframeScannerTests {
         await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
     }
 
+    /// Older MOV files can start with other parts than those of today.
+    @Test(arguments: ["pnot", "udta"])
+    func missingFramesAreNoticedWhateverTheFileStartsWith(type: String) async throws {
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), in: folder)
+        var data = try Data(contentsOf: video)
+        data.replaceSubrange(4..<8, with: Data(type.utf8))
+        let renamed = folder.appendingPathComponent("\(type).mov")
+        try data.write(to: renamed)
+        #expect(try await scan(renamed).count >= 4)
+        try TestVideo.keepFrames(0.6, of: renamed)
+        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(renamed) }
+    }
+
     /// Frames after the end of an edit are read, but hidden. Before a last edit of one frame,
     /// they can reach the end of the video, although that edit's frames weren't read yet.
     @Test(arguments: 15...20)
