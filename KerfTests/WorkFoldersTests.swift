@@ -38,14 +38,14 @@ final class WorkFoldersTests {
 
     @Test func aFinishedExportLeavesNothingToRemove() throws {
         let used = try folders.make(for: folder.appendingPathComponent("a.mov"))
-        folders.remove(used)
+        folders.remove(used, at: used)
         #expect(!exists(used))
         #expect(next.leftovers().isEmpty)
     }
 
     @Test func foldersInUseByAnotherCopyAreKept() throws {
         let used = try folders.make(for: folder.appendingPathComponent("a.mov"))
-        defer { folders.remove(used) }
+        defer { folders.remove(used, at: used) }
         var asked: [pid_t] = []
         #expect(next.leftovers { asked.append($0); return true }.isEmpty)
         #expect(asked == [getpid()])
@@ -55,7 +55,7 @@ final class WorkFoldersTests {
     /// They are looked for again whenever a disk is connected.
     @Test func foldersOfThisLaunchAreKept() throws {
         let used = try folders.make(for: folder.appendingPathComponent("a.mov"))
-        defer { folders.remove(used) }
+        defer { folders.remove(used, at: used) }
         #expect(folders.leftovers { _ in false }.isEmpty)
         folders.removeLeftover(used)
         #expect(exists(used))
@@ -85,7 +85,7 @@ final class WorkFoldersTests {
         let video = left.appendingPathComponent("a.mov")
         try Data([1]).write(to: video)
         try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: video.path)
-        folders.remove(left)
+        folders.remove(left, at: left)
         #expect(exists(video))
         removeLeftovers()
         #expect(next.leftovers().map(\.path) == [left.path])
@@ -104,7 +104,7 @@ final class WorkFoldersTests {
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: parent.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path) }
         removeLeftovers()
-        folders.remove(left)
+        folders.remove(left, at: left)
         #expect(next.leftovers().map(\.path) == [left.path])
     }
 
@@ -148,7 +148,7 @@ final class WorkFoldersTests {
             try FileManager.default.attributesOfItem(atPath: url.path)[.systemNumber] as? Int
         }
         let made = try folders.make(for: link.appendingPathComponent("a.mov"))
-        defer { folders.remove(made) }
+        defer { folders.remove(made, at: made) }
         #expect(try device(made) == device(volume))
         #expect(try device(made) != device(folder))
     }

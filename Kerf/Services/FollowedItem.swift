@@ -24,7 +24,9 @@ final class FollowedItem: Sendable {
     }
 
     deinit {
-        if descriptor >= 0 { close(descriptor) }
+        guard descriptor >= 0 else { return }
+        // This can be the main thread.
+        DispatchQueue(label: "FollowedItem", qos: .utility).async { [descriptor] in close(descriptor) }
     }
 
     /// Where it is now. It's only followed with its disk, not if it was moved itself.
@@ -60,7 +62,13 @@ final class FollowedItem: Sendable {
     /// Where the disk of an open file is mounted.
     private static func disk(of descriptor: Int32) -> String? {
         var volume = statfs()
-        guard fstatfs(descriptor, &volume) == 0 else { return nil }
-        return withUnsafeBytes(of: volume.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return fstatfs(descriptor, &volume) == 0 ? volume.mountPath : nil
+    }
+}
+
+extension statfs {
+    /// Where the volume is mounted.
+    var mountPath: String {
+        withUnsafeBytes(of: f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
 }

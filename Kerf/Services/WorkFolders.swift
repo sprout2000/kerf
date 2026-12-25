@@ -35,12 +35,8 @@ struct WorkFolders {
         defaults.set(entry, forKey: Self.keyPrefix + folder.path)
     }
 
-    /// Removes the folder with its contents, and forgets it unless that failed.
-    func remove(_ folder: URL) {
-        remove(folder, at: folder)
-    }
-
-    /// `location` is where the folder is now, as far as that's known.
+    /// Removes the folder with its contents, and forgets it unless that failed. `location` is where the
+    /// folder is now, as far as that's known.
     func remove(_ folder: URL, at location: URL) {
         var location = location
         if Self.isMissing(location), let entry = entry(for: folder) {
@@ -92,8 +88,7 @@ struct WorkFolders {
         defer { free(list) }
         return UnsafeBufferPointer(start: list, count: Int(max(0, count))).compactMap { volume in
             guard volume.f_flags & UInt32(MNT_LOCAL) != 0 else { return nil }
-            let path = withUnsafeBytes(of: volume.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-            return URL(fileURLWithPath: path, isDirectory: true)
+            return URL(fileURLWithPath: volume.mountPath, isDirectory: true)
         }
     }
 

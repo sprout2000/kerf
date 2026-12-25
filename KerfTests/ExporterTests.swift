@@ -754,7 +754,7 @@ final class ExporterExportTests {
             try await Exporter.export(asset: asset, source: video, timeRange: range(0, 1), to: output, fileType: .mov,
                                       makeWorkFolder: makeWorkFolder) { _ in
             } finish: { _ in
-                disk.rename()
+                try await BlockingIO.runToEnd { disk.rename() }
             }
         }
         #expect(saved.path == disk.new.appendingPathComponent("a.mov").path)
