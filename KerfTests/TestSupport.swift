@@ -38,8 +38,12 @@ func subviews(under view: NSView) -> [NSView] {
 
 /// Runs `hdiutil`, whose disk images stand in for external disks.
 func hdiutil(_ arguments: String...) throws {
+    try run("/usr/bin/hdiutil", arguments)
+}
+
+func run(_ tool: String, _ arguments: [String]) throws {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+    process.executableURL = URL(fileURLWithPath: tool)
     process.arguments = arguments
     process.standardOutput = FileHandle.nullDevice
     let errors = Pipe()
@@ -47,13 +51,13 @@ func hdiutil(_ arguments: String...) throws {
     try process.run()
     let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     process.waitUntilExit()
-    try #require(process.terminationStatus == 0, "hdiutil \(arguments.joined(separator: " ")): \(message)")
+    try #require(process.terminationStatus == 0, "\(tool) \(arguments.joined(separator: " ")): \(message)")
 }
 
 /// Creates a disk image to use with `hdiutil`.
-func makeDisk(_ name: String, in folder: URL) throws -> URL {
+func makeDisk(_ name: String, named volumeName: String = "KerfTest", in folder: URL) throws -> URL {
     let image = folder.appendingPathComponent(name + ".dmg")
-    try hdiutil("create", "-size", "10m", "-fs", "HFS+", "-volname", "KerfTest", image.path)
+    try hdiutil("create", "-size", "10m", "-fs", "HFS+", "-volname", volumeName, image.path)
     return image
 }
 

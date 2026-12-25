@@ -96,7 +96,9 @@ final class EditorModel: ObservableObject {
     private(set) var asset: AVURLAsset?
     /// For merged exports; see `Exporter.secondCopy`.
     private var assetCopy: AVURLAsset?
-    @Published private(set) var url: URL?
+    @Published private(set) var url: URL? { didSet { isURLDisconnected = false } }
+    /// Another disk may take the place of the one that `url` is on then. That can be a link to another disk.
+    private var isURLDisconnected = false
     @Published private(set) var duration: Double = 0
     @Published private(set) var frameRate: Double = 30
     @Published private(set) var mediaSummary: String = ""
@@ -191,7 +193,9 @@ final class EditorModel: ObservableObject {
     // MARK: UI state
     @Published var isExportSheetPresented = false
     /// Kept until another video is loaded. Without one, exports go next to the video.
-    @Published var chosenExportFolder: URL?
+    @Published var chosenExportFolder: URL? { didSet { isExportFolderDisconnected = false } }
+    /// Another disk may take the place of the one with the chosen folder then.
+    private var isExportFolderDisconnected = false
     var exportFolder: URL? { chosenExportFolder ?? url?.deletingLastPathComponent() }
     private struct ErrorReport: Equatable {
         let message: String
@@ -458,7 +462,8 @@ final class EditorModel: ObservableObject {
             // Its options were opened for the previous video while this one was loading.
             isExportSheetPresented = false
             // The same video, whose disk is back after it was disconnected: editing goes on.
-            let isBack = self.asset == nil && self.url == url
+            // The paths, as the URLs can encode the same name in different ways.
+            let isBack = self.asset == nil && self.url?.path == url.path
                 && fileVersion != nil && self.fileVersion == fileVersion
             // Only now: the video can be opened, and edits made while it was loading count too.
             if hasSegmentsToLose, !isBack {
@@ -489,7 +494,12 @@ final class EditorModel: ObservableObject {
             self.hasChapters = !chapterLocales.isEmpty
             self.keyframeTimes = []
             self.damagedRanges = []
-            if !isBack {
+            if isBack {
+                // So is the folder, if it's on the same disk.
+                if let volume, let folder = chosenExportFolder, Self.isFile(folder, on: volume) {
+                    isExportFolderDisconnected = false
+                }
+            } else {
                 self.chosenExportFolder = nil
                 self.pendingSeek = nil
                 self.playhead.time = 0
@@ -632,12 +642,34 @@ final class EditorModel: ObservableObject {
         // Such as the startup disk, which stays where it is.
         guard new?.path != old.path else { return }
         changedVolumes.append(old.path)
+        if let new {
+            if !isExportFolderDisconnected {
+                chosenExportFolder = chosenExportFolder.map { Self.moved($0, from: old, to: new) }
+            }
+            // The player goes on with the file, but exports are saved next to this URL.
+            if !isURLDisconnected { url = url.map { Self.moved($0, from: old, to: new) } }
+        } else {
+            if let chosenExportFolder, Self.isFile(chosenExportFolder, on: old) { isExportFolderDisconnected = true }
+            if let url, Self.isFile(url, on: old) { isURLDisconnected = true }
+        }
         guard old.path == volume?.path else { return }
         volume = new
         guard new == nil, let url else { return }
         // The player itself doesn't notice: its time goes on without a picture.
         releaseVideo()
         reportUnplayable(url)
+    }
+
+    /// Whether a file or folder is on the disk that is or was mounted at `volume`.
+    private static func isFile(_ url: URL, on volume: URL) -> Bool {
+        url.pathComponents.starts(with: volume.pathComponents)
+    }
+
+    /// Where a file or folder is after its disk was renamed. Others stay where they are.
+    static func moved(_ url: URL, from old: URL, to new: URL) -> URL {
+        guard isFile(url, on: old) else { return url }
+        let newPath = new.pathComponents + url.pathComponents.dropFirst(old.pathComponents.count)
+        return URL(fileURLWithPath: NSString.path(withComponents: newPath), isDirectory: url.hasDirectoryPath)
     }
 
     /// Lets go of everything that uses the file, which can't be read anymore even once its disk is
@@ -1186,7 +1218,7 @@ final class EditorModel: ObservableObject {
                         let count = Double(ranges.count)
                         do {
                             let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
-                                try await Exporter.export(asset: asset, timeRange: range, to: output,
+                                try await Exporter.export(asset: asset, source: url, timeRange: range, to: output,
                                                           fileType: fileType, makeWorkFolder: makeWorkFolder) { p in
                                     Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
                                 }
@@ -1203,7 +1235,7 @@ final class EditorModel: ObservableObject {
                         : String(localized: "Merging \(selected.count) segments…")
                     let output = try await uniqueURL(suffix: "-cut")
                     let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder, assetCopy, cutPlacements] in
-                        try await Exporter.exportMerged(asset: asset, copy: assetCopy, ranges: ranges,
+                        try await Exporter.exportMerged(asset: asset, copy: assetCopy, source: url, ranges: ranges,
                                                         to: output, fileType: fileType,
                                                         placements: cutPlacements,
                                                         makeWorkFolder: makeWorkFolder) { p in

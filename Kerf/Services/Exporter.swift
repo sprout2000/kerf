@@ -414,6 +414,7 @@ enum Exporter {
     @discardableResult
     static func exportMerged(asset: AVAsset,
                              copy: AVURLAsset? = nil,
+                             source: URL? = nil,
                              ranges: [CMTimeRange],
                              to url: URL,
                              fileType: AVFileType,
@@ -435,8 +436,9 @@ enum Exporter {
             var early: CMTime?
             do {
                 // A composition has no metadata of its own.
-                let saved = try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
-                                             to: url, fileType: fileType, makeWorkFolder: makeWorkFolder,
+                let saved = try await export(asset: composition, source: source, timeRange: nil,
+                                             metadata: asset.load(.metadata), to: url,
+                                             fileType: fileType, makeWorkFolder: makeWorkFolder,
                                              progress: progress) { file in
                     let output = AVURLAsset(url: file)
                     try await checkForGaps(in: output, composition: composition, source: asset)
@@ -588,11 +590,14 @@ enum Exporter {
 
     /// Exports to `url`, or to a free name beside it if `url` is taken by the time the export
     /// finishes. Returns where the file was saved. The asset's own metadata is kept unless
-    /// `metadata` replaces it. `finish` can change the exported file before it's moved to `url`.
+    /// `metadata` replaces it. `source` is where the video is now, if that may have changed since the
+    /// asset was loaded, as when its disk was renamed. `finish` can change the exported file before it's
+    /// moved to `url`.
     ///
     /// When cancelled or failed, this first cleans up, which may take forever if the volume doesn't respond.
     @discardableResult
     static func export(asset: AVAsset,
+                       source: URL? = nil,
                        timeRange: CMTimeRange?,
                        metadata: [AVMetadataItem]? = nil,
                        to url: URL,
@@ -623,7 +628,7 @@ enum Exporter {
             session.shouldOptimizeForNetworkUse = false
             if let timeRange { session.timeRange = timeRange }
             if let metadata { session.metadata = metadata }
-            try await run(session, asset: asset, fileType: fileType, progress: progress)
+            try await run(session, asset: asset, source: source, fileType: fileType, progress: progress)
             // The system reports no error if it saves a file without picture and sound.
             let types = try await AVURLAsset(url: workURL).load(.tracks).map(\.mediaType)
             guard types.contains(where: [.video, .audio, .muxed].contains) else { throw ExportError.noPictureOrSound }
@@ -644,7 +649,7 @@ enum Exporter {
     }
 
     /// Runs a session to its end. Throws if it failed or was cancelled.
-    private static func run(_ session: AVAssetExportSession, asset: AVAsset, fileType: AVFileType,
+    private static func run(_ session: AVAssetExportSession, asset: AVAsset, source: URL?, fileType: AVFileType,
                             progress: @escaping @Sendable (Double) -> Void) async throws {
         try Task.checkCancellation()
         let poller = Task.detached {
@@ -671,7 +676,7 @@ enum Exporter {
         // The system's message is about an invalid “sample cursor”. It's the same whether frames
         // are missing from the file or all of it, as when its disk was disconnected.
         if (session.error as? AVError)?.code == .invalidSampleCursor {
-            if let source = sourceURL(of: asset) { try await checkCanRead(source) }
+            if let source = source ?? sourceURL(of: asset) { try await checkCanRead(source) }
             throw ExportError.incompleteVideo
         }
         // `supportedFileTypes` doesn't depend on the streams, so they may still not fit. Only

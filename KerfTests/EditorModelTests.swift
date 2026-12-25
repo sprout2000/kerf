@@ -1892,6 +1892,127 @@ final class EditorModelTests {
         #expect(model.errorMessage != nil)
     }
 
+    /// The player goes on with the file, so exports have to find its new place too.
+    @Test(arguments: [(ExportMode.separate, false), (.merge, true)])
+    func exportsWorkAfterTheDiskIsRenamed(mode: ExportMode, choosesFolder: Bool) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let id = UUID().uuidString.prefix(8)
+        // Only disks in this folder move when they are renamed.
+        let volumes = URL(fileURLWithPath: "/Volumes")
+        let old = volumes.appendingPathComponent("Kerf \(id)", isDirectory: true)
+        let new = volumes.appendingPathComponent("Kerf \(id) ビデオ", isDirectory: true)
+        defer {
+            for url in [old, new] where FileManager.default.fileExists(atPath: url.path) {
+                try? hdiutil("detach", url.path, "-force")
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let disk = try await BlockingIO.runToEnd {
+            let disk = try makeDisk("disk", named: old.lastPathComponent, in: folder)
+            try hdiutil("attach", disk.path, "-nobrowse")
+            return disk
+        }
+        // Names can be encoded in two ways. This isn't the one that file URLs are made with.
+        let name = "\u{30AC}\u{30A4}\u{30C9}.mov"
+        func composedURL(in folder: URL) throws -> URL {
+            let escaped = try #require(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed))
+            return try #require(URL(string: folder.absoluteString + escaped))
+        }
+        let video = try composedURL(in: old)
+        try FileManager.default.copyItem(at: source, to: video)
+        let exports = old.appendingPathComponent("exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
+        try #require(await model.load(video))
+        try await waitForKeyframes()
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        if choosesFolder { model.chosenExportFolder = exports }
+
+        try await BlockingIO.runToEnd {
+            try run("/usr/sbin/diskutil", ["rename", old.path, new.lastPathComponent])
+        }
+        try await wait(for: "the new place") { model.url != video }
+        let renamed = try composedURL(in: new)
+        #expect(model.url?.path == renamed.path)
+        #expect(model.errorMessage == nil)
+        #expect(model.segments.count == 2)
+        let target = choosesFolder ? new.appendingPathComponent("exports") : new
+        let exportFolder = try #require(model.exportFolder)
+        #expect(exportFolder.path == target.path)
+
+        startExport(of: model, to: exportFolder, mode: mode, container: .source)
+        try await wait(for: "the export") { !model.isExporting }
+        #expect(model.errorMessage == nil)
+        guard case .finished(let files) = model.exportResult else {
+            Issue.record("\(String(describing: model.exportResult))")
+            return
+        }
+        #expect(files.count == (mode == .separate ? 2 : 1))
+        #expect(files.allSatisfy { $0.deletingLastPathComponent().path == target.path })
+
+        // Its segments are kept there as well.
+        model.moveEdge(of: model.segments[0].id, end: 0.5)
+        let segments = model.segments
+        try await BlockingIO.runToEnd { try hdiutil("detach", new.path, "-force") }
+        try await wait(for: "the message") { model.errorMessage != nil }
+        model.dismissError()
+        try await BlockingIO.runToEnd { try hdiutil("attach", disk.path, "-nobrowse") }
+        model.confirmDiscardingSegments = { _ in
+            Issue.record("Asked to discard the segments")
+            return false
+        }
+        #expect(await model.load(renamed))
+        #expect(model.segments == segments)
+        // It's the same disk again, so another new name is followed too.
+        let last = volumes.appendingPathComponent("Last", isDirectory: true)
+        model.volumeChanged(from: new, to: last)
+        #expect(model.exportFolder?.path == (choosesFolder ? last.appendingPathComponent("exports") : last).path)
+        // Not only at the end: on the main thread, the disk would wait for the video to be closed.
+        try await BlockingIO.runToEnd { try hdiutil("detach", new.path, "-force") }
+    }
+
+    /// The link is on the renamed disk, but not the file itself.
+    @Test func aLinkOnARenamedDiskIsFollowed() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let link = folder.appendingPathComponent("holiday.mov")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        try #require(await model.load(link))
+        let (disk, renamed) = (folder, URL(fileURLWithPath: "/Volumes/Renamed", isDirectory: true))
+        model.volumeChanged(from: disk, to: renamed)
+        #expect(model.url?.path == "/Volumes/Renamed/holiday.mov")
+        #expect(model.errorMessage == nil)
+
+        // The file can still be read without the disk of the link, but another disk can take its place.
+        model.volumeChanged(from: renamed, to: nil)
+        #expect(model.errorMessage == nil)
+        model.volumeChanged(from: renamed, to: disk)
+        #expect(model.url?.path == "/Volumes/Renamed/holiday.mov")
+    }
+
+    @Test func theChosenFolderIsNotFollowedToAnotherDisk() {
+        let (disk, renamed) = (URL(fileURLWithPath: "/Volumes/A"), URL(fileURLWithPath: "/Volumes/B"))
+        let folder = disk.appendingPathComponent("exports", isDirectory: true)
+        model.chosenExportFolder = folder
+        model.volumeChanged(from: URL(fileURLWithPath: "/Volumes/Other"), to: nil)
+        model.volumeChanged(from: disk, to: renamed)
+        #expect(model.exportFolder?.path == "/Volumes/B/exports")
+
+        // Another disk with the same name takes its place, and is renamed.
+        model.chosenExportFolder = folder
+        model.volumeChanged(from: disk, to: nil)
+        model.volumeChanged(from: disk, to: renamed)
+        #expect(model.exportFolder == folder)
+    }
+
+    @Test(arguments: [("/Volumes/A/b/c.mov", "/Volumes/New/b/c.mov"), ("/Volumes/A", "/Volumes/New"),
+                      ("/Volumes/AB/c.mov", "/Volumes/AB/c.mov"), ("/Users/A/c.mov", "/Users/A/c.mov")])
+    func onlyFilesOnARenamedDiskMove(path: String, expected: String) {
+        let moved = EditorModel.moved(URL(fileURLWithPath: path), from: URL(fileURLWithPath: "/Volumes/A"),
+                                      to: URL(fileURLWithPath: "/Volumes/New"))
+        #expect(moved.path == expected)
+    }
+
     @Test func aVideoOpensIfItsDiskIsRenamedButStaysInPlace() async throws {
         let volume = try #require(try source.resourceValues(forKeys: [.volumeURLKey]).volume)
         model.seek(to: 1)
@@ -2205,13 +2326,22 @@ final class EditorModelTests {
     }
 
     /// One segment that includes a missing part doesn't keep the others from being exported.
-    @Test func theOtherSegmentsAreExportedIfOneCannotBe() async throws {
+    /// That is still told apart from an unreadable video after the disk was renamed.
+    @Test(arguments: [false, true])
+    func theOtherSegmentsAreExportedIfOneCannotBe(isRenamed: Bool) async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
+        let disk = folder.appendingPathComponent("disk", isDirectory: true)
+        try FileManager.default.createDirectory(at: disk, withIntermediateDirectories: false)
         let long = try await TestVideo.make(seconds: 4)
         defer { try? FileManager.default.removeItem(at: long) }
-        try await loadIncompleteVideo(from: long, in: folder)
+        try await loadIncompleteVideo(from: long, in: disk)
         let missing = try #require(model.missingRanges.first?.lowerBound)
+        if isRenamed {
+            let renamed = folder.appendingPathComponent("renamed", isDirectory: true)
+            try FileManager.default.moveItem(at: disk, to: renamed)
+            model.volumeChanged(from: disk, to: renamed)
+        }
         let output = folder.appendingPathComponent("output")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
 
