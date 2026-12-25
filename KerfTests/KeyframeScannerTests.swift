@@ -66,24 +66,48 @@ final class KeyframeScannerTests {
     /// The keyframes found until then would look like all there are.
     @Test(arguments: [0, 0.6, 0.98])
     func aVideoWithoutAllItsFramesFails(kept: Double) async throws {
+        let video = try await exportWithHeaderFirst(AVURLAsset(url: source))
+        // The whole file can be scanned, so only the missing frames can make it fail.
+        #expect(try await scan(video).count >= 4)
+        try keepFrames(kept, of: video)
+        await #expect(throws: (any Error).self) { try await self.scan(video) }
+    }
+
+    /// Frames after the end of an edit are read, but hidden. Before a last edit of one frame,
+    /// they can reach the end of the video, although that edit's frames weren't read yet.
+    @Test(arguments: 15...20)
+    func hiddenFramesDoNotCountAsTheEnd(firstEditFrames: Int64) async throws {
+        let reordered = try await TestVideo.make(seconds: 4, frameTimes: (0..<120).map { $0 * 20 })
+        defer { try? FileManager.default.removeItem(at: reordered) }
+        func frames(_ start: Int64, _ end: Int64) -> CMTimeRange {
+            CMTimeRange(start: CMTime(value: start, timescale: 30), end: CMTime(value: end, timescale: 30))
+        }
+        let composition = try await Exporter.makeComposition(
+            asset: AVURLAsset(url: reordered), ranges: [frames(0, firstEditFrames), frames(70, 71)])
+        let video = try await exportWithHeaderFirst(composition)
+        _ = try await scan(video)
+        try keepFrames(0.9, of: video)
+        await #expect(throws: (any Error).self) { try await self.scan(video) }
+    }
+
+    /// With the header first, the file can still be opened without its last frames.
+    private func exportWithHeaderFirst(_ asset: AVAsset) async throws -> URL {
         let output = folder.appendingPathComponent("incomplete.mp4")
-        let session = try #require(AVAssetExportSession(asset: AVURLAsset(url: source),
-                                                        presetName: AVAssetExportPresetPassthrough))
+        let session = try #require(AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough))
         session.outputURL = output
         session.outputFileType = .mp4
         session.shouldOptimizeForNetworkUse = true
         await session.export()
         try #require(session.status == .completed)
+        return output
+    }
 
-        let data = try Data(contentsOf: output)
+    private func keepFrames(_ kept: Double, of video: URL) throws {
+        let data = try Data(contentsOf: video)
         let header = try #require(data.range(of: Data("moov".utf8)))
         let frames = try #require(data.range(of: Data("mdat".utf8), in: header.upperBound..<data.endIndex))
-        // The whole file can be scanned, so only the missing frames can make it fail.
-        #expect(try await scan(output).count >= 4)
         let end = frames.upperBound + Int(Double(data.endIndex - frames.upperBound) * kept)
-        try data[..<end].write(to: output)
-
-        await #expect(throws: (any Error).self) { try await self.scan(output) }
+        try data[..<end].write(to: video)
     }
 
     @Test func firstKeyframeIsAtZero() async throws {
