@@ -267,15 +267,17 @@ enum TestVideo {
         return Int(pixel[0])
     }
 
-    /// Exports to an MP4 file that starts with its header, so that it can still be opened after
-    /// `keepFrames` has removed its last frames.
-    static func exportWithHeaderFirst(_ asset: AVAsset, to output: URL) async throws {
+    /// Exports to an MP4 file in `folder` that starts with its header, so that it can still be
+    /// opened after `keepFrames` has removed its last frames.
+    static func exportWithHeaderFirst(_ asset: AVAsset, in folder: URL) async throws -> URL {
+        let output = folder.appendingPathComponent("header-first.mp4")
         let session = try #require(AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough))
         session.outputURL = output
         session.outputFileType = .mp4
         session.shouldOptimizeForNetworkUse = true
         await session.export()
         try #require(session.status == .completed)
+        return output
     }
 
     /// Cuts the file off after this part of its frames, as if a download had stopped early.
