@@ -73,6 +73,53 @@ final class KeyframeScannerTests {
         await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
     }
 
+    private func missingRanges(of video: URL) async throws -> [CMTimeRange] {
+        do {
+            _ = try await scan(video)
+            Issue.record("Nothing is missing")
+            return []
+        } catch let error as KeyframeScanner.IncompleteVideo {
+            return error.missing
+        }
+    }
+
+    /// Everything up to the missing part can be exported, but nothing of it. Frames can be stored in
+    /// another order than they're shown in, and the sound can end before the picture.
+    @Test(arguments: [0.3, 0.55, 0.8], [(false, false), (true, false), (false, true)])
+    func theMissingPartIsWhatCannotBeExported(kept: Double, kind: (isReordered: Bool, hasSound: Bool)) async throws {
+        let long = try await TestVideo.make(seconds: 4, frameTimes: kind.isReordered ? (0..<120).map { $0 * 20 } : nil)
+        defer { try? FileManager.default.removeItem(at: long) }
+        var original = long
+        if kind.hasSound {
+            let sound = folder.appendingPathComponent("sound.m4a")
+            try TestVideo.writeCompressedSilence(seconds: 4, to: sound)
+            original = folder.appendingPathComponent("with-sound.mov")
+            try await TestVideo.combine([(long, .video), (sound, .audio)], to: original) { _, _ in }
+        }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), in: folder)
+        try TestVideo.keepFrames(kept, of: video)
+        let missing = try await missingRanges(of: video)
+        #expect(missing.count == 1, "\(missing)")
+        let start = try #require(missing.first).start
+        #expect(start.seconds > 0.2 && start.seconds < 3.9)
+        #expect(isApproximately(try #require(missing.last).end.seconds, 4, tolerance: 0.1))
+
+        let asset = AVURLAsset(url: video)
+        try await Exporter.export(asset: asset, timeRange: CMTimeRange(start: .zero, end: start),
+                                  to: folder.appendingPathComponent("rest.mov"), fileType: .mov) { _ in }
+        let beyond = CMTimeRange(start: .zero, end: start + CMTime(value: 1, timescale: 10))
+        await #expect(throws: ExportError.self) {
+            try await Exporter.export(asset: asset, timeRange: beyond,
+                                      to: self.folder.appendingPathComponent("beyond.mov"), fileType: .mov) { _ in }
+        }
+    }
+
+    @Test func rangesCloseToEachOtherAreJoined() {
+        let ranges = [range(3, 4), range(0, 1), range(1.1, 2), range(0.2, 0.4), range(3.5, 5)]
+        #expect(KeyframeScanner.merged(ranges) == [range(0, 2), range(3, 5)])
+        #expect(KeyframeScanner.merged([]) == [])
+    }
+
     /// Older MOV files can start with other parts than those of today.
     @Test(arguments: ["pnot", "udta"])
     func missingFramesAreNoticedWhateverTheFileStartsWith(type: String) async throws {
@@ -134,7 +181,10 @@ final class KeyframeScannerTests {
         #expect(try await scan(video).count >= 7)
 
         try moveFramesPastTheEnd(of: video) { _ in 0 }
-        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
+        let missing = try await missingRanges(of: video)
+        // The first edit shows 1.8 s from the end of the video.
+        #expect(missing.count == 1)
+        #expect(isApproximately(try #require(missing.first).start.seconds, 1.8, tolerance: 0.04), "\(missing)")
     }
 
     /// Makes the file end before the group of frames that `pick` returns for the number of groups.
@@ -155,7 +205,10 @@ final class KeyframeScannerTests {
         defer { try? FileManager.default.removeItem(at: long) }
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
         try moveFramesPastTheEnd(of: video) { $0 / 2 }
-        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
+        let missing = try await missingRanges(of: video)
+        #expect(missing.count == 1)
+        let part = try #require(missing.first)
+        #expect(part.start.seconds > 0.5 && part.end.seconds < 4.9, "\(missing)")
     }
 
     @Test(arguments: [(0, 100, false), (90, 10, false), (90, 11, true), (101, 0, true), (-1, 0, false),

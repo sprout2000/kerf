@@ -232,6 +232,17 @@ enum TestVideo {
         try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
     }
 
+    /// Writes silence as AAC, which can be copied to MP4.
+    static func writeCompressedSilence(seconds: Int, to url: URL) throws {
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1]
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        let length = AVAudioFrameCount(seconds * 44_100)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: length)
+        else { throw TestSupportError.writerFailed(nil) }
+        buffer.frameLength = length
+        try file.write(from: buffer)
+    }
+
     static func duration(of url: URL) async throws -> Double {
         try await AVURLAsset(url: url).load(.duration).seconds
     }
