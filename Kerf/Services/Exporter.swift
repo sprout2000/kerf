@@ -367,13 +367,15 @@ enum Exporter {
                 let next = min(source.time(from: time, by: 1), segment.source.end)
                 guard next > time else { break }
                 if (next - time).seconds > longestIgnoredGap {
+                    func isEarly(at time: CMTime) -> Bool {
+                        guard let age = source.age(ofFrameAt: time),
+                              let exportedAge = exported.age(ofFrameAt: time + offset) else { return false }
+                        return exportedAge < age - margin
+                    }
                     // Another frame may have come at any time until then, or even before the segment.
-                    let shown = next - margin
-                    if let age = source.age(ofFrameAt: shown),
-                       let exportedAge = exported.age(ofFrameAt: shown + offset),
-                       exportedAge < age - margin {
-                        // It may have come before the segment.
-                        return max(shown + offset - exportedAge, segment.target.start)
+                    if isEarly(at: next - margin) {
+                        return isEarly(at: time + margin) ? time + offset
+                            : exported.time(from: time + offset + margin, by: 1)
                     }
                 }
                 time = next
@@ -416,8 +418,8 @@ enum Exporter {
             do {
                 // A composition has no metadata of its own.
                 let saved = try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
-                                        to: url, fileType: fileType, makeWorkFolder: makeWorkFolder,
-                                        progress: progress) { file in
+                                             to: url, fileType: fileType, makeWorkFolder: makeWorkFolder,
+                                             progress: progress) { file in
                     let output = AVURLAsset(url: file)
                     try await checkForGaps(in: output, composition: composition, source: asset)
                     if hasCuts {

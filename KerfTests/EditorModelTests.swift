@@ -2135,7 +2135,7 @@ final class EditorModelTests {
         #expect(model.url == source)
 
         try await wait(for: "export") { !model.isExporting }
-        guard case .finished(let files, earlyFrame: nil) = model.exportResult else {
+        guard case .finished(let files) = model.exportResult else {
             Issue.record("Not reported as finished: \(String(describing: model.exportResult))")
             return
         }
@@ -2146,10 +2146,9 @@ final class EditorModelTests {
     @Test func aFrameThatMayAppearTooEarlyIsMentioned() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        var mentioned = 0
-        for count in Int64(17)...20 {
-            let times = (0..<count).map { $0 * 20 } + (0..<20).map { (count + 119 + $0) * 20 }
-            let still = try await TestVideo.make(seconds: 5.3, frameTimes: times, codec: .hevc)
+        var isMentioned = false
+        for count in Int64(17)...20 where !isMentioned {
+            let still = try await TestVideo.makeStill(framesBeforeCut: count, codec: .hevc, keepsFrameOrder: false)
             defer { try? FileManager.default.removeItem(at: still) }
             try #require(await model.load(still))
             for time in [1.25, 2.45] {
@@ -2163,20 +2162,16 @@ final class EditorModelTests {
             model.exportResult = nil
             startExport(of: model, to: folder)
             try await wait(for: "export") { !model.isExporting }
-            guard case .finished(let files, let earlyFrame) = model.exportResult else {
-                Issue.record("Not reported as finished: \(String(describing: model.exportResult))")
-                return
-            }
-            let name = try #require(files.first).lastPathComponent
-            let message = try #require(model.exportResult).message
-            if let earlyFrame {
-                mentioned += 1
-                #expect(message.contains(name) && message.contains(TimeFormat.string(earlyFrame)))
+            let result = try #require(model.exportResult)
+            let name = try #require(result.files.first).lastPathComponent
+            if case .finishedWithEarlyFrame(_, let seconds) = result {
+                isMentioned = true
+                #expect(result.message.contains(name) && result.message.contains(TimeFormat.string(seconds)))
             } else {
-                #expect(message == name)
+                #expect(result.message == name)
             }
         }
-        #expect(mentioned > 0)
+        #expect(isMentioned)
     }
 
     @Test func stoppingAnExportWaitsForItsCleanUp() async throws {
