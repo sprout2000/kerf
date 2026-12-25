@@ -82,6 +82,12 @@ DEVELOPMENT_TEAM = YOUR_TEAM_ID
 CODE_SIGN_IDENTITY = Apple Development
 ```
 
+To distribute your own version of Kerf, also set its identifier in that file:
+
+```
+KERF_BUNDLE_IDENTIFIER = com.example.Kerf
+```
+
 The build number (`CFBundleVersion`) is set to the build date (`YYYYMMDD`)
 by the *Set Build Number to Date* run script phase on every build.
 
