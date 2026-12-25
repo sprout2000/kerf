@@ -42,13 +42,15 @@ enum FrameChecker {
             guard length <= rest.count, let header = rest.first, header & 0x80 == 0 else { return true }
             let type = isHEVC ? header >> 1 & 0x3F : header & 0x1F
             let isPicture = isHEVC ? type < 32 : (1...5).contains(type)
-            if isPicture {
-                hasPicture = true
+            if isPicture { hasPicture = true }
+            // A gap may have begun before the header: H.264 has no units of type 0.
+            if isPicture || header == 0 {
                 if hasGap(UnsafeRawBufferPointer(rebasing: rest.prefix(length))) { return true }
             }
             rest = rest.dropFirst(length)
         }
-        return padding > 0 && !hasPicture
+        // What is left is too short for another length.
+        return padding > 0 && !hasPicture || rest.contains { $0 != 0 }
     }
 
     /// Some files may have a few zeros after units. More are a gap that goes on to the end.
