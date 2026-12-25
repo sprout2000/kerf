@@ -221,7 +221,7 @@ Both end where marked. A keyframe cut also starts exactly where marked in these 
 
 Edits can't be undone and aren't saved, so Kerf asks before they are lost.
 
-- **What counts:** any segment that is neither as it was when the video was opened nor already exported. Segments changed after their export count too.
+- **What counts:** any segment that is neither as it was when the video was opened nor already exported. Segments changed after their export count too, and so do merged ones if Kerf suggested exporting separate files because of an early picture.
 - **Opening another video:** choose **Discard and Open** or **Cancel**.
 - **Quitting or closing the window:** choose **Discard and Quit** or **Cancel**.
 - **Quitting during an export:** choose **Continue Exporting** or **Stop and Quit**. The window can't be closed during an export.

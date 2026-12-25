@@ -172,6 +172,9 @@ enum Exporter {
         // would drift away from the video. So they use the same scale, up to a limit.
         let videoScale = try await tracks.first { $0.mediaType == .video }?.load(.naturalTimeScale)
         let timescale = FrameStepper.timescale(for: videoScale ?? 0)
+        // Files store how long a text is shown in 32 bits. With a finer scale, the export of a long one fails.
+        let longestText = try await max(1, asset.load(.duration).seconds.rounded(.up))
+        let textScale = min(timescale, 90_000, CMTimeScale(max(1, Double(Int32.max) / longestText)))
 
         var pairs: [(source: AVAssetTrack, copy: AVAssetTrack, target: AVMutableCompositionTrack,
                      range: CMTimeRange)] = []
@@ -186,8 +189,7 @@ enum Exporter {
             case .video: target.naturalTimeScale = timescale
             // Sound has a fine one of its own, and timecode counts frames in its own.
             case .audio, .timecode: break
-            // Files store how long a text is shown in 32 bits. With a finer scale, the export of a long one fails.
-            default: target.naturalTimeScale = min(timescale, 90_000)
+            default: target.naturalTimeScale = textScale
             }
             target.preferredTransform = transform
             target.preferredVolume = volume
@@ -352,10 +354,18 @@ enum Exporter {
     /// system doesn't report these.
     static func checkForGaps(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
         for track in try await videoTracks(of: output, composition: composition, source: source) {
-            let expected = composition.duration.seconds - track.parts.map(\.duration.seconds).reduce(0, +)
+            // Other tracks may go on after the last picture. That's no gap, and mustn't hide one.
+            var end = CMTime.zero
+            for segment in track.composed.segments.filter({ !$0.isEmpty }).map(\.timeMapping) {
+                for shown in track.parts.map({ $0.intersection(segment.source) }) where shown.duration > .zero {
+                    end = max(end, segment.target.start + (shown.end - segment.source.start))
+                }
+            }
+            let expected = end.seconds - track.parts.map(\.duration.seconds).reduce(0, +)
             // Not how long the track is: rounding may shorten each range a little.
-            let gaps = try await track.exported.load(.segments).filter(\.isEmpty)
-                .map(\.timeMapping.target.duration.seconds).reduce(0, +)
+            let gaps = try await track.exported.load(.segments).filter(\.isEmpty).map(\.timeMapping.target)
+                .filter { $0.start.seconds < end.seconds - longestIgnoredGap }
+                .map(\.duration.seconds).reduce(0, +)
             if gaps > expected + longestIgnoredGap { throw UnexpectedGap() }
         }
     }
@@ -533,7 +543,7 @@ enum Exporter {
 
     /// What composition tracks can't hold: names, tags such as the one for commentary, and which
     /// tracks are alternatives, such as audio languages. Group 0 means no alternatives.
-    private typealias TrackDetails = (group: Int, metadata: [AVMetadataItem])
+    private typealias TrackDetails = (group: Int, metadata: [AVMetadataItem], isChapters: Bool)
 
     /// The metadata to copy. Others, such as artwork, can make a track unreadable in another format.
     private static let copiedIdentifiers = nameIdentifiers.union([
@@ -544,12 +554,17 @@ enum Exporter {
         .quickTimeMetadataDisplayName, isoTitle,
     ]
     private static let isoTitle = AVMetadataIdentifier("uiso/titl")
+    private static let plainNameIdentifiers: Set = [AVMetadataIdentifier("udta/name"), AVMetadataIdentifier("uiso/name")]
+
+    private static func hasName(_ metadata: [AVMetadataItem], among identifiers: Set<AVMetadataIdentifier>) -> Bool {
+        metadata.contains { $0.identifier.map(identifiers.contains) ?? false }
+    }
 
     /// The name in a `name` atom, which some tools write. It holds plain bytes and doesn't carry
     /// over to other formats, so this returns it as the kind of name that `fileType` uses.
     private static func plainName(in metadata: [AVMetadataItem],
                                   for fileType: AVFileType) async throws -> AVMetadataItem? {
-        guard let atom = metadata.first(where: { ["udta/name", "uiso/name"].contains($0.identifier?.rawValue) })
+        guard let atom = metadata.first(where: { $0.identifier.map(plainNameIdentifiers.contains) ?? false })
         else { return nil }
         // AVFoundation gives the bytes from MP4, but from QuickTime a string read as Mac OS Roman,
         // even though tools write UTF-8.
@@ -569,40 +584,105 @@ enum Exporter {
                                      in composition: AVComposition,
                                      for fileType: AVFileType) async throws -> [AVMediaType: [TrackDetails]] {
         let groups = try await source.load(.trackGroups).map { $0.trackIDs.map(\.int32Value) }
+        let chapterIDs = try await chapterTrackIDs(of: source)
         var detailsByType: [AVMediaType: [TrackDetails]] = [:]
         for track in composition.tracks {
             guard let (original, _) = try await shownParts(of: track, from: source) else { continue }
             let group = (groups.firstIndex { $0.contains(original.trackID) } ?? -1) + 1
             let all = try await original.load(.metadata)
             var metadata = all.filter { $0.identifier.map(copiedIdentifiers.contains) ?? false }
-            if !metadata.contains(where: { $0.identifier.map(nameIdentifiers.contains) ?? false }),
-               let name = try await plainName(in: all, for: fileType) {
+            if !hasName(metadata, among: nameIdentifiers), let name = try await plainName(in: all, for: fileType) {
                 metadata.append(name)
             }
-            detailsByType[track.mediaType, default: []].append((group, metadata))
+            detailsByType[track.mediaType, default: []].append(
+                (group, metadata, chapterIDs.contains(original.trackID)))
         }
         return detailsByType
     }
 
-    /// Adds the details to an exported composition. Only the movie header is written again. If that
-    /// doesn't work, the file is put back as it was. Throws only if that fails too.
+    static func chapterTrackIDs(of asset: AVAsset) async throws -> Set<CMPersistentTrackID> {
+        var ids: Set<CMPersistentTrackID> = []
+        for track in try await asset.load(.tracks)
+        where try await track.load(.availableTrackAssociationTypes).contains(.chapterList) {
+            ids.formUnion(try await track.loadAssociatedTracks(ofType: .chapterList).map(\.trackID))
+        }
+        return ids
+    }
+
+    /// Pairs the tracks of an exported file with what is known about those they were made from. Nil if it
+    /// isn't clear which belong together.
+    private static func pairs<Track>(_ tracks: [Track], _ details: [TrackDetails]) -> [(Track, TrackDetails)]? {
+        // Some formats leave out chapters, but keep subtitles of the same type.
+        let details = tracks.count == details.count ? details : details.filter { !$0.isChapters }
+        // The export numbers tracks anew but keeps their order.
+        return tracks.count == details.count ? Array(zip(tracks, details)) : nil
+    }
+
+    /// Adds the details to an exported composition; see `changeHeader`.
     private static func add(_ detailsByType: [AVMediaType: [TrackDetails]],
                             to file: URL, fileType: AVFileType) async throws {
-        guard detailsByType.values.joined().contains(where: { $0.group != 0 || !$0.metadata.isEmpty }),
-              let backup = try? await BlockingIO.runToEnd({ try MovieHeaderBackup(of: file) }) else { return }
-        do {
-            let movie = AVMutableMovie(url: file)
-            let trackCount = try await movie.load(.tracks).count
+        guard detailsByType.values.joined().contains(where: { $0.group != 0 || !$0.metadata.isEmpty }) else { return }
+        try await changeHeader(of: file, fileType: fileType) { movie in
             for (type, details) in detailsByType {
-                let tracks = try await movie.loadTracks(withMediaType: type)
                 // Types that the format can't hold were left out.
-                guard tracks.count == details.count else { continue }
-                // The export numbers tracks anew but keeps their order.
-                for (track, detail) in zip(tracks, details) {
+                guard let pairs = try await pairs(movie.loadTracks(withMediaType: type), details) else { continue }
+                for (track, detail) in pairs {
                     track.alternateGroupID = detail.group
                     track.metadata = detail.metadata
                 }
             }
+        }
+    }
+
+    /// Adds the names in `name` atoms to an exported range of `source`, if the format didn't keep them. The
+    /// system carries over everything else itself.
+    private static func addPlainNames(of source: AVAsset, in range: CMTimeRange,
+                                      to file: URL, fileType: AVFileType) async throws {
+        var namesByType: [AVMediaType: [TrackDetails]] = [:]
+        // The video matters more than these, so it's exported even if they can't be read.
+        guard let chapterIDs = try? await chapterTrackIDs(of: source),
+              let tracks = try? await source.load(.tracks) else { return }
+        for track in tracks {
+            guard let (segments, metadata) = try? await track.load(.segments, .metadata) else { return }
+            // The others aren't in the file.
+            guard segments.contains(where: {
+                !$0.isEmpty && $0.timeMapping.target.intersection(range).duration > .zero
+            }) else { continue }
+            let name = hasName(metadata, among: nameIdentifiers) ? nil
+                : try? await plainName(in: metadata, for: fileType)
+            namesByType[track.mediaType, default: []].append(
+                (group: 0, metadata: name.map { [$0] } ?? [], isChapters: chapterIDs.contains(track.trackID)))
+        }
+        namesByType = namesByType.filter { $0.value.contains { !$0.metadata.isEmpty } }
+
+        var missing: [CMPersistentTrackID: AVMetadataItem] = [:]
+        let output = AVURLAsset(url: file)
+        for (type, names) in namesByType {
+            guard let exported = try? await output.loadTracks(withMediaType: type),
+                  let pairs = pairs(exported, names) else { continue }
+            for (track, details) in pairs {
+                guard let name = details.metadata.first, let metadata = try? await track.load(.metadata),
+                      !hasName(metadata, among: nameIdentifiers.union(plainNameIdentifiers)) else { continue }
+                missing[track.trackID] = name
+            }
+        }
+        guard !missing.isEmpty else { return }
+        try await changeHeader(of: file, fileType: fileType) { [missing] movie in
+            for track in try await movie.load(.tracks) {
+                if let name = missing[track.trackID] { track.metadata += [name] }
+            }
+        }
+    }
+
+    /// Only the movie header is written again. If that doesn't work, the file is put back as it was. Throws
+    /// only if that fails too.
+    private static func changeHeader(of file: URL, fileType: AVFileType,
+                                     change: (AVMutableMovie) async throws -> Void) async throws {
+        guard let backup = try? await BlockingIO.runToEnd({ try MovieHeaderBackup(of: file) }) else { return }
+        do {
+            let movie = AVMutableMovie(url: file)
+            let trackCount = try await movie.load(.tracks).count
+            try await change(movie)
             try await BlockingIO.runToEnd {
                 try movie.writeHeader(to: file, fileType: fileType, options: .addMovieHeaderToDestination)
             }
@@ -661,7 +741,8 @@ enum Exporter {
                 let workFolder = try makeWorkFolder(url)
                 return (session, workFolder, FollowedItem(workFolder))
             }
-            func removeWorkFolder() { WorkFolders().remove(workFolder, at: work.url) }
+            // It can be in the export folder, which may have been moved.
+            func removeWorkFolder() { WorkFolders().remove(workFolder, at: work.movedURL) }
             do {
                 session.outputURL = try await work.currentURL.appendingPathComponent(name)
                 session.outputFileType = fileType
@@ -669,7 +750,10 @@ enum Exporter {
                 if let timeRange { session.timeRange = timeRange }
                 if let metadata { session.metadata = metadata }
                 try await run(session, asset: asset, source: source, fileType: fileType, progress: progress)
-                try await check(name, in: work, finish: finish)
+                try await check(name, in: work) { file in
+                    if let timeRange { try await addPlainNames(of: asset, in: timeRange, to: file, fileType: fileType) }
+                    try await finish(file)
+                }
                 let saved = try await moveIntoPlace(name, from: work, to: folder, suffix: suffix)
                 // Not waited for: cancelling meanwhile could make the saved file count as cancelled.
                 DispatchQueue(label: "Exporter", qos: .utility).async(execute: removeWorkFolder)
@@ -811,6 +895,11 @@ enum Exporter {
                     }
                 }
                 break
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                // The folder may have been moved or renamed during the export.
+                let place = try await folder.currentURL
+                let isMissing = try await BlockingIO.runToEnd { !FileManager.default.fileExists(atPath: place.path) }
+                throw isMissing ? ExportError.folderNotFound(place.shownName) : error
             } catch CocoaError.fileWriteFileExists {
                 let url = URL(fileURLWithPath: name)
                 let base = url.deletingPathExtension().lastPathComponent

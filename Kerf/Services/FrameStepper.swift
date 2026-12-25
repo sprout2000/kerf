@@ -26,8 +26,11 @@ struct FrameStepper {
         self.duration = duration
         self.typicalFrame = CMTime(seconds: 1 / frameRate, preferredTimescale: timescale)
         self.tolerance = tolerance
-        if let edit = edits.first, let cursor = cursor(at: edit.target.start, in: edit) {
-            firstFrame = timelineTime(cursor.presentationTimeStamp, in: edit)
+        for edit in edits {
+            guard let cursor = cursor(at: edit.target.start, in: edit),
+                  let start = shownStart(of: cursor, in: edit) else { continue }
+            firstFrame = start
+            break
         }
     }
 
@@ -107,10 +110,11 @@ struct FrameStepper {
     /// the first frame if there's none before. Audio that outlasts the video leaves such gaps.
     func timeWithFrame(near time: CMTime) -> CMTime {
         if edits.contains(where: { $0.target.containsTime(time) }) { return time }
-        guard let edit = edits.last(where: { $0.target.end <= time }) else {
-            return edits.first?.target.start ?? time
-        }
-        return lastFrame(of: edit) ?? time
+        let earlier = edits.filter { $0.target.end <= time }
+        if earlier.isEmpty { return edits.first?.target.start ?? time }
+        return earlier.reversed().lazy.compactMap { edit in
+            lastFrame(of: edit).flatMap { shownStart(of: $0, in: edit) }
+        }.first ?? time
     }
 
     /// How long the frame shown at `time` lasts.
@@ -128,6 +132,8 @@ struct FrameStepper {
         guard let edit = edits.last(where: { $0.target.containsTime(time) }), edit.source.duration > .zero,
               let cursor = cursor(at: time, in: edit) else { return nil }
         let age = mediaTime(time, in: edit) - cursor.presentationTimeStamp
+        // Before the first frame, the cursor is already on it.
+        guard age >= .zero else { return nil }
         // At the speed of the edit.
         return CMTimeMultiplyByFloat64(age, multiplier: edit.target.duration.seconds / edit.source.duration.seconds)
     }
@@ -161,23 +167,47 @@ struct FrameStepper {
         let shown = time + tolerance
         if let edit = edits.last(where: { $0.target.containsTime(shown) }) {
             guard let cursor = cursor(at: shown, in: edit) else { return time - typicalFrame }
-            if cursor.presentationTimeStamp > edit.source.start,
-               cursor.stepInPresentationOrder(byCount: -1) == -1 {
-                return timelineTime(cursor.presentationTimeStamp, in: edit)
+            let start = edit.target.start
+            // A frame that starts within the tolerance counts as shown from the start of the edit.
+            if cursor.presentationTimeStamp > mediaTime(start + tolerance, in: edit) {
+                if cursor.stepInPresentationOrder(byCount: -1) == -1 {
+                    return timelineTime(cursor.presentationTimeStamp, in: edit)
+                }
+                // Before the first frame, there's no picture since the start of the edit.
+                if time > start + tolerance { return start }
             }
             // Already on the first frame of this edit.
+            time = start
+        }
+        for edit in edits.reversed() where edit.target.end <= time + tolerance {
+            // No frames between that edit and this time.
+            if time - edit.target.end > tolerance { return max(time - typicalFrame, edit.target.end) }
+            guard let cursor = lastFrame(of: edit) else { return time - typicalFrame }
+            let latest = edit.target.end - tolerance
+            // The time may already mean a frame that starts right at the end.
+            if timelineTime(cursor.presentationTimeStamp, in: edit) >= latest,
+               cursor.presentationTimeStamp > edit.source.start {
+                _ = cursor.stepInPresentationOrder(byCount: -1)
+            }
+            let start = shownStart(of: cursor, in: edit) ?? edit.target.start
+            if start < latest { return start }
+            // Too short to stop there.
             time = edit.target.start
         }
-        let edit = edits.last { $0.target.end <= time + tolerance }
-        // No frames between that edit, or the start of the video, and this time.
-        let gapStart = edit?.target.end ?? .zero
-        if time - gapStart > tolerance { return max(time - typicalFrame, gapStart) }
-        return edit.flatMap(lastFrame) ?? time - typicalFrame
+        return time - typicalFrame
     }
 
-    private func lastFrame(of edit: CMTimeMapping) -> CMTime? {
+    /// A cursor on the last sample that the edit shows, or on the first one of the track if that comes later.
+    private func lastFrame(of edit: CMTimeMapping) -> AVSampleCursor? {
         track.makeSampleCursor(presentationTimeStamp: max(edit.source.end - tolerance, edit.source.start))
-            .map { timelineTime($0.presentationTimeStamp, in: edit) }
+    }
+
+    /// When the edit starts to show the frame found for it. Nil if it doesn't: that's the first one of a
+    /// track that starts later.
+    private func shownStart(of cursor: AVSampleCursor, in edit: CMTimeMapping) -> CMTime? {
+        let start = cursor.presentationTimeStamp
+        guard start < edit.source.end || start <= edit.source.start else { return nil }
+        return timelineTime(start, in: edit)
     }
 
     /// A cursor on the sample shown at `time`, or on the first one if there's none yet.

@@ -274,6 +274,84 @@ final class FrameStepperEditTests {
         }
     }
 
+    /// In ticks of 1/90000 s. A frame lasts for 3000 of them.
+    private func ticks(_ start: CMTimeValue, _ end: CMTimeValue) -> CMTimeRange {
+        CMTimeRange(start: CMTime(value: start, timescale: 90_000), end: CMTime(value: end, timescale: 90_000))
+    }
+
+    private func stopsGoingBack(from start: CMTimeValue, count: Int, in stepper: FrameStepper) -> [CMTimeValue] {
+        (1...count).map {
+            CMTimeConvertScale(stepper.time(from: CMTime(value: start, timescale: 90_000), by: -$0),
+                               timescale: 90_000, method: .roundHalfAwayFromZero).value
+        }
+    }
+
+    /// The second edit shows a tick of the frame before the first whole one.
+    @Test func steppingBackOverAnEditThatStartsRightBeforeAFrame() async throws {
+        let edits = [(source: ticks(0, 29_999), target: ticks(0, 29_999)),
+                     (source: ticks(59_999, 90_000), target: ticks(29_999, 60_000))]
+        try await withStepper(edits: edits, duration: CMTime(value: 60_000, timescale: 90_000)) { stepper in
+            #expect(stopsGoingBack(from: 36_000, count: 4, in: stepper) == [33_000, 30_000, 27_000, 24_000])
+            #expect(stopsGoingBack(from: 29_999, count: 1, in: stepper) == [27_000])
+            let frame = stepper.frameRange(at: CMTime(value: 27_500, timescale: 90_000))
+            #expect(frame == ticks(27_000, 29_999))
+        }
+    }
+
+    /// The first edit ends with a tick of another frame.
+    @Test func steppingBackOverAnEditThatEndsRightAfterAFrameStarts() async throws {
+        let edits = [(source: ticks(0, 30_001), target: ticks(0, 30_001)),
+                     (source: ticks(60_000, 90_000), target: ticks(30_001, 60_001))]
+        try await withStepper(edits: edits, duration: CMTime(value: 60_001, timescale: 90_000)) { stepper in
+            #expect(stopsGoingBack(from: 33_001, count: 3, in: stepper) == [30_001, 27_000, 24_000])
+        }
+        try await withStepper(edits: Array(edits.prefix(1)),
+                              duration: CMTime(value: 30_001, timescale: 90_000)) { stepper in
+            #expect(stopsGoingBack(from: 30_001, count: 2, in: stepper) == [27_000, 24_000])
+            #expect(stopsGoingBack(from: 30_000, count: 1, in: stepper) == [27_000])
+        }
+    }
+
+    /// An edit of a single tick isn't a stop of its own.
+    @Test func steppingBackOverAnEditOfOneTick() async throws {
+        let edits = [(source: ticks(0, 30_000), target: ticks(0, 30_000)),
+                     (source: ticks(45_000, 45_001), target: ticks(30_000, 30_001)),
+                     (source: ticks(60_000, 90_000), target: ticks(30_001, 60_001))]
+        try await withStepper(edits: edits, duration: CMTime(value: 60_001, timescale: 90_000)) { stepper in
+            #expect(stopsGoingBack(from: 33_001, count: 3, in: stepper) == [30_001, 27_000, 24_000])
+        }
+    }
+
+    /// The first edit ends before the first frame of the track.
+    @Test func anEditWithoutFramesIsOneStop() async throws {
+        let edits = [(source: ticks(-9000, -2000), target: ticks(0, 7000)),
+                     (source: ticks(30_000, 60_000), target: ticks(7000, 37_000))]
+        try await withStepper(edits: edits, duration: CMTime(value: 37_000, timescale: 90_000)) { stepper in
+            #expect(stopsGoingBack(from: 10_000, count: 3, in: stepper) == [7000, 0, 0])
+            #expect(stepper.firstFrame == CMTime(value: 7000, timescale: 90_000))
+            #expect(stepper.time(from: .zero, by: 1) == CMTime(value: 7000, timescale: 90_000))
+        }
+    }
+
+    /// The second edit starts 0.1 s before the first frame of the track.
+    @Test func steppingBackStopsWhereThePictureEnds() async throws {
+        let edits = [(source: range(1, 1.5), target: range(0, 0.5)), (source: range(-0.1, 1), target: range(0.5, 1.6))]
+        try await withStepper(edits: edits, duration: seconds(1.6)) { stepper in
+            expectStep(stepper, from: seconds(0.6), by: -1, to: 0.5)
+            expectStep(stepper, from: seconds(0.6), by: -2, to: 14.0 / 30)
+        }
+    }
+
+    @Test func thereIsNoAgeBeforeTheFirstFrame() async throws {
+        let edits = [(source: range(-0.1, 1), target: range(0, 1.1))]
+        try await withStepper(edits: edits, duration: seconds(1.1)) { stepper in
+            #expect(stepper.age(ofFrameAt: .zero) == nil)
+            #expect(stepper.age(ofFrameAt: seconds(0.1)) == .zero)
+            let age = try #require(stepper.age(ofFrameAt: seconds(0.12)))
+            #expect(isApproximately(age.seconds, 0.02, tolerance: 0.001))
+        }
+    }
+
     /// The edit starts 0.1 s before the first frame.
     @Test func theFirstFrameAfterTheStartIsNotSkipped() async throws {
         let edits = [(source: range(-0.1, 1), target: range(0, 1.1))]

@@ -50,6 +50,19 @@ final class FollowedItem: Sendable {
     /// Where it was when it was last used. This never blocks.
     var lastKnownURL: URL { lastURL.withLock { $0 } }
 
+    /// Like `url`, but also follows the item if it or a folder it's in was moved.
+    var movedURL: URL {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return url }
+        return URL(fileURLWithPath: String(cString: buffer), isDirectory: original.hasDirectoryPath)
+    }
+
+    /// The size of the file that was opened, even if another one has replaced it. Nil if it can't be read.
+    var size: UInt64? {
+        var item = stat()
+        return fstat(descriptor, &item) == 0 ? UInt64(max(0, item.st_size)) : nil
+    }
+
     /// The same as `url`, without blocking the caller's thread.
     var currentURL: URL {
         get async throws { try await BlockingIO.runToEnd { self.url } }
@@ -83,7 +96,25 @@ final class FollowedItem: Sendable {
 
 extension statfs {
     /// Where the volume is mounted.
-    var mountPath: String {
-        withUnsafeBytes(of: f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    var mountPath: String { Self.string(f_mntonname) }
+
+    /// What was mounted, such as `//user@server/share`. Nil for local volumes.
+    var networkAddress: String? { f_flags & UInt32(MNT_LOCAL) == 0 ? Self.string(f_mntfromname) : nil }
+
+    private static func string<Characters>(_ characters: Characters) -> String {
+        withUnsafeBytes(of: characters) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+}
+
+extension URL {
+    /// The path of an existing file or folder within its volume. Nil on the startup disk, which doesn't move.
+    var pathOnVolume: String? {
+        // Both in the same form: one could start with /private, and the other without.
+        guard let values = try? resourceValues(forKeys: [.volumeURLKey, .canonicalPathKey]),
+              let path = values.canonicalPath,
+              let root = try? values.volume?.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath,
+              root != "/", path.hasPrefix(root + "/")
+        else { return nil }
+        return String(path.dropFirst(root.count + 1))
     }
 }

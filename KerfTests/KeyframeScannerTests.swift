@@ -312,6 +312,18 @@ final class KeyframeScannerTests {
         #expect(isApproximately(damaged.end.seconds, next))
     }
 
+    /// Every frame is a keyframe, so those in between can be played.
+    @Test func framesBetweenDamagedOnesAreNotCalledDamaged() async throws {
+        let video = try await TestVideo.make(seconds: 2, keyframeInterval: 1)
+        defer { try? FileManager.default.removeItem(at: video) }
+        try await TestVideo.damage(video, 1..<1.03)
+        try await TestVideo.damage(video, 1.4..<1.43)
+        let damaged = try await result(video).damaged
+        try #require(damaged.count == 2, "\(damaged)")
+        #expect(isApproximately(damaged[0].end.seconds, 1.033))
+        #expect(isApproximately(damaged[1].start.seconds, 1.4))
+    }
+
     /// Decoding can start at these too, but frames stored after one and shown before it still need others.
     @Test func damageEndsAtAPartialSyncFrame() async throws {
         let video = try copyOfSource()
@@ -483,6 +495,17 @@ final class KeyframeScannerTests {
         #expect(missing.count == 1 && missing.first?.start == .zero, "\(missing)")
     }
 
+    /// Merges leave out timecode, but never chapters.
+    @Test func missingChaptersCountIfTheVideoDoesNotFitMP4() async throws {
+        let original = try await TestVideo.make(seconds: 2, withChapters: true, codec: .proRes422)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        _ = try await scan(video)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
+        await expectExportToFail(of: video, in: range(0.3, 0.6))
+        #expect(try await !missingRanges(of: video).isEmpty)
+    }
+
     /// No export can leave these out.
     @Test func missingSubtitlesAreNoticed() async throws {
         let original = try await TestVideo.make(seconds: 2, withSubtitles: true)
@@ -515,6 +538,52 @@ final class KeyframeScannerTests {
         }
     }
 
+    /// An edit list can shift the sound a little. The export reads some of it after the end then.
+    @Test func aCutVideoCanBeExportedUpToMissingSound() async throws {
+        let original = try await TestVideo.makeWithSound(seconds: 8, compressed: true, in: folder)
+        let composition = try await Exporter.makeComposition(asset: AVURLAsset(url: original),
+                                                             ranges: [range(0.31, 3), range(4.17, 7.5)])
+        let video = try await TestVideo.exportWithHeaderFirst(composition, as: .mov, in: folder)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 / 2 }
+        let start = try #require(try await missingRanges(of: video).first).start
+        #expect(start.seconds > 0.5)
+        for milliseconds in [0, 5, 10, 20, 30] as [Int64] {
+            let end = start - CMTime(value: milliseconds, timescale: 1000)
+            try await Exporter.export(asset: AVURLAsset(url: video), timeRange: CMTimeRange(start: .zero, end: end),
+                                      to: folder.appendingPathComponent("start-\(milliseconds).mov"),
+                                      fileType: .mov) { _ in }
+        }
+    }
+
+    /// The frames of a reference movie are in other files. Only the first one was cut off.
+    @Test func framesMissingInOneOfSeveralFilesAreNoticed() async throws {
+        let movie = AVMutableMovie()
+        movie.timescale = 600
+        var target: AVMutableMovieTrack?
+        var parts: [(url: URL, asset: AVURLAsset)] = []
+        for (i, name) in ["first", "second"].enumerated() {
+            let subfolder = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: false)
+            let part = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), as: .mov, in: subfolder)
+            let asset = AVURLAsset(url: part)
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            target = target ?? movie.addMutableTrack(withMediaType: .video, copySettingsFrom: track)
+            try target?.insertTimeRange(range(0, 2), of: track, at: CMTime(value: Int64(i) * 2, timescale: 1),
+                                        copySampleData: false)
+            parts.append((part, asset))
+        }
+        let reference = folder.appendingPathComponent("reference.mov")
+        try movie.writeHeader(to: reference, fileType: .mov, options: .truncateDestinationToMovieHeaderOnly)
+        #expect(try await scan(reference).count >= 8)
+
+        try TestVideo.keepFrames(0.6, of: parts[0].url)
+        let missing = try await missingRanges(of: reference)
+        #expect(missing.count == 1)
+        let part = try #require(missing.first)
+        #expect(part.start.seconds > 0.5 && part.start.seconds < 2, "\(missing)")
+        #expect(isApproximately(part.end.seconds, 2, tolerance: 0.05), "\(missing)")
+    }
+
     /// The last frame is there, but not those that are stored after it.
     @Test func framesMissingBeforeTheLastOneAreNoticed() async throws {
         let long = try await TestVideo.make(seconds: 5)
@@ -532,6 +601,62 @@ final class KeyframeScannerTests {
     func aFrameIsMissingIfTheFileEndsBeforeIt(offset: Int64, length: Int64, isMissing: Bool) {
         let location = AVSampleCursorStorageRange(offset: offset, length: length)
         #expect(KeyframeScanner.isMissing(location, fileSize: 100) == isMissing)
+    }
+
+    /// What is missing in the others is still found.
+    @Test func framesInAFileThatIsGoneAreMissing() async throws {
+        let movie = AVMutableMovie()
+        movie.timescale = 600
+        var target: AVMutableMovieTrack?
+        var parts: [(url: URL, asset: AVURLAsset)] = []
+        for (i, name) in ["first", "second"].enumerated() {
+            let subfolder = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: false)
+            let part = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), as: .mov, in: subfolder)
+            let asset = AVURLAsset(url: part)
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            target = target ?? movie.addMutableTrack(withMediaType: .video, copySettingsFrom: track)
+            try target?.insertTimeRange(range(0, 2), of: track, at: CMTime(value: Int64(i) * 2, timescale: 1),
+                                        copySampleData: false)
+            parts.append((part, asset))
+        }
+        let reference = folder.appendingPathComponent("reference.mov")
+        try movie.writeHeader(to: reference, fileType: .mov, options: .truncateDestinationToMovieHeaderOnly)
+        try FileManager.default.removeItem(at: parts[0].url)
+        try TestVideo.keepFrames(0.6, of: parts[1].url)
+        let missing = try await missingRanges(of: reference)
+        #expect(missing.count == 2, "\(missing)")
+        #expect(missing.first.map { isApproximately($0.start.seconds, 0, tolerance: 0.05) } == true, "\(missing)")
+        #expect(missing.last.map { isApproximately($0.end.seconds, 4, tolerance: 0.05) } == true, "\(missing)")
+    }
+
+    /// As when the disk of a reference movie's other files was renamed or disconnected.
+    @Test func filesWhoseFolderIsGoneAreNotCalledMissing() throws {
+        let file = KeyframeScanner.SourceFile(of: AVURLAsset(url: try copyOfSource()), staysOpen: true)
+        #expect(try file.size(of: folder.appendingPathComponent("gone.mov")) == 0)
+        #expect(throws: (any Error).self) { try file.size(of: folder.appendingPathComponent("Media/gone.mov")) }
+    }
+
+    /// The asset goes on with the file that it opened.
+    @Test func aFileThatIsReplacedDuringTheScanKeepsItsSize() throws {
+        let video = try copyOfSource()
+        let size = UInt64(try Data(contentsOf: video).count)
+        let file = KeyframeScanner.SourceFile(of: AVURLAsset(url: video), staysOpen: true)
+        try Data("smaller".utf8).write(to: video, options: .atomic)
+        #expect(try file.size(of: nil) == size)
+        #expect(try file.size(of: video) == size)
+    }
+
+    /// The same while a download goes on.
+    @Test func aFileThatGrowsDuringTheScanHasItsNewSize() throws {
+        let video = try copyOfSource()
+        let size = UInt64(try Data(contentsOf: video).count)
+        let file = KeyframeScanner.SourceFile(of: AVURLAsset(url: video), staysOpen: true)
+        let handle = try FileHandle(forWritingTo: video)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(count: 100))
+        #expect(try file.size(of: nil) == size + 100)
     }
 
     /// The reader may stop without an error there too.
