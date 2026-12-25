@@ -316,6 +316,31 @@ final class WorkFoldersTests {
         #expect(next.leftovers().isEmpty)
     }
 
+    /// A copy made after the crash has the folder too. The one on the first disk still has to be removed.
+    @Test func aCopyWithAnotherIDInTheOldPlaceIsNotMistakenForTheDisk() throws {
+        let volume = folder.appendingPathComponent("volume")
+        let (disk, other) = (try makeDisk("disk"), try makeDisk("other"))
+        defer { try? hdiutil("detach", volume.path, "-force") }
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        let marker = left.appendingPathComponent(".kerf-export")
+        let content = try Data(contentsOf: marker)
+        try hdiutil("detach", volume.path, "-force")
+
+        try hdiutil("attach", other.path, "-nobrowse", "-mountpoint", volume.path)
+        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+        try content.write(to: marker)
+        removeLeftovers()
+        #expect(exists(left))
+        #expect(next.leftovers().map(\.path) == [left.path])
+        try hdiutil("detach", volume.path, "-force")
+
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        removeLeftovers()
+        #expect(!exists(left))
+        #expect(next.leftovers().isEmpty)
+    }
+
     /// As in a shared folder that files can only be added to.
     @Test func aFolderThatCannotBeReplacedIsUsed() throws {
         let volume = folder.appendingPathComponent("volume")

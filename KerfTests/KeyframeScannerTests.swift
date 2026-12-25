@@ -630,6 +630,13 @@ final class KeyframeScannerTests {
         #expect(missing.last.map { isApproximately($0.end.seconds, 4, tolerance: 0.05) } == true, "\(missing)")
     }
 
+    /// As when the disk of a reference movie's other files was renamed or disconnected.
+    @Test func filesWhoseFolderIsGoneAreNotCalledMissing() throws {
+        let file = KeyframeScanner.SourceFile(of: AVURLAsset(url: try copyOfSource()), staysOpen: true)
+        #expect(try file.size(of: folder.appendingPathComponent("gone.mov")) == 0)
+        #expect(throws: (any Error).self) { try file.size(of: folder.appendingPathComponent("Media/gone.mov")) }
+    }
+
     /// The asset goes on with the file that it opened.
     @Test func aFileThatIsReplacedDuringTheScanKeepsItsSize() throws {
         let video = try copyOfSource()
