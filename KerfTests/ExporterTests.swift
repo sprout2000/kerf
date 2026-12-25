@@ -135,12 +135,13 @@ final class ExporterExportTests {
     /// The frames don't start at multiples of 1/600 s.
     @Test(arguments: [CMTimeScale(48), 90, 144], [AVFileType.mov, .mp4])
     func manyCutsStayExact(fps: CMTimeScale, type: AVFileType) async throws {
-        let frames = try await TestVideo.make(seconds: 2, frameDuration: CMTime(value: 1, timescale: fps))
+        let frames = try await TestVideo.make(seconds: 2, frameDuration: CMTime(value: 1, timescale: fps),
+                                              withSubtitles: true)
         defer { try? FileManager.default.removeItem(at: frames) }
         let sound = folder.appendingPathComponent("sound.caf")
         try TestVideo.writeSilence(seconds: 2, to: sound)
         let video = folder.appendingPathComponent("many cuts.mov")
-        try await TestVideo.combine([(frames, .video), (sound, .audio)], to: video) { i, track in
+        try await TestVideo.combine([(frames, .video), (sound, .audio), (frames, .text)], to: video) { i, track in
             if i == 0 { track.naturalTimeScale = fps }
         }
 
@@ -161,7 +162,7 @@ final class ExporterExportTests {
 
         let expected = ranges.map(\.duration.seconds).reduce(0, +)
         let tracks = try await AVURLAsset(url: output).load(.tracks)
-        #expect(tracks.map(\.mediaType) == [.video, .audio])
+        #expect(tracks.map(\.mediaType) == [.video, .audio, .text])
         for track in tracks {
             let end = try await track.load(.timeRange).end.seconds
             #expect(isApproximately(end, expected, tolerance: 0.0001), "\(track.mediaType)")
