@@ -132,6 +132,41 @@ final class ExporterExportTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), 1.0, tolerance: 0.1))
     }
 
+    /// Files store how long a text is shown in 32 bits. In the finest scales, that's only a few seconds.
+    @Test(arguments: [CMTimeScale(90_000), 10_000_000, 1_000_000_000], [AVFileType.mov, .mp4])
+    func longSubtitlesFitAFineTimeScale(scale: CMTimeScale, type: AVFileType) async throws {
+        let frames = try await TestVideo.make(seconds: 600, frameDuration: CMTime(value: 1, timescale: 1),
+                                              withSubtitles: true)
+        defer { try? FileManager.default.removeItem(at: frames) }
+        let video = folder.appendingPathComponent("fine.mov")
+        try await TestVideo.combine([(frames, .video), (frames, .text)], to: video) { i, track in
+            if i == 0 { track.naturalTimeScale = scale }
+        }
+        let asset = AVURLAsset(url: video)
+        try #require(try await asset.loadTracks(withMediaType: .video)[0].load(.naturalTimeScale) == scale)
+
+        let output = folder.appendingPathComponent("merged.\(type == .mov ? "mov" : "mp4")")
+        try await Exporter.exportMerged(asset: asset, ranges: [range(0, 500), range(510, 600)],
+                                        to: output, fileType: type) { _ in }
+
+        let merged = AVURLAsset(url: output)
+        for track in try await merged.load(.tracks) {
+            let end = try await track.load(.timeRange).end.seconds
+            #expect(isApproximately(end, 590), "\(track.mediaType)")
+        }
+        let text = try #require(try await merged.loadTracks(withMediaType: .text).first)
+        let reader = try AVAssetReader(asset: merged)
+        let samples = AVAssetReaderTrackOutput(track: text, outputSettings: nil)
+        reader.add(samples)
+        reader.startReading()
+        var shown = 0.0
+        while let sample = samples.copyNextSampleBuffer() {
+            if sample.numSamples > 0 { shown += sample.outputDuration.seconds }
+        }
+        #expect(reader.status == .completed)
+        #expect(isApproximately(shown, 590))
+    }
+
     /// The frames don't start at multiples of 1/600 s.
     @Test(arguments: [CMTimeScale(48), 90, 144], [AVFileType.mov, .mp4])
     func manyCutsStayExact(fps: CMTimeScale, type: AVFileType) async throws {

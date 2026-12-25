@@ -169,8 +169,13 @@ enum Exporter {
             guard let target = composition.addMutableTrack(withMediaType: track.mediaType,
                                                            preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw ExportError.failed }
+            switch track.mediaType {
+            case .video: target.naturalTimeScale = timescale
             // Sound has a fine one of its own, and timecode counts frames in its own.
-            if ![.audio, .timecode].contains(track.mediaType) { target.naturalTimeScale = timescale }
+            case .audio, .timecode: break
+            // Files store how long a text is shown in 32 bits. With a finer scale, the export of a long one fails.
+            default: target.naturalTimeScale = min(timescale, 90_000)
+            }
             target.preferredTransform = transform
             target.preferredVolume = volume
             target.isEnabled = isEnabled
