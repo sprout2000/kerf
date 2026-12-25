@@ -156,7 +156,7 @@ enum Exporter {
 
         // The exported file rounds the cuts of a track to its time scale. The default, often 600, doesn't fit
         // the frames of a video with 144 fps, for example. With many cuts, the rounding adds up, and subtitles
-        // would drift away from the video if only one of them was rounded.
+        // would drift away from the video. So they use the same scale, up to a limit.
         let videoScale = try await tracks.first { $0.mediaType == .video }?.load(.naturalTimeScale)
         let timescale = FrameStepper.timescale(for: videoScale ?? 0)
 
@@ -169,8 +169,13 @@ enum Exporter {
             guard let target = composition.addMutableTrack(withMediaType: track.mediaType,
                                                            preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw ExportError.failed }
+            switch track.mediaType {
+            case .video: target.naturalTimeScale = timescale
             // Sound has a fine one of its own, and timecode counts frames in its own.
-            if ![.audio, .timecode].contains(track.mediaType) { target.naturalTimeScale = timescale }
+            case .audio, .timecode: break
+            // Files store how long a text is shown in 32 bits. With a finer scale, the export of a long one fails.
+            default: target.naturalTimeScale = min(timescale, 90_000)
+            }
             target.preferredTransform = transform
             target.preferredVolume = volume
             target.isEnabled = isEnabled
