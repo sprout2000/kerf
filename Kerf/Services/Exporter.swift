@@ -39,6 +39,8 @@ enum ExportError: LocalizedError {
     case failed
     case nothingToExport
     case folderNotFound(String)
+    /// Frames or sound to be exported are missing from the file.
+    case incompleteVideo
 
     var errorDescription: String? {
         switch self {
@@ -53,6 +55,8 @@ enum ExportError: LocalizedError {
             return String(localized: "There are no enabled segments to export.")
         case .folderNotFound(let name):
             return String(localized: "The folder “\(name)” can't be found. It may have been moved or renamed. Choose where to save again.")
+        case .incompleteVideo:
+            return String(localized: "Part of this video is missing from its file, so it can't be exported. The file may be damaged, or its download may have stopped early. Segments that leave out the missing part can still be exported.")
         }
     }
 }
@@ -338,6 +342,8 @@ enum Exporter {
         guard session.status != .completed else { return }
         // A session cancelled around its start may end as `.failed`, not `.cancelled`.
         if session.status == .cancelled || Task.isCancelled { throw CancellationError() }
+        // The system's message is about an invalid “sample cursor”.
+        if (session.error as? AVError)?.code == .invalidSampleCursor { throw ExportError.incompleteVideo }
         // `supportedFileTypes` doesn't depend on the streams, so they may still not fit. Only
         // asked after a failure, so that a wrong answer can't block an export that works, and
         // only for the matching error, so that others, such as a full disk, are still shown.
