@@ -299,18 +299,18 @@ final class KeyframeScannerTests {
         await expectExportToFail(of: video, in: part)
     }
 
-    /// The timecode and the chapters are exported, too.
+    /// MP4 files don't have the timecode and the chapters anyway.
     @Test(arguments: [1, 2])
-    func otherMissingTracksAreNoticedAlone(track: Int) async throws {
+    func aVideoIsNotCalledIncompleteForWhatExportsCanLeaveOut(track: Int) async throws {
         let original = try await TestVideo.make(seconds: 4, withTimecode: true, withChapters: true)
         defer { try? FileManager.default.removeItem(at: original) }
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
-        #expect(try await scan(video).count >= 8)
+        let keyframes = try await scan(video)
         try TestVideo.moveFramesPastTheEnd(of: video, track: track) { _ in 0 }
-        let missing = try await missingRanges(of: video)
-        #expect(missing.count == 1)
-        let part = try #require(missing.first)
-        await expectExportToFail(of: video, in: part)
+        await expectExportToFail(of: video, in: range(1, 2))
+        #expect(try await scan(video) == keyframes)
+        try await Exporter.export(asset: AVURLAsset(url: video), timeRange: range(1, 2),
+                                  to: folder.appendingPathComponent("part.mp4"), fileType: .mp4) { _ in }
     }
 
     /// Compressed sound needs what comes right before it, too.

@@ -4,12 +4,12 @@ import AVFoundation
 /// by reading the compressed samples without decoding them.
 ///
 /// Finds none if an edit list hides them all, as in a short precise cut. Fails if there are none
-/// at all, or if the file ends before some of its data, as after a download that stopped early.
+/// at all, or if the file ends before some of its frames or sound, as after a download that stopped early.
 ///
 /// Times are on the asset's timeline, with edit lists applied, and are kept as `CMTime`:
 /// rounding one to just before its keyframe would pull the previous GOP into an export.
 enum KeyframeScanner {
-    /// The file ends before some of its frames, sound or other data.
+    /// The file ends before some of its frames or sound.
     struct IncompleteVideo: Error {
         /// The parts that can't be exported, as frames, sound or other data are missing, in order, on
         /// the asset's timeline.
@@ -24,17 +24,23 @@ enum KeyframeScanner {
         // These are exported too, and may be incomplete even if all frames are there.
         async let missingInOthers = missingParts(of: asset, except: track)
         let found = try await scan(asset: asset, track: track, edits: edits)
-        let missing = found.missing + (await missingInOthers)
+        let others = await missingInOthers
         try Task.checkCancellation()
-        guard missing.isEmpty else { throw IncompleteVideo(missing: merged(missing), keyframes: found.keyframes) }
-        return found.keyframes
+        // Timecode and chapters are left out of some exports, such as to MP4. If only those are missing,
+        // everything can still be exported that way.
+        guard !found.missing.isEmpty || others.contains(where: { ![.timecode, .text].contains($0.type) }) else {
+            return found.keyframes
+        }
+        throw IncompleteVideo(missing: merged(found.missing + others.flatMap(\.parts)), keyframes: found.keyframes)
     }
 
-    /// What the file ends before in the other tracks, as far as they can be read.
-    private static func missingParts(of asset: AVAsset, except track: AVAssetTrack) async -> [CMTimeRange] {
-        var missing: [CMTimeRange] = []
+    /// What the file ends before in each of the other tracks that miss something, as far as they can be read.
+    private static func missingParts(of asset: AVAsset, except track: AVAssetTrack)
+        async -> [(type: AVMediaType, parts: [CMTimeRange])] {
+        var missing: [(type: AVMediaType, parts: [CMTimeRange])] = []
         for other in (try? await asset.load(.tracks)) ?? [] where other.trackID != track.trackID {
-            missing += (try? await missingParts(of: other)) ?? []
+            guard let parts = try? await missingParts(of: other), !parts.isEmpty else { continue }
+            missing.append((other.mediaType, parts))
         }
         return missing
     }
@@ -139,13 +145,13 @@ enum KeyframeScanner {
     private static func missingParts(of track: AVAssetTrack) async throws -> [CMTimeRange] {
         let edits = try await edits(of: track)
         return try await BlockingIO.run { isCancelled in
+            guard let sample = track.makeSampleCursorAtLastSampleInDecodeOrder(),
+                  // Some formats don't tell; see `isMissing`. Going through all samples would take seconds.
+                  sample.currentChunkStorageRange.offset >= 0 else { return [] }
             if track.mediaType == .video {
                 let frames = try missingFrames(of: track, after: .negativeInfinity, isCancelled: isCancelled)
                 return shown(frames.missing, edits: edits)
             }
-            guard let sample = track.makeSampleCursorAtLastSampleInDecodeOrder(),
-                  // Some formats don't tell; see `isMissing`. Going through all samples would take seconds.
-                  sample.currentChunkStorageRange.offset >= 0 else { return [] }
             let storage = sample.currentChunkStorageURL
             guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return [] }
             let fileSize = try size(of: url)
