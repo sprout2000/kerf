@@ -202,6 +202,9 @@ enum Exporter {
     /// the same, but the export may also write a later frame that the still one builds on. It can end up
     /// where the next piece shows a still frame. None of these always avoids that; see `exportMerged`.
     enum CutPlacement {
+        /// The order to try them in.
+        static let all: [CutPlacement] = [.frameEnd, .joined, .unchanged]
+
         /// Joins the pieces, and moves those that lie within a frame up to its end.
         case frameEnd
         /// Only joins the pieces.
@@ -328,10 +331,10 @@ enum Exporter {
     /// In seconds.
     private static let longestIgnoredGap = 0.1
 
-    /// Whether the video in an exported composition of `source` shows a later frame while the source
-    /// still shows the one before; see `CutPlacement`.
-    static func showsFrameTooEarly(in output: AVAsset, composition: AVComposition,
-                                   source: AVAsset) async throws -> Bool {
+    /// Where the video in an exported composition of `source` first shows a later frame while the source
+    /// still shows the one before; see `CutPlacement`. Nil if it doesn't.
+    static func earlyFrame(in output: AVAsset, composition: AVComposition,
+                           source: AVAsset) async throws -> CMTime? {
         for track in try await videoTracks(of: output, composition: composition, source: source) {
             let exported = try await FrameStepper.Source(track.exported, duration: output.load(.duration))
             let original = try await FrameStepper.Source(track.original, duration: source.load(.duration))
@@ -341,17 +344,17 @@ enum Exporter {
             if starts.count == segments.count {
                 for i in segments.indices { segments[i].target.start = starts[i] }
             }
-            let isTooEarly = try await BlockingIO.run { [segments] isCancelled in
-                showsFrameTooEarly(in: exported.frames(), segments: segments, of: original.frames(),
-                                   isCancelled: isCancelled)
+            let time = try await BlockingIO.run { [segments] isCancelled in
+                earlyFrame(in: exported.frames(), segments: segments, of: original.frames(),
+                           isCancelled: isCancelled)
             }
-            if isTooEarly { return true }
+            if let time { return time }
         }
-        return false
+        return nil
     }
 
-    private static func showsFrameTooEarly(in exported: FrameStepper, segments: [CMTimeMapping],
-                                           of source: FrameStepper, isCancelled: () -> Bool) -> Bool {
+    private static func earlyFrame(in exported: FrameStepper, segments: [CMTimeMapping],
+                                   of source: FrameStepper, isCancelled: () -> Bool) -> CMTime? {
         // Leaves room for rounding, and for frames that are too short to notice.
         let margin = CMTime(value: 20, timescale: 1000)
         // Until when a frame written for an earlier segment may appear. It keeps its distance from the end
@@ -364,17 +367,28 @@ enum Exporter {
                 let next = min(source.time(from: time, by: 1), segment.source.end)
                 guard next > time else { break }
                 if (next - time).seconds > longestIgnoredGap {
+                    func isEarly(at time: CMTime) -> Bool {
+                        guard let age = source.age(ofFrameAt: time),
+                              let exportedAge = exported.age(ofFrameAt: time + offset) else { return false }
+                        return exportedAge < age - margin
+                    }
                     // Another frame may have come at any time until then, or even before the segment.
-                    let shown = next - margin
-                    if let age = source.age(ofFrameAt: shown),
-                       let exportedAge = exported.age(ofFrameAt: shown + offset),
-                       exportedAge < age - margin { return true }
+                    if isEarly(at: next - margin) {
+                        return isEarly(at: time + margin) ? time + offset
+                            : exported.time(from: time + offset + margin, by: 1)
+                    }
                 }
                 time = next
             }
             limit = max(limit, source.time(from: segment.source.end, by: 8) + offset)
         }
-        return false
+        return nil
+    }
+
+    struct MergedExport {
+        var url: URL
+        /// Where a later frame may appear too early, if that couldn't be avoided.
+        var earlyFrame: CMTime?
     }
 
     /// Exports the given ranges back to back as one file; see `export`.
@@ -384,11 +398,13 @@ enum Exporter {
                              ranges: [CMTimeRange],
                              to url: URL,
                              fileType: AVFileType,
+                             placements: [CutPlacement] = CutPlacement.all,
                              makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
-                             progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
-        // In this order, but without those that change nothing.
+                             progress: @escaping @Sendable (Double) -> Void) async throws -> MergedExport {
+        let hasCuts = hasGapsOrOverlaps(ranges)
+        // Without those that change nothing.
         var compositions: [AVMutableComposition] = []
-        for placement in hasGapsOrOverlaps(ranges) ? [CutPlacement.frameEnd, .joined, .unchanged] : [.unchanged] {
+        for placement in hasCuts ? placements : [.unchanged] {
             let composition = try await makeComposition(asset: asset, copy: copy, ranges: ranges, placement: placement)
             if !compositions.contains(where: { videoRanges(of: $0) == videoRanges(of: composition) }) {
                 compositions.append(composition)
@@ -398,19 +414,24 @@ enum Exporter {
             let isLast = i == compositions.count - 1
             // The video matters more than these, so it's exported even if they can't be read.
             let details = (try? await trackDetails(of: asset, in: composition, for: fileType)) ?? [:]
+            var early: CMTime?
             do {
                 // A composition has no metadata of its own.
-                return try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
-                                        to: url, fileType: fileType, makeWorkFolder: makeWorkFolder,
-                                        progress: progress) { file in
+                let saved = try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
+                                             to: url, fileType: fileType, makeWorkFolder: makeWorkFolder,
+                                             progress: progress) { file in
                     let output = AVURLAsset(url: file)
                     try await checkForGaps(in: output, composition: composition, source: asset)
-                    // The last one is kept: a frame that comes too early is better than no video.
-                    if !isLast, try await showsFrameTooEarly(in: output, composition: composition, source: asset) {
-                        throw FrameTooEarly()
+                    if hasCuts {
+                        // The file is fine otherwise, so it's kept if this can't be found out.
+                        early = try? await earlyFrame(in: output, composition: composition, source: asset)
+                        try Task.checkCancellation()
                     }
+                    // The last one is kept: a frame that comes too early is better than no video.
+                    if early != nil, !isLast { throw FrameTooEarly() }
                     try await add(details, to: file, fileType: fileType)
                 }
+                return MergedExport(url: saved, earlyFrame: early)
             } catch is FrameTooEarly {
                 continue
             } catch is UnexpectedGap {

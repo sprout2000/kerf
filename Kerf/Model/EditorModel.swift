@@ -21,12 +21,30 @@ enum EditorError: LocalizedError {
 /// How an export ended, with the files it saved.
 enum ExportResult {
     case finished([URL])
+    /// A later frame may appear too early in the merged file, at a time in seconds.
+    case finishedWithEarlyFrame(URL, at: Double)
     /// Cancelled after saving some of the segments.
     case cancelled([URL], segmentCount: Int)
 
     var files: [URL] {
         switch self {
         case .finished(let files), .cancelled(let files, _): files
+        case .finishedWithEarlyFrame(let file, _): [file]
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .cancelled(let files, let segmentCount):
+            return String(localized: "Segments exported before you cancelled: \(files.count) of \(segmentCount)")
+        case .finishedWithEarlyFrame(let file, let seconds):
+            let (name, time) = (file.lastPathComponent, TimeFormat.string(seconds))
+            return String(localized: "“\(name)” was saved, but a later picture may appear too early around \(time). If it does, export it again with “Separate file for each segment”.",
+                          comment: "After merging segments: a file name and a time such as 00:01:02.345.")
+        case .finished(let files) where files.count == 1:
+            return files[0].lastPathComponent
+        case .finished(let files):
+            return String(localized: "\(files.count) files were created.")
         }
     }
 }
@@ -167,6 +185,8 @@ final class EditorModel: ObservableObject {
     /// Tests replace these for the same reason.
     var makeWorkFolder: (URL) throws -> URL = WorkFolders().make(for:)
     var writeSnapshot: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+    /// Tests replace it to get a merged file with a frame that appears too early.
+    var cutPlacements = Exporter.CutPlacement.all
 
     // MARK: UI state
     @Published var isExportSheetPresented = false
@@ -1152,6 +1172,7 @@ final class EditorModel: ObservableObject {
                 isCancellingExport = false
             }
             var outputs: [URL] = []
+            var earlyFrame: CMTime?
             var failures = ExportFailures()
             var isCancelled = false
             do {
@@ -1181,14 +1202,16 @@ final class EditorModel: ObservableObject {
                         ? String(localized: "Exporting…")
                         : String(localized: "Merging \(selected.count) segments…")
                     let output = try await uniqueURL(suffix: "-cut")
-                    let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder, assetCopy] in
+                    let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder, assetCopy, cutPlacements] in
                         try await Exporter.exportMerged(asset: asset, copy: assetCopy, ranges: ranges,
                                                         to: output, fileType: fileType,
+                                                        placements: cutPlacements,
                                                         makeWorkFolder: makeWorkFolder) { p in
                             Task { @MainActor in self.exportProgress = p }
                         }
                     }
-                    outputs.append(saved)
+                    outputs.append(saved.url)
+                    earlyFrame = saved.earlyFrame
                     settledSegments += selected
                 }
             } catch where error is CancellationError || Task.isCancelled {
@@ -1202,7 +1225,11 @@ final class EditorModel: ObservableObject {
                 reportError(failures.message(exported: outputs.count, of: ranges.count, isCancelled: isCancelled),
                             savedFiles: outputs)
             } else if !isCancelled {
-                exportResult = .finished(outputs)
+                exportResult = if let earlyFrame {
+                    .finishedWithEarlyFrame(outputs[0], at: earlyFrame.seconds)
+                } else {
+                    .finished(outputs)
+                }
             } else if !outputs.isEmpty {
                 exportResult = .cancelled(outputs, segmentCount: ranges.count)
             }
