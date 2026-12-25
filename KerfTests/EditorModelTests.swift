@@ -2135,11 +2135,48 @@ final class EditorModelTests {
         #expect(model.url == source)
 
         try await wait(for: "export") { !model.isExporting }
-        guard case .finished(let files) = model.exportResult else {
+        guard case .finished(let files, earlyFrame: nil) = model.exportResult else {
             Issue.record("Not reported as finished: \(String(describing: model.exportResult))")
             return
         }
         #expect(files.count == 1)
+    }
+
+    /// Which of the videos show a frame too early is up to the encoder.
+    @Test func aFrameThatMayAppearTooEarlyIsMentioned() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var mentioned = 0
+        for count in Int64(17)...20 {
+            let times = (0..<count).map { $0 * 20 } + (0..<20).map { (count + 119 + $0) * 20 }
+            let still = try await TestVideo.make(seconds: 5.3, frameTimes: times, codec: .hevc)
+            defer { try? FileManager.default.removeItem(at: still) }
+            try #require(await model.load(still))
+            for time in [1.25, 2.45] {
+                model.seek(to: time)
+                model.splitSelectedSegment()
+            }
+            try #require(model.segments.count == 3)
+            model.moveEdge(of: model.segments[1].id, start: 1.4)
+            model.moveEdge(of: model.segments[2].id, start: 2.5)
+            model.cutPlacements = [.unchanged]
+            model.exportResult = nil
+            startExport(of: model, to: folder)
+            try await wait(for: "export") { !model.isExporting }
+            guard case .finished(let files, let earlyFrame) = model.exportResult else {
+                Issue.record("Not reported as finished: \(String(describing: model.exportResult))")
+                return
+            }
+            let name = try #require(files.first).lastPathComponent
+            let message = try #require(model.exportResult).message
+            if let earlyFrame {
+                mentioned += 1
+                #expect(message.contains(name) && message.contains(TimeFormat.string(earlyFrame)))
+            } else {
+                #expect(message == name)
+            }
+        }
+        #expect(mentioned > 0)
     }
 
     @Test func stoppingAnExportWaitsForItsCleanUp() async throws {

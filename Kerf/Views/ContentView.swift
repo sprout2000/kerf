@@ -60,14 +60,7 @@ struct ContentView: View {
             Button("Show in Finder") { model.reveal(result.files) }
             Button("OK", role: .cancel) {}
         } message: { result in
-            switch result {
-            case .cancelled(let files, let segmentCount):
-                Text("Segments exported before you cancelled: \(files.count) of \(segmentCount)")
-            case .finished(let files) where files.count == 1:
-                Text(files[0].lastPathComponent)
-            case .finished(let files):
-                Text("\(files.count) files were created.")
-            }
+            Text(result.message)
         }
     }
 
