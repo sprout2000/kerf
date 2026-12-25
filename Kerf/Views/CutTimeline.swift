@@ -200,7 +200,7 @@ struct CutTimeline: View {
                     let spanWidth = max(Self.minimumClickWidth, span.endX - span.startX)
                     Button { model.selectSegment(segment.id, seek: true) } label: {
                         Rectangle()
-                            .frame(width: spanWidth, height: size.height - Self.bandTop)
+                            .frame(width: spanWidth, height: size.height - Self.bandTop - 4)
                     }
                     .buttonStyle(.plain)
                     .offset(x: (span.startX + span.endX - spanWidth) / 2, y: Self.bandTop)

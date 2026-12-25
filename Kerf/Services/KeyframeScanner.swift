@@ -11,7 +11,8 @@ import AVFoundation
 enum KeyframeScanner {
     /// The file ends before some of its frames.
     struct IncompleteVideo: Error {
-        /// The parts whose frames or sound are missing, in order, on the asset's timeline.
+        /// The parts that can't be exported, as frames, sound or other data are missing, in order, on
+        /// the asset's timeline.
         let missing: [CMTimeRange]
     }
 
@@ -21,10 +22,11 @@ enum KeyframeScanner {
         do {
             return try await scan(asset: asset, track: track, edits: edits)
         } catch let error as IncompleteVideo {
-            // Only the frames tell whether the video is incomplete, but its sound may end earlier.
+            // Only the frames tell whether the video is incomplete, but the other tracks, which are
+            // exported too, may end earlier.
             var missing = error.missing
-            for track in (try? await asset.loadTracks(withMediaType: .audio)) ?? [] {
-                missing += (try? await missingSound(of: track)) ?? []
+            for other in (try? await asset.load(.tracks)) ?? [] where other.trackID != track.trackID {
+                missing += (try? await missingParts(of: other)) ?? []
             }
             try Task.checkCancellation()
             throw IncompleteVideo(missing: merged(missing))
@@ -84,7 +86,8 @@ enum KeyframeScanner {
         try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping)
     }
 
-    /// Whether `lastRead` is known to be the last frame, and which parts after it the file ends before.
+    /// Whether `lastRead` is known to be the last frame, and which parts after it need frames that the
+    /// file ends before. Those go on until the next keyframe, as the frames up to it build on them.
     /// There may be none: the reader may also have stopped because the file couldn't be read for a
     /// moment, or at all, as when its disk was disconnected.
     private static func missingFrames(of track: AVAssetTrack, after lastRead: CMTime,
@@ -96,21 +99,35 @@ enum KeyframeScanner {
         guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return (false, []) }
         let fileSize = try size(of: url)
         var missing: [CMTimeRange] = []
-        // Usually these are the last ones, but frames can be stored in another order.
+        // The frames that are there, back from the next keyframe, or from the end.
+        var dependent: CMTimeRange?
+        // Usually the missing ones are the last ones, but frames can be stored in another order.
         repeat {
             if isCancelled() { throw CancellationError() }
+            let shown = CMTimeRange(start: frame.presentationTimeStamp, duration: frame.currentSampleDuration)
             if frame.currentChunkStorageURL == storage, isMissing(frame.currentSampleStorageRange, fileSize: fileSize) {
-                add(CMTimeRange(start: frame.presentationTimeStamp, duration: frame.currentSampleDuration),
-                    to: &missing)
+                add(dependent?.union(shown) ?? shown, to: &missing)
+                dependent = nil
+            } else if frame.currentSampleSyncInfo.sampleIsFullSync.boolValue {
+                // Only frames shown before the keyframe can build on those before it.
+                dependent = dependent.flatMap {
+                    $0.start < shown.start ? CMTimeRange(start: $0.start, end: shown.start) : nil
+                }
+            } else {
+                dependent = dependent?.union(shown) ?? shown
             }
         } while frame.decodeTimeStamp > lastRead && frame.stepInDecodeOrder(byCount: -1) == -1
         return (lastRead == end, missing)
     }
 
-    /// The parts of a sound track that the file ends before, on the asset's timeline.
-    private static func missingSound(of track: AVAssetTrack) async throws -> [CMTimeRange] {
+    /// The parts of a track that the file ends before, on the asset's timeline.
+    private static func missingParts(of track: AVAssetTrack) async throws -> [CMTimeRange] {
         let edits = try await edits(of: track)
         return try await BlockingIO.run { isCancelled in
+            if track.mediaType == .video {
+                let frames = try missingFrames(of: track, after: .negativeInfinity, isCancelled: isCancelled)
+                return shown(frames.missing, edits: edits)
+            }
             guard let sample = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return [] }
             let storage = sample.currentChunkStorageURL
             guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return [] }
@@ -154,8 +171,14 @@ enum KeyframeScanner {
 
     /// Where the edits show these parts of a track.
     static func shown(_ ranges: [CMTimeRange], edits: [CMTimeMapping]) -> [CMTimeRange] {
-        merged(ranges).flatMap { range in
+        // If frames are stored in another order than they're shown in, single ones between missing ones
+        // may be there, but are of no use.
+        merged(ranges, across: CMTime(value: 1, timescale: 2)).flatMap { range in
             edits.compactMap { edit in
+                // A single frame that stays on screen.
+                if edit.source.duration == .zero {
+                    return range.containsTime(edit.source.start) ? edit.target : nil
+                }
                 let part = range.intersection(edit.source)
                 guard !part.isEmpty else { return nil }
                 func time(_ time: CMTime) -> CMTime {
@@ -166,11 +189,10 @@ enum KeyframeScanner {
         }
     }
 
-    /// Joins ranges that overlap, touch or almost do. If frames are stored in another order than
-    /// they're shown in, single ones between missing ones may be there, but are of no use.
-    static func merged(_ ranges: [CMTimeRange]) -> [CMTimeRange] {
-        let gap = CMTime(value: 1, timescale: 2)
-        return ranges.sorted { $0.start < $1.start }.reduce(into: []) { merged, range in
+    /// Joins ranges that overlap, or are at most `gap` apart: by default, only by rounding.
+    static func merged(_ ranges: [CMTimeRange],
+                       across gap: CMTime = CMTime(value: 1, timescale: 1000)) -> [CMTimeRange] {
+        ranges.sorted { $0.start < $1.start }.reduce(into: []) { merged, range in
             if let last = merged.last, range.start <= last.end + gap {
                 merged[merged.count - 1] = CMTimeRange(start: last.start, end: max(last.end, range.end))
             } else {
