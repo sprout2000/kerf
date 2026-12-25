@@ -214,6 +214,51 @@ final class ExporterExportTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), merged ? 0.6 : 0.3, tolerance: 0.05))
     }
 
+    /// MP4 files leave these out, so there's a way to export the video.
+    @Test(arguments: [(track: 1, type: AVFileType.mov), (2, .mov), (2, .m4v)], [false, true])
+    func missingTimecodeOrChaptersSuggestMP4(missing: (track: Int, type: AVFileType), merged: Bool) async throws {
+        let original = try await TestVideo.make(seconds: 4, withTimecode: true, withChapters: true)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: missing.track) { _ in 0 }
+        try TestVideo.moveFramesPastTheEnd(of: video) { $0 - 1 }
+        let asset = AVURLAsset(url: video)
+        func export(_ start: Double, _ end: Double, _ type: AVFileType) async throws {
+            let output = folder.appendingPathComponent("output-\(start)")
+            // Without a gap, which would leave out the timecode.
+            let middle = (start + end) / 2
+            _ = merged
+                ? try await Exporter.exportMerged(asset: asset, ranges: [range(start, middle), range(middle, end)],
+                                                  to: output, fileType: type) { _ in }
+                : try await Exporter.export(asset: asset, timeRange: range(start, end),
+                                            to: output, fileType: type) { _ in }
+        }
+
+        do {
+            try await export(0.5, 1, missing.type)
+            Issue.record("Exported without the timecode or chapters")
+        } catch ExportError.incompleteTimecodeOrChapters {}
+        try await export(0.5, 1, .mp4)
+
+        // Frames are missing there, too.
+        do {
+            try await export(3, 4, missing.type)
+            Issue.record("Exported without all frames")
+        } catch ExportError.incompleteVideo {}
+    }
+
+    /// Then MP4 wouldn't work either.
+    @Test func missingTimecodeDoesNotSuggestMP4ForProRes() async throws {
+        let original = try await TestVideo.make(seconds: 1, withTimecode: true, codec: .proRes422)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
+        do {
+            try await export(AVURLAsset(url: video), range(0.5, 0.8), merged: false, to: "prores.mov")
+            Issue.record("Exported without the timecode")
+        } catch ExportError.incompleteVideo {}
+    }
+
     /// The system gives the same error as for missing frames.
     @Test(arguments: [false, true])
     func aDisconnectedDiskIsNotCalledAnIncompleteVideo(merged: Bool) async throws {
