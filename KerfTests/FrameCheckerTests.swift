@@ -27,6 +27,8 @@ struct FrameCheckerTests {
     @Test func lengthsThatDoNotFitAreDamage() {
         #expect(isDamaged(Array(unit(picture).dropLast())))
         #expect(isDamaged(unit(picture) + [0x55, 0x55, 0x55, 0x55, 0x55]))
+        #expect(isDamaged(unit(picture) + [0x55]), "Too short for another length")
+        #expect(!isDamaged(unit(picture) + [0]))
         #expect(isDamaged(unit(picture, header: 0x81)), "This bit is never set")
     }
 
@@ -35,6 +37,14 @@ struct FrameCheckerTests {
         let header: UInt8 = isHEVC ? 2 : 1
         #expect(isDamaged(zeros), "Only zeros")
         #expect(isDamaged(unit(picture + zeros + picture, header: header), isHEVC: isHEVC))
+    }
+
+    /// Only the length is left, so the type is lost too.
+    @Test(arguments: [false, true])
+    func gapsFromTheStartOfAUnitAreDamage(isHEVC: Bool) {
+        let gap = [UInt8](repeating: 0, count: 100)
+        #expect(isDamaged(unit(gap, header: 0), isHEVC: isHEVC))
+        #expect(isDamaged(unit(gap + picture, header: 0), isHEVC: isHEVC))
     }
 
     @Test func gapsThatGoOnToTheEndAreDamage() {
