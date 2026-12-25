@@ -1381,7 +1381,27 @@ final class EditorModelTests {
         #expect(!model.areKeyframesUnavailable, "Still scanning")
         try await waitForKeyframes()
         #expect(model.areKeyframesUnavailable)
+        #expect(!model.isVideoIncomplete)
         #expect(model.errorMessage == nil)
+    }
+
+    @Test func missingFramesAreNoticedOnOpening() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), in: folder)
+        await model.load(video)
+        try await waitForKeyframes()
+        #expect(!model.isVideoIncomplete)
+
+        try TestVideo.keepFrames(0.6, of: video)
+        await model.load(video)
+        try await waitForKeyframes()
+        #expect(model.isVideoIncomplete)
+        #expect(model.areKeyframesUnavailable)
+        #expect(model.canExport, "The rest can still be exported")
+
+        await model.load(source)
+        #expect(!model.isVideoIncomplete)
     }
 
     /// Opens a precise cut of the video, which hides the frames before its start.
