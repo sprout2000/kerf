@@ -1542,16 +1542,20 @@ final class EditorModelTests {
         try await waitForKeyframes()
         model.seek(to: 1)
         model.splitSelectedSegment()
+        model.isExportSheetPresented = true
 
         try await BlockingIO.runToEnd { try hdiutil("detach", volume.path, "-force") }
         try await wait(for: "the message") { model.errorMessage != nil }
         // Long enough for the player to report its time.
         try await Task.sleep(for: .milliseconds(200))
         #expect(model.hasVideo)
+        #expect(!model.isExportSheetPresented)
         #expect(model.currentTime == 1)
         #expect(model.playerTime.seconds == 1)
         #expect(model.segments.count == 2)
-        for action in [model.togglePlay, model.presentExportSheet, model.saveSnapshot] {
+        let actions: [() -> Void] = [model.togglePlay, model.presentExportSheet, model.saveSnapshot,
+                                     { [model] in model.stepFrame(1) }]
+        for action in actions {
             model.dismissError()
             action()
             #expect(model.errorMessage?.contains("holiday.mov") == true)

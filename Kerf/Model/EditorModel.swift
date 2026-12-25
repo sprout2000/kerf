@@ -192,11 +192,11 @@ final class EditorModel: ObservableObject {
     /// A frame may stay on screen for seconds, as in screen recordings, so an average frame
     /// is enough too. The rest of a frame isn't, if `start` is in the middle of one.
     private func earliestEnd(from start: Double) -> Double {
-        guard let frameStepper else { return start }
+        guard let frameStepper else { return start + 1 / frameRate }
         return start + min(frameStepper.frameDuration(at: mediaTime(start)).seconds, 1 / frameRate)
     }
     private func latestStart(to end: Double) -> Double {
-        guard let frameStepper else { return end }
+        guard let frameStepper else { return end - 1 / frameRate }
         return max(frameStepper.time(from: mediaTime(end), by: -1).seconds, end - 1 / frameRate)
     }
     private func isLongEnough(from start: Double, to end: Double) -> Bool {
@@ -499,7 +499,11 @@ final class EditorModel: ObservableObject {
     /// Lets go of everything that uses the file, which can't be read anymore even once its disk is
     /// back. The system refuses to open the file again before that. The segments and the time stay.
     private func releaseVideo() {
+        // Its options can't be used anymore.
+        isExportSheetPresented = false
         playhead.time = pauseAtPlayhead()
+        // First, as `mediaTime` would look for the frame in the file.
+        frameStepper = nil
         // Without a video the player would report its start. This seek waits until one is opened.
         pendingSeek = (UUID(), mediaTime(currentTime))
         keyframeTask?.cancel()
@@ -507,9 +511,14 @@ final class EditorModel: ObservableObject {
         if isScanningKeyframes { keyframeScan = .failed }
         itemObservation = nil
         failureObservation = nil
-        frameStepper = nil
         asset = nil
         player.replaceCurrentItem(with: nil)
+    }
+
+    /// Says so if there is none because its disk was disconnected.
+    private func readableAsset() -> AVURLAsset? {
+        if asset == nil, let url { reportUnplayable(url) }
+        return asset
     }
 
     private func playbackFailed(of item: AVPlayerItem?) {
@@ -526,9 +535,9 @@ final class EditorModel: ObservableObject {
     }
 
     func togglePlay() {
-        guard hasVideo else { return }
-        if let url, asset == nil || player.currentItem?.status == .failed {
-            reportUnplayable(url)
+        guard readableAsset() != nil else { return }
+        if player.currentItem?.status == .failed {
+            playbackFailed(of: player.currentItem)
         } else if player.timeControlStatus == .paused {
             // Interrupts a running seek, so playback never starts from an older position.
             if currentTime >= duration - 0.01 {
@@ -632,10 +641,7 @@ final class EditorModel: ObservableObject {
     }
 
     func stepFrame(_ count: Int) {
-        guard let frameStepper else {
-            if hasVideo { beep() }
-            return
-        }
+        guard readableAsset() != nil, let frameStepper else { return }
         let start = pauseAtPlayhead()
         // Seeks to the exact time: edit lists can shift frames off the grid of `mediaTime`.
         let time = frameStepper.time(from: mediaTime(start), by: count)
@@ -829,8 +835,7 @@ final class EditorModel: ObservableObject {
     // MARK: - Snapshot
 
     func saveSnapshot() {
-        guard canSaveSnapshot, let url else { return }
-        guard let asset else { reportUnplayable(url); return }
+        guard canSaveSnapshot, let asset = readableAsset(), let url else { return }
         player.pause()
         let time = snapshotTime
         let panel = NSSavePanel()
@@ -976,20 +981,14 @@ final class EditorModel: ObservableObject {
         // Such as an alert. The options might never be shown, but everything would wait for them.
         // Between two errors, no alert is open for a moment.
         guard errors.isEmpty, !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { beep(); return }
-        if let url, asset == nil { reportUnplayable(url); return }
+        guard readableAsset() != nil else { return }
         // It couldn't be stopped behind the sheet.
         player.pause()
         isExportSheetPresented = true
     }
 
     func export(with options: ExportOptions) {
-        guard let url else { return }
-        guard let asset else {
-            // Its disk was disconnected while the options were open.
-            isExportSheetPresented = false
-            reportUnplayable(url)
-            return
-        }
+        guard let asset = readableAsset(), let url else { return }
         let selected = enabledSegments
         guard !selected.isEmpty else {
             reportError(ExportError.nothingToExport.localizedDescription)
