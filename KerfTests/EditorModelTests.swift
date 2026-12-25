@@ -1434,6 +1434,24 @@ final class EditorModelTests {
         #expect(model.missingRanges.isEmpty)
     }
 
+    @Test func missingSoundIsNoticedOnOpening() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let original = try await TestVideo.makeWithSound(seconds: 4, compressed: true, in: folder)
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), in: folder)
+        await model.load(video)
+        try await waitForKeyframes()
+        #expect(!model.isVideoIncomplete)
+        let keyframes = model.keyframes
+
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 / 2 }
+        await model.load(video)
+        try await waitForKeyframes()
+        #expect(model.isVideoIncomplete)
+        #expect(model.missingRanges.count == 1)
+        #expect(model.keyframes == keyframes)
+    }
+
     /// Opens a precise cut of the video, which hides the frames before its start.
     private func loadPreciseCut(_ timeRange: CMTimeRange) async throws {
         let folder = try TestVideo.makeTemporaryFolder()

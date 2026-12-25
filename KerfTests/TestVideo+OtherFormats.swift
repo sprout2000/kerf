@@ -4,7 +4,7 @@ import Testing
 
 /// Formats that AVAssetWriter can't make.
 extension TestVideo {
-    /// A complete AVI file. Its frames are JPEG images.
+    /// A complete AVI file with sound. Its frames are JPEG images.
     static func makeAVI(frames: Int, in folder: URL) throws -> URL {
         func bytes(_ values: [UInt32]) -> Data {
             var data = Data()
@@ -20,14 +20,19 @@ extension TestVideo {
             bitmapDataPlanes: nil, pixelsWide: 160, pixelsHigh: 120, bitsPerSample: 8, samplesPerPixel: 3,
             hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         let image = chunk("00dc", try #require(bitmap.representation(using: .jpeg, properties: [:])))
-        var images = Data("movi".utf8), index = Data()
+        // As much as each frame lasts, in samples of 16 bits.
+        let soundLength = 44_100 / 30
+        let sound = chunk("01wb", Data(count: soundLength * 2))
+        var content = Data("movi".utf8), index = Data()
         for _ in 0..<frames {
-            index += Data("00dc".utf8)
-            index += bytes([0x10, UInt32(images.count), UInt32(image.count - 8)])
-            images += image
+            for part in [image, sound] {
+                index += part.prefix(4)
+                index += bytes([0x10, UInt32(content.count), UInt32(part.count - 8)])
+                content += part
+            }
         }
         let count = UInt32(frames)
-        let header = bytes([33_333, 0, 0, 0x10, count, 0, 1, 0, 160, 120, 0, 0, 0, 0])
+        let header = bytes([33_333, 0, 0, 0x10, count, 0, 2, 0, 160, 120, 0, 0, 0, 0])
         // 30 frames per second.
         var stream = Data("vidsMJPG".utf8)
         stream += bytes([0, 0, 0, 1, 30, 0, count, 0, .max, 0, 0, 160 | 120 << 16])
@@ -35,23 +40,57 @@ extension TestVideo {
         format += Data("MJPG".utf8)
         format += bytes([160 * 120 * 3, 0, 0, 0, 0])
         let streamHeaders = chunk("LIST", Data("strl".utf8), chunk("strh", stream), chunk("strf", format))
-        let headers = chunk("LIST", Data("hdrl".utf8), chunk("avih", header), streamHeaders)
+        var soundStream = Data("auds".utf8)
+        soundStream += bytes([0, 0, 0, 0, 2, 88_200, 0, count * UInt32(soundLength), 0, .max, 2, 0, 0])
+        let soundFormat = bytes([1 | 1 << 16, 44_100, 88_200, 2 | 16 << 16])
+        let soundHeaders = chunk("LIST", Data("strl".utf8), chunk("strh", soundStream), chunk("strf", soundFormat))
+        let headers = chunk("LIST", Data("hdrl".utf8), chunk("avih", header), streamHeaders, soundHeaders)
         let url = folder.appendingPathComponent("complete.avi")
-        try chunk("RIFF", Data("AVI ".utf8), headers, chunk("LIST", images), chunk("idx1", index)).write(to: url)
+        try chunk("RIFF", Data("AVI ".utf8), headers, chunk("LIST", content), chunk("idx1", index)).write(to: url)
         return url
     }
 
-    /// Puts the H.264 frames of `video` into an MPEG transport stream, as TV recordings and camcorders do.
-    static func makeTransportStream(from video: URL, in folder: URL) async throws -> URL {
-        let asset = AVURLAsset(url: video)
-        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
-        let format = try #require(try await track.load(.formatDescriptions).first)
+    /// The compressed samples of the first track of this type.
+    private static func samples(of url: URL, _ type: AVMediaType) async throws -> [CMSampleBuffer] {
+        let asset = AVURLAsset(url: url)
+        let track = try #require(try await asset.loadTracks(withMediaType: type).first)
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
         reader.add(output)
         try #require(reader.startReading())
+        var samples: [CMSampleBuffer] = []
+        while let sample = output.copyNextSampleBuffer() {
+            if sample.numSamples > 0, sample.dataBuffer != nil { samples.append(sample) }
+        }
+        return samples
+    }
 
-        let videoID = 0x100, tableID = 0x1000
+    /// The packets of an AAC file, each with the header that it needs in a stream, and when they're heard.
+    private static func streamPackets(of sound: URL) async throws -> [(time: Double, data: Data)] {
+        var packets: [(time: Double, data: Data)] = []
+        for sample in try await samples(of: sound, .audio) {
+            var rest = try #require(sample.dataBuffer).dataBytes()[...]
+            for index in 0..<sample.numSamples {
+                let size = CMSampleBufferGetSampleSize(sample, at: index)
+                let length = size + 7
+                // Low complexity, 44.1 kHz, mono.
+                let header = Data([0xFF, 0xF1, 0x50, 0x40 | UInt8(length >> 11), UInt8(length >> 3 & 0xFF),
+                                   UInt8(length & 7) << 5 | 0x1F, 0xFC])
+                packets.append((Double(packets.count) * 1024 / 44_100, header + rest.prefix(size)))
+                rest = rest.dropFirst(size)
+            }
+        }
+        return packets
+    }
+
+    /// Puts the H.264 frames of `video` and the AAC packets of `sound` into an MPEG transport stream, as
+    /// TV recordings and camcorders do.
+    static func makeTransportStream(from video: URL, sound: URL, in folder: URL) async throws -> URL {
+        var packets = try await streamPackets(of: sound)[...]
+        let frames = try await samples(of: video, .video)
+        let format = try #require(frames.first?.formatDescription)
+
+        let videoID = 0x100, soundID = 0x101, tableID = 0x1000
         let startCode = Data([0, 0, 0, 1])
         var parameterSets = Data()
         for index in 0..<2 {
@@ -111,17 +150,17 @@ extension TestVideo {
                   UInt8(time >> 7 & 0xFF), UInt8(time & 0x7F) << 1 | 1])
         }
 
-        while let sample = output.copyNextSampleBuffer() {
-            guard sample.numSamples > 0, let buffer = sample.dataBuffer else { continue }
+        for sample in frames {
             let isSync = !(sample.sampleAttachments.first?[.notSync] as? Bool ?? false)
             if isSync {
                 addTable(0, [0, 1, 0xE0 | UInt8(tableID >> 8), UInt8(tableID & 0xFF)], id: 0)
                 addTable(2, [0xE0 | UInt8(videoID >> 8), UInt8(videoID & 0xFF), 0xF0, 0,
-                             0x1B, 0xE0 | UInt8(videoID >> 8), UInt8(videoID & 0xFF), 0xF0, 0], id: tableID)
+                             0x1B, 0xE0 | UInt8(videoID >> 8), UInt8(videoID & 0xFF), 0xF0, 0,
+                             0x0F, 0xE0 | UInt8(soundID >> 8), UInt8(soundID & 0xFF), 0xF0, 0], id: tableID)
             }
             var frame = startCode + Data([9, 0xF0]) + (isSync ? parameterSets : Data())
             // Each part starts with its length instead of a start code.
-            var rest = try buffer.dataBytes()[...]
+            var rest = try #require(sample.dataBuffer).dataBytes()[...]
             while rest.count > 4 {
                 let length = rest.prefix(4).reduce(0) { $0 << 8 | Int($1) }
                 frame += startCode + rest.dropFirst(4).prefix(length)
@@ -133,6 +172,12 @@ extension TestVideo {
             let decoded = Int64((decoding.seconds + 1) * 90_000)
             let header = Data([0, 0, 1, 0xE0, 0, 0, 0x80, 0xC0, 10]) + timestamp(3, shown) + timestamp(1, decoded)
             addPackets(header + frame, id: videoID, clock: decoded - 9_000)
+            while let packet = packets.first, packet.time <= decoding.seconds {
+                let length = packet.data.count + 8
+                let header = Data([0, 0, 1, 0xC0, UInt8(length >> 8), UInt8(length & 0xFF), 0x80, 0x80, 5])
+                addPackets(header + timestamp(2, Int64((packet.time + 1) * 90_000)) + packet.data, id: soundID)
+                packets.removeFirst()
+            }
         }
         let url = folder.appendingPathComponent("complete.ts")
         try stream.write(to: url)
