@@ -451,6 +451,38 @@ final class KeyframeScannerTests {
                                   to: folder.appendingPathComponent("part.mp4"), fileType: .mp4) { _ in }
     }
 
+    /// The timecode and the chapter cover the whole video, but frames are only missing at its end.
+    @Test(arguments: [1, 2])
+    func whatExportsCanLeaveOutDoesNotCountAsMissing(track: Int) async throws {
+        let original = try await TestVideo.make(seconds: 4, withTimecode: true, withChapters: true)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        try TestVideo.moveFramesPastTheEnd(of: video) { $0 - 1 }
+        let missing = try await missingRanges(of: video)
+        #expect(try #require(missing.first).start.seconds > 1, "\(missing)")
+
+        try TestVideo.moveFramesPastTheEnd(of: video, track: track) { _ in 0 }
+        #expect(try await missingRanges(of: video) == missing)
+    }
+
+    /// Only MP4 files leave out the timecode of a single segment, and they can't hold ProRes.
+    @Test func missingTimecodeCountsIfTheVideoDoesNotFitMP4() async throws {
+        let original = try await TestVideo.make(seconds: 2, withTimecode: true, codec: .proRes422)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        let keyframes = try await scan(video)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
+        await expectExportToFail(of: video, in: range(0.3, 0.6))
+        // Merging segments with gaps between them leaves it out, too, so the video isn't called incomplete.
+        #expect(try await scan(video) == keyframes)
+        try await Exporter.exportMerged(asset: AVURLAsset(url: video), ranges: [range(0, 0.3), range(0.6, 0.9)],
+                                        to: folder.appendingPathComponent("merged.mov"), fileType: .mov) { _ in }
+
+        try TestVideo.moveFramesPastTheEnd(of: video) { $0 - 1 }
+        let missing = try await missingRanges(of: video)
+        #expect(missing.count == 1 && missing.first?.start == .zero, "\(missing)")
+    }
+
     /// No export can leave these out.
     @Test func missingSubtitlesAreNoticed() async throws {
         let original = try await TestVideo.make(seconds: 2, withSubtitles: true)

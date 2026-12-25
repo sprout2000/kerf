@@ -380,6 +380,36 @@ final class ExporterExportTests {
         #expect(early > 0)
     }
 
+    /// Which videos the system makes these mistakes with is up to the encoder, so this only pretends to export.
+    @Test func anEarlyFrameIsAcceptedIfNothingElseWorks() async throws {
+        enum Outcome { case fine, early, gap }
+        func export(_ outcomes: [Outcome]) async throws -> (tried: [Int], hasEarlyFrame: Bool) {
+            var tried: [Int] = []
+            let merged = try await Exporter.exportFirstUsable(Array(outcomes.indices)) { i, acceptsEarlyFrame in
+                tried.append(i)
+                switch outcomes[i] {
+                case .gap: throw Exporter.UnexpectedGap()
+                case .early where !acceptsEarlyFrame: throw Exporter.FrameTooEarly()
+                case .early, .fine:
+                    return Exporter.MergedExport(url: self.folder, earlyFrame: outcomes[i] == .early ? .zero : nil)
+                }
+            }
+            return (tried, merged.earlyFrame != nil)
+        }
+        for (outcomes, tried, hasEarlyFrame) in [
+            ([.fine, .gap], [0], false),
+            ([.early, .gap, .fine], [0, 1, 2], false),
+            ([.gap, .early], [0, 1], true),
+            ([.early, .early, .gap], [0, 1, 2, 0], true),
+            ([.gap, .early, .gap], [0, 1, 2, 1], true),
+        ] as [([Outcome], [Int], Bool)] {
+            let result = try await export(outcomes)
+            #expect(result.tried == tried, "\(outcomes)")
+            #expect(result.hasEarlyFrame == hasEarlyFrame, "\(outcomes)")
+        }
+        await #expect(throws: ExportError.self) { _ = try await export([.gap, .gap]) }
+    }
+
     /// Rounding may shorten each segment a little, which adds up.
     @Test func manySegmentsDoNotLookLikeALaterFrame() async throws {
         let slow = try await TestVideo.make(seconds: 12, frameTimes: (0..<48).map { $0 * 150 }, codec: .hevc)
