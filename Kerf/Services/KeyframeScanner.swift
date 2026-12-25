@@ -29,9 +29,8 @@ enum KeyframeScanner {
     /// Runs off the main actor. Cancelling it doesn't wait for a volume that doesn't respond.
     static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> Result {
         let edits = try await edits(of: track)
-        // Right away: if the disk is renamed during the scan, the file isn't at its URL anymore.
-        var file = SourceFile(of: asset)
-        file.earlierSize = try? await BlockingIO.run { [file] _ in try file.size(of: nil) }
+        // Right away: if the disk is renamed or the file replaced during the scan, it isn't at its URL anymore.
+        let file = try await BlockingIO.run { _ in SourceFile(of: asset, staysOpen: true) }
         // These are exported too, and may be incomplete even if all frames are there.
         async let missingInOthers = missingParts(of: asset, except: track, file: file)
         let found = try await scan(asset: asset, track: track, edits: edits, file: file)
@@ -39,22 +38,21 @@ enum KeyframeScanner {
         try Task.checkCancellation()
         // Timecode and chapters are left out of some exports, such as to MP4. If only those are missing,
         // everything can still be exported that way.
-        let optional = others.isEmpty ? [] : ((try? await timecodeAndChapters(of: asset)) ?? []).map(\.trackID)
-        var missing = found.missing + others.filter { !optional.contains($0.track) }.flatMap(\.parts)
-        guard !missing.isEmpty else { return found.result }
-        // Without MP4, only merges with gaps leave out timecode, so single segments can't be exported there.
-        if !others.isEmpty, await !Exporter.fitsMP4(asset) { missing = found.missing + others.flatMap(\.parts) }
+        let optional = others.isEmpty ? [] : (try? await timecodeAndChapters(of: asset)) ?? []
+        let fitsMP4 = others.isEmpty ? true : await Exporter.fitsMP4(asset)
+        // Otherwise only merges with gaps leave out timecode, and nothing leaves out chapters.
+        let optionalIDs = optional.filter { fitsMP4 || $0.mediaType == .timecode }.map(\.trackID)
+        let needed = others.filter { !optionalIDs.contains($0.track) }
+        guard !found.missing.isEmpty || !needed.isEmpty else { return found.result }
+        // Single segments can't be exported without the timecode if the video doesn't fit MP4.
+        let missing = found.missing + (fitsMP4 ? needed : others).flatMap(\.parts)
         throw IncompleteVideo(missing: merged(missing), found: found.result)
     }
 
     /// Timecode tracks, and those with chapters. Other text tracks, such as subtitles, aren't left out of MP4 files.
     private static func timecodeAndChapters(of asset: AVAsset) async throws -> [AVAssetTrack] {
-        let tracks = try await asset.load(.tracks)
-        var chapters: Set<CMPersistentTrackID> = []
-        for track in tracks where try await track.load(.availableTrackAssociationTypes).contains(.chapterList) {
-            chapters.formUnion(try await track.loadAssociatedTracks(ofType: .chapterList).map(\.trackID))
-        }
-        return tracks.filter {
+        let chapters = try await Exporter.chapterTrackIDs(of: asset)
+        return try await asset.load(.tracks).filter {
             $0.mediaType == .timecode || $0.mediaType == .text && chapters.contains($0.trackID)
         }
     }
@@ -137,7 +135,7 @@ enum KeyframeScanner {
                     if t.isNumeric { times.append(t) }
                 }
             }
-            let damaged = shown(damage.parts, edits: edits)
+            let damaged = shown(damage.parts, across: damage.isReordered ? reorderingGap : roundingGap, edits: edits)
             if reader.status == .failed || !isComplete {
                 let (isAtEnd, missing, keyframes) = try missingFrames(
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, file: file,
@@ -146,7 +144,7 @@ enum KeyframeScanner {
                     // Not those read above: there can be more after the missing frames.
                     return (Result(keyframes: keyframes.flatMap { shown($0, edits: edits) }.sorted(),
                                    damaged: damaged),
-                            shown(missing, edits: edits))
+                            shown(missing, across: reorderingGap, edits: edits))
                 }
                 if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
             }
@@ -163,9 +161,14 @@ enum KeyframeScanner {
         /// The start of the frame that ended the damage. Frames shown before it can still build on the
         /// damaged ones.
         private var end: CMTime?
+        /// Frames are stored in another order than they're shown in.
+        private(set) var isReordered = false
+        private var latestStart = CMTime.negativeInfinity
 
         mutating func add(_ sample: CMSampleBuffer) {
             let start = sample.presentationTimeStamp
+            if start < latestStart { isReordered = true }
+            latestStart = max(latestStart, start)
             let attachments = sample.sampleAttachments.first
             // Decoding can also start at a partial sync frame, but not show all frames after it.
             let isSync = !(attachments?[.notSync] as? Bool ?? false)
@@ -196,9 +199,9 @@ enum KeyframeScanner {
         throws -> (isAtEnd: Bool, missing: [CMTimeRange], keyframes: [CMTimeRange]) {
         guard let frame = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return (false, [], []) }
         let end = frame.decodeTimeStamp
-        // The frames of a MOV file can be in another file.
-        let storage = frame.currentChunkStorageURL
-        guard let fileSize = try file.size(of: storage) else { return (false, [], []) }
+        // The frames of a MOV file can be in other files.
+        var files = FileSizes(of: file)
+        guard try files.size(for: frame) != nil else { return (false, [], []) }
         var missing: [CMTimeRange] = []
         var keyframes: [CMTimeRange] = []
         // The frames that are there, back from the next keyframe, or from the end.
@@ -207,7 +210,7 @@ enum KeyframeScanner {
         repeat {
             if isCancelled() { throw CancellationError() }
             let shown = CMTimeRange(start: frame.presentationTimeStamp, duration: frame.currentSampleDuration)
-            if frame.currentChunkStorageURL == storage, isMissing(frame.currentSampleStorageRange, fileSize: fileSize) {
+            if try files.isMissing(frame) {
                 add(dependent?.union(shown) ?? shown, to: &missing)
                 dependent = nil
             } else if frame.currentSampleSyncInfo.sampleIsFullSync.boolValue {
@@ -233,58 +236,114 @@ enum KeyframeScanner {
             if track.mediaType == .video {
                 let frames = try missingFrames(of: track, after: .negativeInfinity, file: file,
                                                isCancelled: isCancelled)
-                return shown(frames.missing, edits: edits)
+                return shown(frames.missing, across: reorderingGap, edits: edits)
             }
-            let storage = sample.currentChunkStorageURL
-            guard let fileSize = try file.size(of: storage) else { return [] }
+            var files = FileSizes(of: file)
             var missing: [CMTimeRange] = []
             repeat {
                 if isCancelled() { throw CancellationError() }
-                guard sample.currentChunkStorageURL == storage else { continue }
-                // Uncompressed sound has tens of thousands of samples per second, so one by one only in
-                // the chunk that the file ends in.
-                let chunk = sample.currentChunkStorageRange
-                let before = max(0, sample.currentSampleIndexInChunk)
-                var end = sample.presentationTimeStamp + sample.currentSampleDuration
-                // Compressed sound also needs the packet before it.
-                if track.mediaType == .audio { end = end + sample.currentSampleDuration }
-                if !isMissing(chunk, fileSize: fileSize) {
-                    _ = sample.stepInDecodeOrder(byCount: -before)
-                } else if chunk.offset >= fileSize {
-                    _ = sample.stepInDecodeOrder(byCount: -before)
-                    add(CMTimeRange(start: sample.presentationTimeStamp, end: end), to: &missing)
-                } else if isMissing(sample.currentSampleStorageRange, fileSize: fileSize) {
-                    add(CMTimeRange(start: sample.presentationTimeStamp, end: end), to: &missing)
+                // Uncompressed sound has tens of thousands of samples per second, and there can be hours of
+                // it in one chunk. So this goes from the last sample of each chunk right to the first
+                // missing one: they are stored one after another.
+                var index = max(0, sample.currentSampleIndexInChunk)
+                func move(to newIndex: Int64) {
+                    _ = sample.stepInDecodeOrder(byCount: newIndex - index)
+                    index = newIndex
                 }
+                if try files.isMissing(sample) {
+                    let duration = sample.currentSampleDuration
+                    var end = sample.presentationTimeStamp + duration
+                    var first: Int64 = 0, last = index
+                    // Often the whole chunk is missing.
+                    move(to: 0)
+                    if try files.isMissing(sample) { last = 0 } else { first = min(1, last) }
+                    while first < last {
+                        let middle = (first + last) / 2
+                        move(to: middle)
+                        if try files.isMissing(sample) {
+                            last = middle
+                        } else {
+                            first = middle + 1
+                        }
+                    }
+                    move(to: first)
+                    var start = sample.presentationTimeStamp
+                    if track.mediaType == .audio {
+                        // Compressed sound also needs the packet before it. If an edit list shifts the sound,
+                        // exports read a little more than two packets after their end, too.
+                        end = end + duration
+                        start = start - CMTimeMultiply(duration, multiplier: 3)
+                    }
+                    add(CMTimeRange(start: start, end: end), to: &missing)
+                }
+                move(to: 0)
             } while sample.stepInDecodeOrder(byCount: -1) == -1
             return shown(missing, edits: edits)
         }
     }
 
-    /// The asset's own file. It may not stay at its URL: the asset doesn't notice if the disk is renamed.
-    private struct SourceFile {
+    /// The asset's own file. It may not stay at its URL: the asset doesn't notice if the disk is renamed, or
+    /// if another file replaces it.
+    struct SourceFile {
         /// As the asset and its samples have it.
         private let url: URL?
         /// Where the file is now, as far as that's known.
         private let location: URL?
-        /// Used if the file isn't there anymore. Otherwise it may be out of date, as during a download.
-        var earlierSize: UInt64?
+        private let openFile: FollowedItem?
+        /// Used if the disk was disconnected.
+        private let firstSize: UInt64?
 
-        init(of asset: AVAsset, at source: URL? = nil) {
+        /// Can block if it `staysOpen`.
+        init(of asset: AVAsset, at source: URL? = nil, staysOpen: Bool = false) {
             url = (asset as? AVURLAsset)?.url
             location = source ?? url
+            openFile = staysOpen ? location.map(FollowedItem.init) : nil
+            firstSize = openFile?.size
         }
 
         /// The size of the file with these samples, which can be another one.
         func size(of storage: URL?) throws -> UInt64? {
-            if let storage, storage.path != url?.path { return try KeyframeScanner.size(of: storage) }
-            guard let location else { return nil }
-            do {
-                return try KeyframeScanner.size(of: location)
-            } catch {
-                guard let earlierSize else { throw error }
-                return earlierSize
+            if let storage, storage.path != url?.path {
+                do {
+                    return try KeyframeScanner.size(of: storage)
+                } catch {
+                    // Without its folder, the disk may only have been renamed or disconnected.
+                    guard [.fileNoSuchFile, .fileReadNoSuchFile].contains((error as? CocoaError)?.code),
+                          FileManager.default.fileExists(atPath: storage.deletingLastPathComponent().path)
+                    else { throw error }
+                    // All its samples are missing, but those in other files may be there.
+                    return 0
+                }
             }
+            // It can grow, as during a download.
+            if let size = openFile?.size ?? firstSize { return size }
+            return try location.map(KeyframeScanner.size)
+        }
+    }
+
+    /// Remembers the sizes of the files that a track's samples are in, usually just one.
+    private struct FileSizes {
+        let file: SourceFile
+        private var sizes: [URL?: UInt64?] = [:]
+        /// Samples in a row are usually in the same file.
+        private var last: (storage: URL?, size: UInt64?)?
+
+        init(of file: SourceFile) { self.file = file }
+
+        /// Whether the file ends before the end of the sample.
+        mutating func isMissing(_ sample: AVSampleCursor) throws -> Bool {
+            guard let size = try size(for: sample) else { return false }
+            return KeyframeScanner.isMissing(sample.currentSampleStorageRange, fileSize: size)
+        }
+
+        /// Nil if it isn't known.
+        mutating func size(for sample: AVSampleCursor) throws -> UInt64? {
+            let storage = sample.currentChunkStorageURL
+            if let last, last.storage == storage { return last.size }
+            let size = try sizes[storage] ?? file.size(of: storage)
+            sizes.updateValue(size, forKey: storage)
+            last = (storage, size)
+            return size
         }
     }
 
@@ -308,11 +367,16 @@ enum KeyframeScanner {
         shown([frame], edits: edits).map(\.start)
     }
 
-    /// Where the edits show these parts of a track.
-    static func shown(_ ranges: [CMTimeRange], edits: [CMTimeMapping]) -> [CMTimeRange] {
-        // If frames are stored in another order than they're shown in, single ones between missing ones
-        // may be there, but are of no use.
-        merged(ranges, across: CMTime(value: 1, timescale: 2)).flatMap { range in
+    /// If frames are stored in another order than they're shown in, single ones between missing ones may be
+    /// there, but are of no use.
+    private static let reorderingGap = CMTime(value: 1, timescale: 2)
+    /// By default, only what is due to rounding.
+    static let roundingGap = CMTime(value: 1, timescale: 1000)
+
+    /// Where the edits show these parts of a track, joined if they are at most `gap` apart.
+    static func shown(_ ranges: [CMTimeRange], across gap: CMTime = roundingGap,
+                      edits: [CMTimeMapping]) -> [CMTimeRange] {
+        merged(ranges, across: gap).flatMap { range in
             edits.compactMap { edit in
                 // A single frame that stays on screen.
                 if edit.source.duration == .zero {
@@ -328,9 +392,8 @@ enum KeyframeScanner {
         }
     }
 
-    /// Joins ranges that overlap, or are at most `gap` apart: by default, only by rounding.
-    static func merged(_ ranges: [CMTimeRange],
-                       across gap: CMTime = CMTime(value: 1, timescale: 1000)) -> [CMTimeRange] {
+    /// Joins ranges that overlap, or are at most `gap` apart.
+    static func merged(_ ranges: [CMTimeRange], across gap: CMTime = roundingGap) -> [CMTimeRange] {
         ranges.sorted { $0.start < $1.start }.reduce(into: []) { merged, range in
             if let last = merged.last, range.start <= last.end + gap {
                 merged[merged.count - 1] = CMTimeRange(start: last.start, end: max(last.end, range.end))

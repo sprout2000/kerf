@@ -948,6 +948,27 @@ final class EditorModelTests {
         #expect(times.allSatisfy { $0 < 1 }, "\(times)")
     }
 
+    /// A frame can be shorter than a hundredth of a second.
+    @Test func theLastFramesOfAFastVideoCanBePlayed() async throws {
+        let video = try await TestVideo.make(seconds: 1, frameDuration: CMTime(value: 1, timescale: 240))
+        defer { try? FileManager.default.removeItem(at: video) }
+        await model.load(video)
+        try await waitForPlayer()
+        model.seek(to: model.duration)
+        model.stepFrame(-1)
+        model.stepFrame(-1)
+        let time = model.currentTime
+        try #require(time > model.duration - 0.01 && time < model.duration)
+        model.togglePlay()
+        #expect(model.currentTime >= time)
+        model.player.pause()
+
+        model.seek(to: model.duration)
+        model.togglePlay()
+        #expect(model.currentTime == 0)
+        model.player.pause()
+    }
+
     @Test func goingToTheEndAndBackDuringPlaybackKeepsPlaying() async throws {
         try await waitForPlayer()
         model.togglePlay()
@@ -1163,6 +1184,17 @@ final class EditorModelTests {
         #expect(isApproximately(ranges.first?.end.seconds ?? -1, model.duration, tolerance: 0.001))
 
         #expect(model.merge(segments, cutMode: .precise).ranges.count == 2)
+    }
+
+    /// The export would leave out the timecode if there were a gap.
+    @Test func aCutJustBeforeAKeyframeLeavesNoGap() async throws {
+        try await waitForKeyframes()
+        try #require(model.keyframes.count >= 2)
+        let cut = model.keyframes[1] - 0.0003
+        let merge = model.merge([Segment(start: 0, end: cut, colorIndex: 0),
+                                 Segment(start: cut, end: model.duration, colorIndex: 1)], cutMode: .keyframe)
+        #expect(merge.ranges.count == 1)
+        #expect(merge.keptBetweenSegments == 0)
     }
 
     /// The second of two segments can only start from a keyframe. What lies between that and its
@@ -1873,6 +1905,60 @@ final class EditorModelTests {
         }
     }
 
+    /// Something else may have its old place, or it was renamed meanwhile.
+    @Test func editingGoesOnIfTheDiskComesBackInAnotherPlace() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let (old, new) = (folder.appendingPathComponent("old"), folder.appendingPathComponent("new"))
+        defer {
+            for url in [old, new] where FileManager.default.fileExists(atPath: url.path) {
+                try? hdiutil("detach", url.path, "-force")
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let disk = try await BlockingIO.runToEnd {
+            let disk = try makeDisk("disk", in: folder)
+            try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", old.path)
+            return disk
+        }
+        for name in ["holiday.mov", "copy.mov"] {
+            try FileManager.default.copyItem(at: source, to: old.appendingPathComponent(name))
+        }
+        try #require(await model.load(old.appendingPathComponent("holiday.mov")))
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        let segments = model.segments
+        var unmounted: URL?
+        let observation = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)
+            .compactMap { $0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL }
+            .filter { $0.lastPathComponent == "old" }
+            .sink { unmounted = $0 }
+        defer { observation.cancel() }
+        let mounted = try #require(try old.resourceValues(forKeys: [.volumeURLKey]).volume)
+        model.chosenExportFolder = mounted.appendingPathComponent("Exports", isDirectory: true)
+
+        try await BlockingIO.runToEnd { try hdiutil("detach", old.path, "-force") }
+        try await wait(for: "the message") { model.errorMessage != nil }
+        #expect(unmounted?.path == mounted.path)
+        model.dismissError()
+        try await BlockingIO.runToEnd { try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", new.path) }
+        var questionCount = 0
+        model.confirmDiscardingSegments = { _ in
+            questionCount += 1
+            return false
+        }
+        // The same size and date, but another file.
+        #expect(await !model.load(new.appendingPathComponent("copy.mov")))
+        #expect(questionCount == 1)
+
+        #expect(await model.load(new.appendingPathComponent("holiday.mov")))
+        #expect(questionCount == 1)
+        #expect(model.segments == segments)
+        #expect(model.currentTime == 1)
+        #expect(model.url?.path == new.appendingPathComponent("holiday.mov").path)
+        let remounted = try #require(try new.resourceValues(forKeys: [.volumeURLKey]).volume)
+        #expect(model.exportFolder?.path == remounted.appendingPathComponent("Exports").path)
+    }
+
     /// Its segments would be lost for a video that can't be played, or isn't there anymore.
     @Test(arguments: [false, true])
     func theOpenVideoStaysIfTheDiskOfTheNextOneIsGone(isRenamed: Bool) async throws {
@@ -2358,8 +2444,11 @@ final class EditorModelTests {
             if case .finishedWithEarlyFrame(_, let seconds) = result {
                 isMentioned = true
                 #expect(result.message.contains(name) && result.message.contains(TimeFormat.string(seconds)))
+                // They may have to be exported again.
+                #expect(model.hasSegmentsToLose)
             } else {
                 #expect(result.message == name)
+                #expect(!model.hasSegmentsToLose)
             }
         }
         #expect(isMentioned)
@@ -2730,6 +2819,73 @@ final class EditorModelTests {
 
         volume.release()
         try await wait(for: "quit") { hasQuit }
+    }
+
+    /// As when both were on a hub that was connected again.
+    @Test func theExportFolderIsNotTakenForOneOnAnotherDisk() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let (first, second) = (folder.appendingPathComponent("first"), folder.appendingPathComponent("second"))
+        defer {
+            for url in [first, second] where FileManager.default.fileExists(atPath: url.path) {
+                try? hdiutil("detach", url.path, "-force")
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let disk = try await BlockingIO.runToEnd {
+            let (disk, other) = (try makeDisk("disk", in: folder), try makeDisk("other", in: folder))
+            try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", first.path)
+            try hdiutil("attach", other.path, "-nobrowse", "-mountpoint", second.path)
+            return disk
+        }
+        try FileManager.default.copyItem(at: source, to: first.appendingPathComponent("holiday.mov"))
+        try #require(await model.load(first.appendingPathComponent("holiday.mov")))
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        var unmounted: [String] = []
+        let observation = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)
+            .compactMap { ($0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)?.lastPathComponent }
+            .sink { unmounted.append($0) }
+        defer { observation.cancel() }
+        let otherVolume = try #require(try second.resourceValues(forKeys: [.volumeURLKey]).volume)
+        model.chosenExportFolder = otherVolume.appendingPathComponent("Exports", isDirectory: true)
+
+        try await BlockingIO.runToEnd {
+            try hdiutil("detach", second.path, "-force")
+            try hdiutil("detach", first.path, "-force")
+        }
+        try await wait(for: "the disks") {
+            model.errorMessage != nil && unmounted.contains("first") && unmounted.contains("second")
+        }
+        model.dismissError()
+        try await BlockingIO.runToEnd { try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", second.path) }
+        #expect(await model.load(second.appendingPathComponent("holiday.mov")))
+        #expect(model.segments.count == 2)
+        #expect(model.chosenExportFolder == nil)
+    }
+
+    /// It would ask about the segments once more.
+    @Test func aPendingLoadDoesNotAskWhileQuitting() async throws {
+        let volume = StuckVolume()
+        defer { volume.release() }
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        var questionCount = 0
+        model.confirmDiscardingSegments = { _ in
+            questionCount += 1
+            return true
+        }
+        model.findOriginal = { url in
+            volume.block()
+            return url
+        }
+        let load = Task { await model.load(source) }
+        try await wait(for: "the disk") { volume.wasAsked }
+        await model.finishForQuitting(within: .zero)
+        #expect(model.loadingURL == nil)
+        volume.release()
+        #expect(await !load.value)
+        #expect(questionCount == 0)
+        #expect(model.segments.count == 2)
     }
 
     @Test func aSnapshotThatIsStuckDoesNotPreventQuitting() async throws {

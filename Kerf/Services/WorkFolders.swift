@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// The temporary folders exports write to. They are remembered while in use, so that the next launch
 /// can remove those left behind by a crash: on other volumes than the startup disk, unfinished
@@ -15,80 +16,137 @@ struct WorkFolders {
     /// don't overwrite each other's.
     private static let keyPrefix = "exportFolder "
 
+    /// So that an entry isn't replaced between checking and changing it.
+    private static let lock = OSAllocatedUnfairLock()
+
     /// Creates a temporary folder on the volume `url` is on. The system doesn't follow a
     /// symbolic link to another volume by itself.
     func make(for url: URL) throws -> URL {
         let target = url.deletingLastPathComponent().resolvingSymlinksInPath()
-        let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+        var folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                  appropriateFor: target.appendingPathComponent(url.lastPathComponent),
                                                  create: true)
-        try? Data(launch.utf8).write(to: Self.marker(in: folder))
-        remember(folder, volume: Self.volume(of: folder))
+        // If the volume has no other place for it, the system makes a visible folder next to the video.
+        // It stays if it can't be removed, as in a shared folder that files can only be added to.
+        if folder.deletingLastPathComponent().resolvingSymlinksInPath().path == target.path,
+           (try? FileManager.default.removeItem(at: folder)) != nil {
+            folder = target.appendingPathComponent(".kerf-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        let id = UUID().uuidString
+        do {
+            try Data(id.utf8).write(to: Self.marker(in: folder))
+        } catch {
+            // It couldn't be recognized after a crash.
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+        remember(folder, volume: Self.volume(of: folder), id: id)
         return folder
     }
 
-    /// Remembers that this process uses the folder.
-    func remember(_ folder: URL, volume: String?) {
-        var entry: [String: Any] = ["process": Int(getpid()), "launch": launch]
+    /// Remembers that this process uses the folder. Its marker has the `id`: the system may give a new folder
+    /// the same name as an earlier one.
+    func remember(_ folder: URL, volume: String?, id: String = UUID().uuidString) {
+        var entry: [String: Any] = ["process": Int(getpid()), "launch": launch, "id": id]
         entry["volume"] = volume
-        entry["pathOnVolume"] = Self.pathOnVolume(of: folder)
-        defaults.set(entry, forKey: Self.keyPrefix + folder.path)
+        entry["pathOnVolume"] = folder.pathOnVolume
+        Self.lock.withLockUnchecked { defaults.set(entry, forKey: Self.keyPrefix + folder.path) }
     }
 
-    /// Removes the folder with its contents, and forgets it unless that failed. `location` is where the
-    /// folder is now, as far as that's known.
+    /// Removes the folder with its contents, and forgets it unless that failed. Then it counts as left behind,
+    /// even in this launch. `location` is where the folder is now, as far as that's known.
     func remove(_ folder: URL, at location: URL) {
         var location = location
-        if Self.isMissing(location), let entry = entry(for: folder) {
+        let entry = entry(for: folder)
+        if Self.isMissing(location), let entry {
             location = Self.location(of: folder, entry: entry) ?? location
         }
         let marker = Self.marker(in: location)
-        do {
-            // The marker goes last: without it, the next launch wouldn't remove what is left.
-            for item in try FileManager.default.contentsOfDirectory(at: location, includingPropertiesForKeys: nil)
-            where item.lastPathComponent != marker.lastPathComponent {
-                try FileManager.default.removeItem(at: item)
-            }
-            try FileManager.default.removeItem(at: location)
-        } catch {}
-        if Self.isMissing(location) { forget(folder, at: location) }
+        // The volume may have another ID than it had; see `location`. The marker is read after the ID: if the
+        // disk is disconnected in between, that's the ID of the startup disk.
+        let currentVolume = Self.volume(of: location)
+        let isRecognized = entry.map { Self.isMarker(marker, of: $0) } ?? false
+        let volume = isRecognized ? currentVolume : entry?["volume"] as? String
+        // The marker goes last: without it, the next launch wouldn't remove what is left.
+        let items = try? FileManager.default.contentsOfDirectory(at: location, includingPropertiesForKeys: nil)
+        var isEmpty = items != nil
+        for item in items ?? [] where item.lastPathComponent != marker.lastPathComponent {
+            do { try FileManager.default.removeItem(at: item) } catch { isEmpty = false }
+        }
+        if isEmpty { try? FileManager.default.removeItem(at: location) }
+        guard var entry else { return }
+        if Self.isMissing(location), Self.isVolume(volume, at: location) {
+            replace(entry, of: folder, with: nil)
+            return
+        }
+        if isEmpty, Self.isMissing(marker), let id = Self.id(of: entry) {
+            // A cancelled session can still create its file late.
+            try? Data(id.utf8).write(to: marker)
+        }
+        entry["isFinished"] = true
+        replace(entry, of: folder, with: entry)
     }
 
-    /// Like `remove`, but only if `make` made the folder: nothing else may be removed because of what
-    /// the defaults say. The name doesn't tell, as it can depend on the language.
+    /// Like `remove`, but only if `make` made the folder for this entry: nothing else may be removed because
+    /// of what the defaults say. The name doesn't tell, as it can depend on the language.
     func removeLeftover(_ folder: URL) {
         // An export may have started to use the same path in the meantime.
-        guard let entry = entry(for: folder), !isOfThisLaunch(entry),
+        guard let entry = entry(for: folder), !isInUse(entry, by: Self.isOtherCopyRunning),
               let location = Self.location(of: folder, entry: entry)
         else { return }
         let marker = Self.marker(in: location)
-        if FileManager.default.fileExists(atPath: marker.path) {
+        if Self.isMarker(marker, of: entry) {
             remove(folder, at: location)
-        } else if Self.isMissing(marker) {
-            forget(folder, at: location)
+        } else if Self.isMissing(marker) || (try? Data(contentsOf: marker)) != nil {
+            // Gone, or of another export, such as one from another Mac to a shared disk.
+            if Self.isVolume(entry["volume"] as? String, at: location) { replace(entry, of: folder, with: nil) }
         }
+    }
+
+    /// Earlier versions used the launch.
+    private static func id(of entry: [String: Any]) -> String? { (entry["id"] ?? entry["launch"]) as? String }
+
+    private static func isMarker(_ marker: URL, of entry: [String: Any]) -> Bool {
+        guard let id = id(of: entry) else { return false }
+        return (try? Data(contentsOf: marker)) == Data(id.utf8)
     }
 
     /// Where the folder is now: its disk may have been renamed, or be mounted somewhere else. Nil if
     /// it isn't found there. It may still exist then, as a copy of a disk can have the same UUID.
     private static func location(of folder: URL, entry: [String: Any]) -> URL? {
-        guard let volume = entry["volume"] as? String, volume != self.volume(of: folder) else { return folder }
-        guard let path = entry["pathOnVolume"] as? String, let launch = entry["launch"] as? String else { return nil }
-        return localVolumes().lazy
-            .filter { (try? $0.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString == volume }
-            .map { $0.appendingPathComponent(path, isDirectory: true) }
+        let volume = entry["volume"] as? String
+        let isInPlace = isVolume(volume, at: folder)
+        let hasMarker = isMarker(marker(in: folder), of: entry)
+        if isInPlace, hasMarker { return folder }
+        // Even if a volume with the same UUID is in place, that can be a copy.
+        if let volume, let path = entry["pathOnVolume"] as? String,
+           let found = mountedVolumes(identifiedBy: volume).lazy
+            .map({ $0.appendingPathComponent(path, isDirectory: true) })
             // A newer export may be using the same path there.
-            .first { (try? Data(contentsOf: marker(in: $0))) == Data(launch.utf8) }
+            .first(where: { isMarker(marker(in: $0), of: entry) }) { return found }
+        if isInPlace { return folder }
+        // A network drive's address can change, and earlier versions stored other IDs for them. But a local
+        // volume with another UUID is a copy.
+        let canHaveOtherID = isOnNetwork(folder) || volume.flatMap(UUID.init) == nil
+        return hasMarker && canHaveOtherID ? folder : nil
     }
 
-    /// Unlike `FileManager`, this asks no volume for its properties: one on the network may not respond.
-    private static func localVolumes() -> [URL] {
+    private static func isOnNetwork(_ folder: URL) -> Bool {
+        var volume = statfs()
+        return statfs(folder.path, &volume) == 0 && volume.networkAddress != nil
+    }
+
+    /// Unlike `FileManager`, this asks no volume on the network for its properties: it may not respond.
+    private static func mountedVolumes(identifiedBy id: String) -> [URL] {
         var list: UnsafeMutablePointer<statfs>?
         let count = getmntinfo_r_np(&list, MNT_NOWAIT)
         defer { free(list) }
         return UnsafeBufferPointer(start: list, count: Int(max(0, count))).compactMap { volume in
-            guard volume.f_flags & UInt32(MNT_LOCAL) != 0 else { return nil }
-            return URL(fileURLWithPath: volume.mountPath, isDirectory: true)
+            let url = URL(fileURLWithPath: volume.mountPath, isDirectory: true)
+            if let address = volume.networkAddress { return address == id ? url : nil }
+            let uuid = (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString
+            return uuid == id ? url : nil
         }
     }
 
@@ -102,12 +160,16 @@ struct WorkFolders {
         }
     }
 
-    /// Does nothing without the folder's disk, or with another one in its place: then the folder only
-    /// seems to be gone.
-    private func forget(_ folder: URL, at location: URL) {
-        let volume = entry(for: folder)?["volume"] as? String
-        if volume == nil || volume == Self.volume(of: location) {
-            defaults.removeObject(forKey: Self.keyPrefix + folder.path)
+    /// False without the folder's disk, or with another one in its place: then the folder only seems to be gone.
+    private static func isVolume(_ volume: String?, at location: URL) -> Bool {
+        volume == nil || volume == self.volume(of: location)
+    }
+
+    /// Changes an entry, or removes it, unless another export uses the same path by now.
+    private func replace(_ entry: [String: Any], of folder: URL, with new: [String: Any]?) {
+        Self.lock.withLockUnchecked {
+            guard let current = self.entry(for: folder), Self.id(of: current) == Self.id(of: entry) else { return }
+            defaults.set(new, forKey: Self.keyPrefix + folder.path)
         }
     }
 
@@ -115,7 +177,12 @@ struct WorkFolders {
         defaults.dictionary(forKey: Self.keyPrefix + folder.path)
     }
 
-    private func isOfThisLaunch(_ entry: [String: Any]) -> Bool { entry["launch"] as? String == launch }
+    private func isInUse(_ entry: [String: Any], by isOtherCopy: (pid_t) -> Bool) -> Bool {
+        if entry["isFinished"] as? Bool == true { return false }
+        if entry["launch"] as? String == launch { return true }
+        // Damaged defaults may have a number that can't be a process: then the cast fails.
+        return (entry["process"] as? pid_t).map(isOtherCopy) ?? false
+    }
 
     /// Removes the folders that are no longer in use, each on its own queue: its volume may not respond.
     func removeLeftovers() {
@@ -127,10 +194,8 @@ struct WorkFolders {
     /// The folders that are no longer in use.
     func leftovers(isInUse: (pid_t) -> Bool = isOtherCopyRunning) -> [URL] {
         defaults.dictionaryRepresentation().compactMap { key, value in
-            guard key.hasPrefix(Self.keyPrefix), let entry = value as? [String: Any], !isOfThisLaunch(entry)
-            else { return nil }
-            // Damaged defaults may have a number that can't be a process: then the cast fails.
-            if let process = entry["process"] as? pid_t, isInUse(process) { return nil }
+            guard key.hasPrefix(Self.keyPrefix), let entry = value as? [String: Any],
+                  !self.isInUse(entry, by: isInUse) else { return nil }
             return URL(fileURLWithPath: String(key.dropFirst(Self.keyPrefix.count)), isDirectory: true)
         }
     }
@@ -143,20 +208,15 @@ struct WorkFolders {
 
     private static func marker(in folder: URL) -> URL { folder.appendingPathComponent(".kerf-export") }
 
-    /// The path of an existing folder within its volume. Not for the startup disk, which doesn't move.
-    private static func pathOnVolume(of folder: URL) -> String? {
-        guard let root = try? folder.resourceValues(forKeys: [.volumeURLKey]).volume?.path, root != "/",
-              folder.path.hasPrefix(root + "/")
-        else { return nil }
-        return String(folder.path.dropFirst(root.count + 1))
-    }
-
     /// Identifies the volume the folder is on, or would be on if it's gone.
     static func volume(of folder: URL) -> String? {
         var url = folder
         while !FileManager.default.fileExists(atPath: url.path), url.pathComponents.count > 1 {
             url.deleteLastPathComponent()
         }
+        // Another server's volume can have the same name, and so the same place.
+        var volume = statfs()
+        if statfs(url.path, &volume) == 0, let address = volume.networkAddress { return address }
         // Not every volume has a UUID.
         let values = try? url.resourceValues(forKeys: [.volumeUUIDStringKey, .volumeURLKey])
         return values?.volumeUUIDString ?? values?.volume?.path
