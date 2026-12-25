@@ -133,19 +133,19 @@ final class FrameStepperTests {
     @Test(arguments: ["mov", "ts"])
     func framesAreFoundWithoutReadingTheFile(pathExtension: String) async throws {
         let video = pathExtension == "ts" ? try await TestVideo.makeTransportStream(from: source, in: folder) : source
-        func frames() async throws -> FrameStepper.Source {
+        func loadTrack() async throws -> FrameStepper.Source {
             let asset = AVURLAsset(url: video, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
             return try await FrameStepper.Source(track, duration: asset.load(.duration))
         }
-        func stops(_ frames: FrameStepper.Source) -> [CMTime?] {
-            let stepper = frames.frames()
+        func stops(_ track: FrameStepper.Source) -> [CMTime?] {
+            let stepper = track.frames()
             return [stepper.firstFrame] + (0..<60).map { stepper.time(from: .zero, by: $0) }
         }
-        let expected = try await stops(frames())
+        let expected = try await stops(loadTrack())
         #expect(Set(expected.compactMap { $0?.seconds }).count == 60)
         // Not asked for any frames yet.
-        let loaded = try await frames()
+        let loaded = try await loadTrack()
 
         // Whatever is read from now on is wrong.
         let size = try Data(contentsOf: video).count
