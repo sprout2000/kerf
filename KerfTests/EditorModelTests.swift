@@ -2142,6 +2142,38 @@ final class EditorModelTests {
         #expect(files.count == 1)
     }
 
+    /// Which of the videos show a frame too early is up to the encoder.
+    @Test func aFrameThatMayAppearTooEarlyIsMentioned() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var isMentioned = false
+        for count in Int64(17)...20 where !isMentioned {
+            let still = try await TestVideo.makeStill(framesBeforeCut: count, codec: .hevc, keepsFrameOrder: false)
+            defer { try? FileManager.default.removeItem(at: still) }
+            try #require(await model.load(still))
+            for time in [1.25, 2.45] {
+                model.seek(to: time)
+                model.splitSelectedSegment()
+            }
+            try #require(model.segments.count == 3)
+            model.moveEdge(of: model.segments[1].id, start: 1.4)
+            model.moveEdge(of: model.segments[2].id, start: 2.5)
+            model.cutPlacements = [.unchanged]
+            model.exportResult = nil
+            startExport(of: model, to: folder)
+            try await wait(for: "export") { !model.isExporting }
+            let result = try #require(model.exportResult)
+            let name = try #require(result.files.first).lastPathComponent
+            if case .finishedWithEarlyFrame(_, let seconds) = result {
+                isMentioned = true
+                #expect(result.message.contains(name) && result.message.contains(TimeFormat.string(seconds)))
+            } else {
+                #expect(result.message == name)
+            }
+        }
+        #expect(isMentioned)
+    }
+
     @Test func stoppingAnExportWaitsForItsCleanUp() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
