@@ -135,6 +135,102 @@ final class ExporterExportTests {
     /// In the still part of `TestVideo.makeStill`.
     private let cutsWithinAFrame = [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)]
 
+    /// Merges the segments of `cutsWithinAFrame`, and counts how often they were exported for that.
+    private func exportCounting(_ asset: AVURLAsset, copy: AVURLAsset? = nil, to output: URL,
+                                _ fileType: AVFileType = .mov, placements: [Exporter.CutPlacement])
+        async throws -> (merged: Exporter.MergedExport, count: Int) {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let merged = try await Exporter.exportMerged(
+            asset: asset, copy: copy, ranges: cutsWithinAFrame, to: output, fileType: fileType,
+            placements: placements,
+            makeWorkFolder: { url in
+                count.withLock { $0 += 1 }
+                return try WorkFolders().make(for: url)
+            }, progress: { _ in })
+        return (merged, count.withLock { $0 })
+    }
+
+    /// Leaves a gap if the pieces stay where they are, as the frames after a cut come from the same track as
+    /// those before it. Returns how often the video was exported.
+    private func exportWithGap(_ video: URL, to output: URL, _ fileType: AVFileType = .mov,
+                               placements: [Exporter.CutPlacement]) async throws -> Int {
+        let asset = AVURLAsset(url: video)
+        return try await exportCounting(asset, copy: asset, to: output, fileType, placements: placements).count
+    }
+
+    /// Expects the merged segments of `cutsWithinAFrame`.
+    private func expectNoGap(in output: URL, of video: URL) async throws {
+        let segments = try await AVURLAsset(url: output).loadTracks(withMediaType: .video)[0].load(.segments)
+        #expect(segments.filter(\.isEmpty).isEmpty)
+        // The second segment starts at 1.1 s, the third one at 2.1 s.
+        for (time, original) in [(1, 1), (1.5, 1.8), (2.5, 2.9), (4.5, 4.9)] {
+            try await expectSameFrame(in: output, at: time, as: video, at: original)
+        }
+    }
+
+    @Test func anExportWithAGapIsMadeAgain() async throws {
+        let still = try await TestVideo.makeStill()
+        defer { try? FileManager.default.removeItem(at: still) }
+        let output = folder.appendingPathComponent("again.mov")
+        await #expect(throws: ExportError.self) {
+            _ = try await exportWithGap(still, to: output, placements: [.unchanged])
+        }
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+
+        #expect(try await exportWithGap(still, to: output, placements: [.unchanged, .frameEnd]) == 2)
+        try await expectNoGap(in: output, of: still)
+    }
+
+    /// The images are a second video track, which is disabled.
+    @Test(arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4"), (.m4v, "m4v")])
+    func chapterImagesAreKeptAndTheVideoIsStillChecked(type: AVFileType, ext: String) async throws {
+        let still = try await TestVideo.makeStill()
+        defer { try? FileManager.default.removeItem(at: still) }
+        let images = try await TestVideo.make(seconds: 5, frameDuration: CMTime(value: 1, timescale: 1), codec: .jpeg)
+        defer { try? FileManager.default.removeItem(at: images) }
+        let video = folder.appendingPathComponent("images.mov")
+        try await TestVideo.combine([(still, .video), (images, .video)], to: video) { i, track in
+            track.isEnabled = i == 0
+        }
+        let movie = AVMutableMovie(url: video)
+        let tracks = try await movie.loadTracks(withMediaType: .video)
+        try #require(tracks.count == 2)
+        tracks[0].addTrackAssociation(to: tracks[1], type: .chapterList)
+        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
+
+        let output = folder.appendingPathComponent("merged.\(ext)")
+        #expect(try await exportWithGap(video, to: output, type, placements: [.unchanged, .frameEnd]) == 2)
+        // Tracks don't keep their asset alive, and need it to find each other.
+        let merged = AVURLAsset(url: output)
+        let exported = try await merged.loadTracks(withMediaType: .video)
+        try #require(exported.count == 2)
+        #expect(try await exported[0].load(.isEnabled))
+        #expect(try await !exported[1].load(.isEnabled))
+        let chapters = try await exported[0].loadAssociatedTracks(ofType: .chapterList)
+        #expect(chapters.map(\.trackID) == [exported[1].trackID])
+        withExtendedLifetime(merged) {}
+        try await expectNoGap(in: output, of: still)
+    }
+
+    /// The system keeps chapter images, but may leave out others.
+    @Test func theVideoIsCheckedEvenIfADisabledTrackWasLeftOut() async throws {
+        let still = try await TestVideo.makeStill()
+        defer { try? FileManager.default.removeItem(at: still) }
+        let asset = AVURLAsset(url: still)
+        let composition = try await Exporter.makeComposition(asset: asset, copy: asset, ranges: cutsWithinAFrame,
+                                                             placement: .unchanged)
+        let output = folder.appendingPathComponent("one track.mov")
+        try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
+
+        let other = try #require(composition.addMutableTrack(withMediaType: .video,
+                                                             preferredTrackID: kCMPersistentTrackID_Invalid))
+        other.isEnabled = false
+        try other.insertTimeRange(range(0, 1), of: try await asset.loadTracks(withMediaType: .video)[0], at: .zero)
+        await #expect(throws: Exporter.UnexpectedGap.self) {
+            try await Exporter.checkForGaps(in: AVURLAsset(url: output), composition: composition, source: asset)
+        }
+    }
+
     /// Without the frame, the picture would be black until the next one.
     @Test(arguments: [AVFileType.mov, .mp4])
     func aCutWithinAFrameLeavesNoGap(fileType: AVFileType) async throws {
@@ -201,16 +297,8 @@ final class ExporterExportTests {
                                                  keepsFrameOrder: false)
             defer { try? FileManager.default.removeItem(at: still) }
             func export(_ placements: [Exporter.CutPlacement]) async throws -> (Exporter.MergedExport, count: Int) {
-                let count = OSAllocatedUnfairLock(initialState: 0)
-                let merged = try await Exporter.exportMerged(
-                    asset: AVURLAsset(url: still), ranges: cutsWithinAFrame,
-                    to: folder.appendingPathComponent("\(framesBeforeCuts) \(placements.count).mov"),
-                    fileType: .mov, placements: placements,
-                    makeWorkFolder: { url in
-                        count.withLock { $0 += 1 }
-                        return try WorkFolders().make(for: url)
-                    }, progress: { _ in })
-                return (merged, count.withLock { $0 })
+                let output = folder.appendingPathComponent("\(framesBeforeCuts) \(placements.count).mov")
+                return try await exportCounting(AVURLAsset(url: still), to: output, placements: placements)
             }
             // The same again can't help.
             let (unchanged, count) = try await export([.unchanged, .unchanged])
