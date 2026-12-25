@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Carbon.HIToolbox
 import Combine
 import Foundation
 import os
@@ -2257,9 +2258,9 @@ final class EditorModelTests {
         #expect(model.currentTime == 0)
     }
 
-    /// The key that types `character` in the Latin layout of this Mac.
-    private func keyCode(for character: String) throws -> UInt16 {
-        try #require((0..<128).first { KeyboardLayout.latinCharacters(keyCode: $0, shift: false) == character })
+    /// The key that types `character` in a layout: by default, the Latin one of this Mac.
+    private func keyCode(for character: String, in layout: TISInputSource? = KeyboardLayout.latin) throws -> UInt16 {
+        try #require((0..<128).first { KeyboardLayout.characters(in: layout, keyCode: $0) == character })
     }
 
     /// The characters are those of the Russian layout and Japanese kana.
@@ -2278,20 +2279,69 @@ final class EditorModelTests {
 
     @Test(arguments: [("х", "ъ"), ("「", "」")])
     func bracketsWorkInNonLatinLayouts(left: String, right: String) throws {
+        // The Latin layout of this Mac may have no keys for brackets alone.
         model.seek(to: 1)
-        #expect(model.handleKey(try #require(keyEvent(right, keyCode: try keyCode(for: "]")))))
+        #expect(model.handleKey(try #require(keyEvent(right, keyCode: try keyCode(for: "]", in: KeyboardLayout.us)))))
         #expect(model.currentTime == model.duration)
-        #expect(model.handleKey(try #require(keyEvent(left, keyCode: try keyCode(for: "[")))))
+        #expect(model.handleKey(try #require(keyEvent(left, keyCode: try keyCode(for: "[", in: KeyboardLayout.us)))))
         #expect(model.currentTime == 0)
     }
 
-    /// On a German keyboard, the Russian "ъ" is on the key for "+", which adds a segment.
+    /// The key for "+" on a German keyboard would add a segment. In the US layout, it's one for a bracket.
     @Test func onlyLettersAndBracketsAreLookedUpInTheLatinLayout() throws {
-        let event = try #require(keyEvent("ъ", keyCode: 30))
-        #expect(KeyboardLayout.shortcutCharacters(for: event) { _, _ in "+" } == "ъ")
-        #expect(KeyboardLayout.shortcutCharacters(for: event) { _, _ in "]" } == "]")
-        #expect(KeyboardLayout.shortcutCharacters(for: event) { _, _ in "N" } == "N")
-        #expect(KeyboardLayout.shortcutCharacters(for: event) { _, _ in nil } == "ъ")
+        let german = try #require(KeyboardLayout.layout(named: "German"))
+        let plus = try #require(keyEvent("ъ", keyCode: try keyCode(for: "+", in: german)))
+        #expect(KeyboardLayout.shortcutCharacters(for: plus, latin: german) != "+")
+        let comma = try #require(keyEvent("б", keyCode: try keyCode(for: ",", in: german)))
+        #expect(KeyboardLayout.shortcutCharacters(for: comma, latin: german) == "б")
+        let n = try #require(keyEvent("Т", keyCode: try keyCode(for: "n", in: german), modifiers: .shift))
+        #expect(KeyboardLayout.shortcutCharacters(for: n, latin: german) == "N")
+    }
+
+    /// In these layouts, the keys for brackets in the US layout type other characters, ASCII or not,
+    /// or nothing. German and French have no keys for brackets alone.
+    @Test(arguments: [("Bulgarian", "US"), ("Sinhala", "US"), ("3SetHangul", "US"), ("GreekPolytonic", "US"),
+                      ("Russian", "US"), ("Russian", "German"), ("GreekPolytonic", "German"), ("Bulgarian", "French")])
+    func bracketsAreFoundInAnyPairOfLayouts(selected: String, latin: String) throws {
+        let selectedLayout = try #require(KeyboardLayout.layout(named: selected))
+        let latinLayout = try #require(KeyboardLayout.layout(named: latin))
+        for bracket in ["[", "]"] {
+            let event = try #require(try keyEvent(in: selectedLayout, keyCode: keyCode(for: bracket, in: KeyboardLayout.us)))
+            #expect(KeyboardLayout.shortcutCharacters(for: event, latin: latinLayout) == bracket)
+        }
+    }
+
+    /// It's a shortcut itself. In these Latin layouts, its key may type a bracket or a letter.
+    @Test(arguments: [("Russian", "Polish"), ("Serbian", "Dvorak"), ("2SetHangul", "Dvorak"), ("Russian", "US")])
+    func aPlusSignIsNotLookedUpInTheLatinLayout(selected: String, latin: String) throws {
+        let selectedLayout = try #require(KeyboardLayout.layout(named: selected))
+        let latinLayout = try #require(KeyboardLayout.layout(named: latin))
+        let events = (UInt16(0)..<128).flatMap { keyCode in
+            [[], .shift].compactMap { keyEvent(in: selectedLayout, keyCode: keyCode, modifiers: $0) }
+        }.filter { $0.charactersIgnoringModifiers == "+" }
+        #expect(!events.isEmpty)
+        for event in events {
+            #expect(KeyboardLayout.shortcutCharacters(for: event, latin: latinLayout) == "+", "\(event.keyCode)")
+        }
+    }
+
+    /// Such as "ü" and "+" on a German keyboard, or the French key for accents, which types nothing.
+    @Test(arguments: ["US", "German", "French", "British-PC", "Kurdish-Kurmanji", "Dvorak"],
+          [[], .shift, .capsLock, [.shift, .capsLock]] as [NSEvent.ModifierFlags])
+    func keysOfLatinLayoutsMeanWhatTheyType(name: String, modifiers: NSEvent.ModifierFlags) throws {
+        let layout = try #require(KeyboardLayout.layout(named: name))
+        for keyCode in UInt16(0)..<128 {
+            let event = try #require(keyEvent(in: layout, keyCode: keyCode, modifiers: modifiers))
+            #expect(KeyboardLayout.shortcutCharacters(for: event, latin: layout) == event.charactersIgnoringModifiers)
+        }
+    }
+
+    /// The event for a key while `layout` is selected.
+    private func keyEvent(in layout: TISInputSource, keyCode: UInt16,
+                          modifiers: NSEvent.ModifierFlags = []) -> NSEvent? {
+        keyEvent(KeyboardLayout.characters(in: layout, keyCode: keyCode, modifiers: modifiers,
+                                           deadKeysTypeNothing: true) ?? "",
+                 keyCode: keyCode, modifiers: modifiers)
     }
 
     @Test func otherKeysInNonLatinLayoutsAreNotConsumed() throws {
