@@ -25,13 +25,8 @@ final class FollowedItem: Sendable {
             return
         }
         let path = String(cString: buffer)
-        if path == disk {
-            (pathOnDisk, fixedURL) = ("", nil)
-        } else if let rest = path.dropping(prefix: disk + "/") {
-            (pathOnDisk, fixedURL) = ("/" + rest, nil)
-        } else {
-            (pathOnDisk, fixedURL) = (nil, URL(fileURLWithPath: path, isDirectory: url.hasDirectoryPath))
-        }
+        pathOnDisk = path == disk ? "" : path.dropping(prefix: disk + "/").map { "/" + $0 }
+        fixedURL = pathOnDisk == nil ? URL(fileURLWithPath: path, isDirectory: url.hasDirectoryPath) : nil
     }
 
     deinit {
@@ -47,12 +42,12 @@ final class FollowedItem: Sendable {
             original
         } else if let fixedURL, isAt(fixedURL) {
             fixedURL
-        } else if pathOnDisk == nil {
-            original
-        } else if let pathOnDisk, let disk = Self.disk(of: descriptor) {
-            URL(fileURLWithPath: disk + pathOnDisk, isDirectory: original.hasDirectoryPath)
+        } else if let pathOnDisk {
+            Self.disk(of: descriptor).map {
+                URL(fileURLWithPath: $0 + pathOnDisk, isDirectory: original.hasDirectoryPath)
+            } ?? lastKnownURL
         } else {
-            lastKnownURL
+            original
         }
         lastURL.withLock { $0 = url }
         return url

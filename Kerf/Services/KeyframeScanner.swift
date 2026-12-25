@@ -175,15 +175,14 @@ enum KeyframeScanner {
                 || attachments?[.partialSync] as? Bool ?? false
             // Until the next keyframe, it makes no difference whether more are damaged.
             let isDamaged = (isSync || !isOngoing) && FrameChecker.isDamaged(sample)
-            // Many files say which frames no others build on.
-            let isAlone = isDamaged && !isSync && attachments?[.isDependedOnByOthers] as? Bool == false
             if isDamaged {
-                if !isAlone { isOngoing = true }
+                // Many files say which frames no others build on.
+                isOngoing = isSync || attachments?[.isDependedOnByOthers] as? Bool != false
             } else if isSync {
                 end = isOngoing ? start : nil
                 isOngoing = false
             }
-            guard isOngoing || isAlone || end.map({ start < $0 }) == true else { return }
+            guard isOngoing || isDamaged || end.map({ start < $0 }) == true else { return }
             KeyframeScanner.add(CMTimeRange(start: start, duration: sample.duration), to: &parts)
         }
     }

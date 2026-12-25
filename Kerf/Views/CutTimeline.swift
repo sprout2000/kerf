@@ -10,8 +10,8 @@ struct CutTimeline: View {
     /// The segment to select if the gesture ends as a click. Cleared once it's a drag, and kept
     /// past the gesture state's reset, for `onEnded`.
     @State private var clickTarget: Segment.ID?
-    /// The video the gesture began on. Another one that took long to open can replace it meanwhile.
-    @State private var draggedVideo: URL?
+    /// Where the gesture began. Another video that took long to open can replace the first one meanwhile.
+    @State private var draggedSession: Int?
 
     private enum DragKind {
         case scrub
@@ -377,7 +377,7 @@ struct CutTimeline: View {
         DragGesture(minimumDistance: 0)
             .updating($drag) { value, drag, _ in
                 if drag == nil {
-                    draggedVideo = model.url
+                    draggedSession = model.editingSession
                     let kind = beginDrag(at: value.startLocation, width: width)
                     drag = kind
                     var handleOwner: Segment.ID?
@@ -385,7 +385,7 @@ struct CutTimeline: View {
                     let clicked = clickedSegment(at: value.startLocation, width: width, onHandle: handleOwner != nil)
                     clickTarget = clicked == handleOwner ? nil : clicked
                 }
-                guard draggedVideo == model.url else { return }
+                guard draggedSession == model.editingSession else { return }
                 // Stays a drag even if the pointer comes back.
                 if !Self.isClick(value.translation) { clickTarget = nil }
                 guard let kind = drag else { return }
@@ -412,7 +412,7 @@ struct CutTimeline: View {
             }
             .onEnded { value in
                 // A click (not a drag) selects the segment under it.
-                if Self.isClick(value.translation), draggedVideo == model.url {
+                if Self.isClick(value.translation), draggedSession == model.editingSession {
                     if let clickTarget {
                         model.selectSegment(clickTarget, seek: false)
                         model.scrub(to: clickTime(at: value.location.x, width: width))

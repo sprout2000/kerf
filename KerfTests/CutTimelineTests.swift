@@ -141,14 +141,29 @@ struct CutTimelineTests {
             return try render(model)
         }
         let (same, other) = (try image(secondColor: 0), try image(secondColor: 1))
-        // Below the row, nothing differs. The seam is darker than both segments together.
-        func brightness(_ image: NSBitmapImageRep) throws -> CGFloat {
-            try (399...402).map { try #require(image.colorAt(x: $0, y: 40)?.usingColorSpace(.deviceRGB)).alphaComponent }
-                .max() ?? 0
+        // The seam is more opaque than both segments together.
+        func opacity(_ range: ClosedRange<Int>, in image: NSBitmapImageRep) throws -> CGFloat {
+            try range.map { try #require(image.colorAt(x: $0, y: 40)).alphaComponent }.max() ?? 0
         }
-        let inside = try #require(same.colorAt(x: 500, y: 40)?.usingColorSpace(.deviceRGB)).alphaComponent
-        #expect(try brightness(same) > inside + 0.3)
-        #expect(try brightness(other) < inside + 0.3)
+        let inside = try opacity(500...500, in: same)
+        #expect(try opacity(399...402, in: same) > inside + 0.3)
+        #expect(try opacity(399...402, in: other) < inside + 0.3)
+    }
+
+    @MainActor private func showTimeline(of model: EditorModel) -> NSWindow {
+        let (window, view) = makeWindow(showing: CutTimeline(playhead: model.playhead).environmentObject(model),
+                                        width: 800, height: 66)
+        window.orderFront(nil)
+        view.layoutSubtreeIfNeeded()
+        return window
+    }
+
+    @MainActor private func send(_ type: NSEvent.EventType, at location: CGPoint, to window: NSWindow) async throws {
+        window.sendEvent(try #require(NSEvent.mouseEvent(
+            with: type, location: location, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1)))
+        try await Task.sleep(for: .milliseconds(50))
     }
 
     /// It can be clicked beside where it is, which can be many seconds away in a long video.
@@ -161,41 +176,26 @@ struct CutTimelineTests {
         let segment = Segment(start: model.duration / 2, end: model.duration / 2 * 1.002, colorIndex: 0)
         model.segments = [segment]
         model.selectedSegmentID = nil
-        let (window, view) = makeWindow(showing: CutTimeline(playhead: model.playhead).environmentObject(model),
-                                        width: 800, height: 66)
+        let window = showTimeline(of: model)
         defer { window.close() }
-        window.orderFront(nil)
-        view.layoutSubtreeIfNeeded()
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(try #require(NSEvent.mouseEvent(
-                with: type, location: CGPoint(x: x, y: 30), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: 1)))
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        try await send(.leftMouseDown, at: CGPoint(x: x, y: 30), to: window)
+        try await send(.leftMouseUp, at: CGPoint(x: x, y: 30), to: window)
         #expect(model.selectedSegmentID == segment.id)
         #expect((segment.start...segment.end).contains(model.currentTime), "\(model.currentTime)")
     }
 
-    /// One that took long to open, while the previous one could still be used.
-    @MainActor @Test(arguments: [CGFloat(60), 30])
-    func aDragDoesNotGoOnInTheNextVideo(y: CGFloat) async throws {
+    /// One that took long to open, while the previous one could still be used. Or the same one again.
+    @MainActor @Test(arguments: [CGFloat(60), 30], [false, true])
+    func aDragDoesNotGoOnInTheNextVideo(y: CGFloat, isSame: Bool) async throws {
         let first = try await TestVideo.make(seconds: 2)
-        let second = try await TestVideo.make(seconds: 3)
+        let second = isSame ? first : try await TestVideo.make(seconds: 3)
         defer { for url in [first, second] { try? FileManager.default.removeItem(at: url) } }
         let model = EditorModel()
         try #require(await model.load(first))
-        let (window, view) = makeWindow(showing: CutTimeline(playhead: model.playhead).environmentObject(model),
-                                        width: 800, height: 66)
+        let window = showTimeline(of: model)
         defer { window.close() }
-        window.orderFront(nil)
-        view.layoutSubtreeIfNeeded()
         func send(_ type: NSEvent.EventType, x: CGFloat) async throws {
-            window.sendEvent(try #require(NSEvent.mouseEvent(
-                with: type, location: CGPoint(x: x, y: y), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: 1)))
-            try await Task.sleep(for: .milliseconds(50))
+            try await self.send(type, at: CGPoint(x: x, y: y), to: window)
         }
         try await send(.leftMouseDown, x: 400)
         try await send(.leftMouseDragged, x: 420)
@@ -210,7 +210,7 @@ struct CutTimelineTests {
         // The next one works again.
         try await send(.leftMouseDown, x: 400)
         try await send(.leftMouseUp, x: 400)
-        #expect(model.currentTime > 1.4)
+        #expect(model.currentTime > model.duration * 0.45)
     }
 
     /// The colors near the top of the segments, between these positions.

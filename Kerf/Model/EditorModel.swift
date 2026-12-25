@@ -237,6 +237,8 @@ final class EditorModel: ObservableObject {
     static let longestDuration = 1e9
     /// Bumped by each `load` and export, so a slower, older load can't replace the video.
     private(set) var loadGeneration = 0
+    /// Another number each time editing starts anew, but not when a disconnected video is back.
+    private(set) var editingSession = 0
     private var exportTask: Task<Void, Never>?
     /// The latest snapshot saved in each file, kept until all are done.
     private var snapshotTasks: [URL: Task<Void, Never>] = [:]
@@ -281,7 +283,8 @@ final class EditorModel: ObservableObject {
     /// what is exported must not change unseen. The same goes for the question whether to discard
     /// the segments. Nor can anything be started while quitting.
     var canOpen: Bool { !isExporting && !isExportSheetPresented && !isConfirmingDiscard && !isQuitting }
-    var canEdit: Bool { hasVideo && canOpen }
+    /// Not behind a message either: it may name segments by their numbers.
+    var canEdit: Bool { hasVideo && canOpen && errorMessage == nil && exportResult == nil }
     var canExport: Bool { canEdit && !enabledSegments.isEmpty }
     var canSaveSnapshot: Bool { hasVideo && !isQuitting }
     var selectedIndex: Int? { segments.firstIndex { $0.id == selectedSegmentID } }
@@ -523,6 +526,7 @@ final class EditorModel: ObservableObject {
                     }
                 }
             } else {
+                self.editingSession += 1
                 self.chosenExportFolder = nil
                 self.pendingSeek = nil
                 self.playhead.time = 0
@@ -1229,9 +1233,7 @@ final class EditorModel: ObservableObject {
                         }
                     }
                 case .merge:
-                    exportStatus = selected.count == 1
-                        ? String(localized: "Exporting…")
-                        : String(localized: "Merging \(selected.count) segments…")
+                    if selected.count > 1 { exportStatus = String(localized: "Merging \(selected.count) segments…") }
                     let suffix = "-cut"
                     let name = try await freeName(in: folder, suffix: suffix)
                     let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder, assetCopy, cutPlacements] in
