@@ -2444,8 +2444,11 @@ final class EditorModelTests {
             if case .finishedWithEarlyFrame(_, let seconds) = result {
                 isMentioned = true
                 #expect(result.message.contains(name) && result.message.contains(TimeFormat.string(seconds)))
+                // They may have to be exported again.
+                #expect(model.hasSegmentsToLose)
             } else {
                 #expect(result.message == name)
+                #expect(!model.hasSegmentsToLose)
             }
         }
         #expect(isMentioned)

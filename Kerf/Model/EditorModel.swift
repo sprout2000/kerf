@@ -168,7 +168,8 @@ final class EditorModel: ObservableObject {
     /// Also counts selecting the segment that already was. Not published: `selectedSegmentID` is each time.
     private(set) var selectionCount = 0
     private var nextColorIndex = 0
-    /// The first segment as it was when the video was opened, and all that were exported since.
+    /// The first segment as it was when the video was opened, and all that were exported since without a
+    /// frame that may appear too early.
     private var settledSegments: [Segment] = []
     /// Edits can't be undone, so opening another video or quitting would lose these for good.
     var hasSegmentsToLose: Bool {
@@ -1285,7 +1286,8 @@ final class EditorModel: ObservableObject {
                     }
                     outputs.append(saved.url)
                     earlyFrame = saved.earlyFrame
-                    settledSegments += selected
+                    // Otherwise they may have to be exported again, as separate files.
+                    if earlyFrame == nil { settledSegments += selected }
                 }
             } catch where error is CancellationError || Task.isCancelled {
                 // A cancelled step may throw its own error rather than CancellationError.
