@@ -4,7 +4,8 @@ import AVFoundation
 /// by reading the compressed samples without decoding them.
 ///
 /// Finds none if an edit list hides them all, as in a short precise cut. Fails if there are none
-/// at all, or if frames are missing from the end of the file, as after a download that stopped early.
+/// at all, or if frames are missing from the end of a MOV or MP4 file, as after a download that
+/// stopped early. In other formats, that isn't noticed.
 ///
 /// Times are on the asset's timeline, with edit lists applied, and are kept as `CMTime`:
 /// rounding one to just before its keyframe would pull the previous GOP into an export.
