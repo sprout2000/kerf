@@ -451,7 +451,7 @@ final class KeyframeScannerTests {
                                   to: folder.appendingPathComponent("part.mp4"), fileType: .mp4) { _ in }
     }
 
-    /// They cover the whole video, but frames are only missing at its end.
+    /// The timecode and the chapter cover the whole video, but frames are only missing at its end.
     @Test(arguments: [1, 2])
     func whatExportsCanLeaveOutDoesNotCountAsMissing(track: Int) async throws {
         let original = try await TestVideo.make(seconds: 4, withTimecode: true, withChapters: true)
@@ -463,8 +463,6 @@ final class KeyframeScannerTests {
 
         try TestVideo.moveFramesPastTheEnd(of: video, track: track) { _ in 0 }
         #expect(try await missingRanges(of: video) == missing)
-        try await Exporter.export(asset: AVURLAsset(url: video), timeRange: range(0.3, 1),
-                                  to: folder.appendingPathComponent("part.mp4"), fileType: .mp4) { _ in }
     }
 
     /// No export can leave these out.

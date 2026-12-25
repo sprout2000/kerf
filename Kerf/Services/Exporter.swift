@@ -218,7 +218,8 @@ enum Exporter {
 
     /// What to do about cuts within a single frame, as in the still parts of screen recordings. All look
     /// the same, but the export may also write a later frame that the still one builds on. It can end up
-    /// where the next piece shows a still frame. None of these always avoids that; see `exportMerged`.
+    /// where the next piece shows a still frame. None of these always avoids that; see
+    /// `exportFirstUsable`.
     enum CutPlacement {
         /// The order to try them in.
         static let all: [CutPlacement] = [.frameEnd, .joined, .unchanged]
