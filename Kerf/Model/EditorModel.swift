@@ -74,6 +74,12 @@ final class EditorModel: ObservableObject {
     private var volumeObservations: Set<AnyCancellable> = []
     /// Where the disk with the video is mounted.
     private var volume: URL?
+    /// Tells whether a file was changed.
+    private struct FileVersion: Equatable {
+        let size: Int
+        let modificationDate: Date
+    }
+    private var fileVersion: FileVersion?
     /// All since the launch, for a video that is still being opened. See `volumeChanged`.
     private var changedVolumes: [String] = []
 
@@ -308,8 +314,14 @@ final class EditorModel: ObservableObject {
         do {
             let url = try await Self.original(of: url)
             let earlierChanges = changedVolumes.count
-            let volume = try await BlockingIO.run { _ in
-                try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeURLKey]).volume
+            let (volume, fileVersion) = try await BlockingIO.run { _ in
+                let values = try? url.resolvingSymlinksInPath()
+                    .resourceValues(forKeys: [.volumeURLKey, .fileSizeKey, .contentModificationDateKey])
+                var version: FileVersion?
+                if let size = values?.fileSize, let date = values?.contentModificationDate {
+                    version = FileVersion(size: size, modificationDate: date)
+                }
+                return (values?.volume, version)
             }
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             let (isPlayable, cmDuration, tracks) = try await asset.load(.isPlayable, .duration, .tracks)
@@ -338,8 +350,11 @@ final class EditorModel: ObservableObject {
             player.pause()
             // Its options were opened for the previous video while this one was loading.
             isExportSheetPresented = false
+            // The same video, whose disk is back after it was disconnected: editing goes on.
+            let isBack = self.asset == nil && self.url == url
+                && fileVersion != nil && self.fileVersion == fileVersion
             // Only now: the video can be opened, and edits made while it was loading count too.
-            if hasSegmentsToLose {
+            if hasSegmentsToLose, !isBack {
                 isConfirmingDiscard = true
                 defer { isConfirmingDiscard = false }
                 guard await confirmDiscardingSegments(url), generation == loadGeneration else { return false }
@@ -351,11 +366,11 @@ final class EditorModel: ObservableObject {
             }
 
             keyframeTask?.cancel()
-            chosenExportFolder = nil
 
             self.asset = asset
             self.url = url
             self.volume = volume
+            self.fileVersion = fileVersion
             self.duration = seconds
             self.assetDuration = cmDuration
             self.timescale = timescale
@@ -365,12 +380,15 @@ final class EditorModel: ObservableObject {
             self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
             self.hasChapters = !chapterLocales.isEmpty
             self.keyframeTimes = []
-            self.pendingSeek = nil
-            self.playhead.time = 0
-            self.nextColorIndex = 0
-            self.segments = []
-            addSegment(start: 0, end: seconds)
-            self.settledSegments = self.segments
+            if !isBack {
+                self.chosenExportFolder = nil
+                self.pendingSeek = nil
+                self.playhead.time = 0
+                self.nextColorIndex = 0
+                self.segments = []
+                addSegment(start: 0, end: seconds)
+                self.settledSegments = self.segments
+            }
 
             let item = AVPlayerItem(asset: asset)
             itemObservation = item.observe(\.status) { [weak self] item, _ in
@@ -384,6 +402,7 @@ final class EditorModel: ObservableObject {
                     Task { @MainActor in self?.playbackFailed(of: item) }
                 }
             player.replaceCurrentItem(with: item)
+            if isBack { startSeek(to: mediaTime(currentTime)) }
 
             scanKeyframes(asset: asset, track: videoTrack)
             return true
