@@ -116,10 +116,8 @@ enum Exporter {
         return values?.volumeIsLocal == false
     }
 
-    /// Finds out by itself whether the folder `isOnNetwork`, unless told.
-    static func uniqueURL(in folder: URL, baseName: String, suffix: String = "", ext: String,
-                          isOnNetwork: Bool? = nil) -> URL {
-        let isOnNetwork = isOnNetwork ?? Self.isOnNetwork(folder)
+    static func uniqueURL(in folder: URL, baseName: String, suffix: String = "", ext: String) -> URL {
+        let isOnNetwork = isOnNetwork(folder)
         func candidate(_ suffix: String) -> URL {
             folder.appendingPathComponent(fileName(baseName, suffix: "\(suffix).\(ext)", isOnNetwork: isOnNetwork))
         }
