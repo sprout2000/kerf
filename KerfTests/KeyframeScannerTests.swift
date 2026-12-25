@@ -124,11 +124,14 @@ final class KeyframeScannerTests {
         let incomplete = try await incompleteVideo(video)
         let missing = incomplete.missing
         #expect(missing.count == 1, "\(missing)")
-        // Other tracks can end before the picture does.
-        if kind == .plain || kind == .reordered { expectKeyframes(of: incomplete, among: keyframes) }
-        let readable = keyframes.filter { $0 < (missing.first?.start.seconds ?? 0) - 0.001 }
-        expect(Array(incomplete.keyframes.map(\.seconds).prefix(readable.count)), toMatch: readable)
         let start = try #require(missing.first).start
+        if kind == .plain || kind == .reordered {
+            expectKeyframes(of: incomplete, among: keyframes)
+        } else {
+            // Other tracks can end before the picture does.
+            let readable = keyframes.filter { $0 < start.seconds - 0.001 }
+            expect(Array(incomplete.keyframes.map(\.seconds).prefix(readable.count)), toMatch: readable)
+        }
         #expect(start.seconds > 0.2 && start.seconds < 3.9)
         #expect(isApproximately(try #require(missing.last).end.seconds, 4, tolerance: 0.1))
 
