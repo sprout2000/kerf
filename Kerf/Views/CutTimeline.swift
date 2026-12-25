@@ -87,13 +87,14 @@ struct CutTimeline: View {
                 }
                 ctx.stroke(ticks, with: .color(Color.secondary.opacity(0.7)), lineWidth: 1)
 
-                // Segments (selected one drawn last so it stays on top)
-                let ordered = segments.filter { $0.id != selectedID } + segments.filter { $0.id == selectedID }
-                for segment in ordered {
+                let row = band.insetBy(dx: 0, dy: 4)
+                func frame(of segment: Segment) -> CGRect {
+                    CGRect(x: x(segment.start), y: row.minY,
+                           width: max(2, x(segment.end) - x(segment.start)), height: row.height)
+                }
+                func draw(_ segment: Segment) {
                     let isSelected = segment.id == selectedID
-                    let rect = CGRect(x: x(segment.start), y: band.minY + 4,
-                                      width: max(2, x(segment.end) - x(segment.start)),
-                                      height: band.height - 8)
+                    let rect = frame(of: segment)
                     let path = Path(roundedRect: rect, cornerRadius: 4)
                     let opacity = segment.isEnabled ? (isSelected ? 0.7 : 0.42) : 0.14
                     ctx.fill(path, with: .color(segment.color.opacity(opacity)))
@@ -106,6 +107,19 @@ struct CutTimeline: View {
                         }
                     }
                 }
+                segments.filter { $0.id != selectedID }.forEach(draw)
+                let spans = segments.map { segment in
+                    let rect = frame(of: segment)
+                    return (color: segment.color, startX: rect.minX, endX: rect.maxX)
+                }
+                var seams = Path()
+                for seam in Self.seams(between: spans) {
+                    seams.move(to: CGPoint(x: seam, y: row.minY))
+                    seams.addLine(to: CGPoint(x: seam, y: row.maxY))
+                }
+                ctx.stroke(seams, with: .color(Color.primary.opacity(0.6)), lineWidth: 1)
+                // The selected one is drawn last so it stays on top.
+                segments.filter { $0.id == selectedID }.forEach(draw)
 
                 // Playhead
                 let px = x(current)
@@ -198,6 +212,18 @@ struct CutTimeline: View {
 
     private func span(of segment: Segment, width: CGFloat) -> (id: Segment.ID, startX: CGFloat, endX: CGFloat) {
         (segment.id, position(of: segment.start, width: width), position(of: segment.end, width: width))
+    }
+
+    /// Where segments of the same color touch and would look like one. New segments get another
+    /// color than those around them, but these change when segments are deleted or trimmed.
+    static func seams(between spans: [(color: Color, startX: CGFloat, endX: CGFloat)]) -> [CGFloat] {
+        var seams: [CGFloat] = []
+        for left in spans {
+            for right in spans where abs(right.startX - left.endX) < 1 && right.color == left.color {
+                seams.append((left.endX + right.startX) / 2)
+            }
+        }
+        return seams
     }
 
     enum Edge { case start, end }
