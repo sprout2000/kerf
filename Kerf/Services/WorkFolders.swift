@@ -63,9 +63,11 @@ struct WorkFolders {
             location = Self.location(of: folder, entry: entry) ?? location
         }
         let marker = Self.marker(in: location)
-        // The volume may have another ID than it had; see `location`.
+        // The volume may have another ID than it had; see `location`. The marker is read after the ID: if the
+        // disk is disconnected in between, that's the ID of the startup disk.
+        let currentVolume = Self.volume(of: location)
         let isRecognized = entry.map { Self.isMarker(marker, of: $0) } ?? false
-        let volume = isRecognized ? Self.volume(of: location) : entry?["volume"] as? String
+        let volume = isRecognized ? currentVolume : entry?["volume"] as? String
         // The marker goes last: without it, the next launch wouldn't remove what is left.
         let items = try? FileManager.default.contentsOfDirectory(at: location, includingPropertiesForKeys: nil)
         var isEmpty = items != nil
@@ -114,16 +116,25 @@ struct WorkFolders {
     /// it isn't found there. It may still exist then, as a copy of a disk can have the same UUID.
     private static func location(of folder: URL, entry: [String: Any]) -> URL? {
         let volume = entry["volume"] as? String
-        // Even if the volume has another ID now: a network drive's address can change.
-        if isMarker(marker(in: folder), of: entry) { return folder }
         let isInPlace = isVolume(volume, at: folder)
+        let hasMarker = isMarker(marker(in: folder), of: entry)
+        if isInPlace, hasMarker { return folder }
         // Even if a volume with the same UUID is in place, that can be a copy.
         if let volume, let path = entry["pathOnVolume"] as? String,
            let found = mountedVolumes(identifiedBy: volume).lazy
             .map({ $0.appendingPathComponent(path, isDirectory: true) })
             // A newer export may be using the same path there.
             .first(where: { isMarker(marker(in: $0), of: entry) }) { return found }
-        return isInPlace ? folder : nil
+        if isInPlace { return folder }
+        // A network drive's address can change, and earlier versions stored other IDs for them. But a local
+        // volume with another UUID is a copy.
+        let canHaveOtherID = isOnNetwork(folder) || volume.flatMap(UUID.init) == nil
+        return hasMarker && canHaveOtherID ? folder : nil
+    }
+
+    private static func isOnNetwork(_ folder: URL) -> Bool {
+        var volume = statfs()
+        return statfs(folder.path, &volume) == 0 && volume.networkAddress != nil
     }
 
     /// Unlike `FileManager`, this asks no volume on the network for its properties: it may not respond.

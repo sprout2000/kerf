@@ -306,7 +306,11 @@ enum KeyframeScanner {
             if let storage, storage.path != url?.path {
                 do {
                     return try KeyframeScanner.size(of: storage)
-                } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+                } catch {
+                    // Without its folder, the disk may only have been renamed or disconnected.
+                    guard [.fileNoSuchFile, .fileReadNoSuchFile].contains((error as? CocoaError)?.code),
+                          FileManager.default.fileExists(atPath: storage.deletingLastPathComponent().path)
+                    else { throw error }
                     // All its samples are missing, but those in other files may be there.
                     return 0
                 }
