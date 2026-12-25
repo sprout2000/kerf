@@ -253,6 +253,7 @@ Edits can't be undone and aren't saved, so Kerf asks before they are lost.
 | `Kerf/Services/KeyframeScanner.swift` | Finds keyframes and missing parts |
 | `Kerf/Services/FrameChecker.swift` | Finds damaged frames |
 | `Kerf/Services/FrameStepper.swift` | Exact frame times |
+| `Kerf/Services/MediaSummary.swift` | Describes the codecs, size, and frame rate |
 | `Kerf/Services/KeyboardLayout.swift` | Makes shortcuts work with different keyboard layouts |
 | `Kerf/Services/WorkFolders.swift` | Temporary folders for exports |
 | `Kerf/Services/FollowedItem.swift` | Finds files and folders again after their disk was renamed |
