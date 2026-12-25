@@ -191,7 +191,7 @@ struct CutTimeline: View {
                         // Below the segments, so it doesn't overlap them.
                         .offset(x: startX, y: size.height - 4)
                         .accessibilityElement()
-                        .accessibilityLabel(Text("Missing part", comment: "VoiceOver label of a part of the timeline whose frames are missing from the video file."))
+                        .accessibilityLabel(Text("Missing part", comment: "VoiceOver label of a part of the timeline that is missing from the video file, such as its frames or sound."))
                         .accessibilityValue(Self.spokenRange(from: missing.lowerBound, to: missing.upperBound))
                 }
                 ForEach(Array(model.segments.enumerated()), id: \.element.id) { index, segment in
