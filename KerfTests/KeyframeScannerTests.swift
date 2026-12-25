@@ -66,10 +66,11 @@ final class KeyframeScannerTests {
     /// The keyframes found until then would look like all there are.
     @Test(arguments: [0, 0.6, 0.98])
     func aVideoWithoutAllItsFramesFails(kept: Double) async throws {
-        let video = try await exportWithHeaderFirst(AVURLAsset(url: source))
+        let video = folder.appendingPathComponent("incomplete.mp4")
+        try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), to: video)
         // The whole file can be scanned, so only the missing frames can make it fail.
         #expect(try await scan(video).count >= 4)
-        try keepFrames(kept, of: video)
+        try TestVideo.keepFrames(kept, of: video)
         await #expect(throws: (any Error).self) { try await self.scan(video) }
     }
 
@@ -84,30 +85,11 @@ final class KeyframeScannerTests {
         }
         let composition = try await Exporter.makeComposition(
             asset: AVURLAsset(url: reordered), ranges: [frames(0, firstEditFrames), frames(70, 71)])
-        let video = try await exportWithHeaderFirst(composition)
+        let video = folder.appendingPathComponent("incomplete.mp4")
+        try await TestVideo.exportWithHeaderFirst(composition, to: video)
         _ = try await scan(video)
-        try keepFrames(0.9, of: video)
+        try TestVideo.keepFrames(0.9, of: video)
         await #expect(throws: (any Error).self) { try await self.scan(video) }
-    }
-
-    /// With the header first, the file can still be opened without its last frames.
-    private func exportWithHeaderFirst(_ asset: AVAsset) async throws -> URL {
-        let output = folder.appendingPathComponent("incomplete.mp4")
-        let session = try #require(AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough))
-        session.outputURL = output
-        session.outputFileType = .mp4
-        session.shouldOptimizeForNetworkUse = true
-        await session.export()
-        try #require(session.status == .completed)
-        return output
-    }
-
-    private func keepFrames(_ kept: Double, of video: URL) throws {
-        let data = try Data(contentsOf: video)
-        let header = try #require(data.range(of: Data("moov".utf8)))
-        let frames = try #require(data.range(of: Data("mdat".utf8), in: header.upperBound..<data.endIndex))
-        let end = frames.upperBound + Int(Double(data.endIndex - frames.upperBound) * kept)
-        try data[..<end].write(to: video)
     }
 
     @Test func firstKeyframeIsAtZero() async throws {

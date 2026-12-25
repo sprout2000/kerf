@@ -195,6 +195,31 @@ final class ExporterExportTests {
         try await export("prores.mov", .mov)
     }
 
+    @Test(arguments: [false, true])
+    func missingFramesAreReported(merged: Bool) async throws {
+        let video = folder.appendingPathComponent("incomplete.mp4")
+        try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), to: video)
+        try TestVideo.keepFrames(0.6, of: video)
+        let asset = AVURLAsset(url: video)
+        func export(_ name: String, _ last: CMTimeRange) async throws -> URL {
+            let output = folder.appendingPathComponent(name)
+            return merged
+                ? try await Exporter.exportMerged(asset: asset, ranges: [range(0, 0.3), last],
+                                                  to: output, fileType: .mov) { _ in }
+                : try await Exporter.export(asset: asset, timeRange: last, to: output, fileType: .mov) { _ in }
+        }
+        for (name, last) in [("across.mov", range(0.5, 2)), ("beyond.mov", range(1.6, 1.9))] {
+            do {
+                _ = try await export(name, last)
+                Issue.record("\(name) was exported without all its frames")
+            } catch ExportError.incompleteVideo {}
+            #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path))
+        }
+        // The message says that the rest can still be exported.
+        let output = try await export("rest.mov", range(0.5, 0.8))
+        #expect(isApproximately(try await TestVideo.duration(of: output), merged ? 0.6 : 0.3, tolerance: 0.05))
+    }
+
     /// Timecode would be wrong after a gap, so it's only kept without one.
     @Test(arguments: [(1.0, true), (1.2, false)])
     func mergedExportKeepsTimecodeOnlyWithoutGaps(secondStart: Double, keepsTimecode: Bool) async throws {
