@@ -1018,8 +1018,10 @@ final class EditorModel: ObservableObject {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .jpeg]
         panel.directoryURL = url.deletingLastPathComponent()
+        // Fits everywhere, as another folder can be chosen.
         panel.nameFieldStringValue = Exporter.fileName(url.deletingPathExtension().lastPathComponent,
-                                                       suffix: "-\(TimeFormat.fileStamp(time.seconds)).png")
+                                                       suffix: "-\(TimeFormat.fileStamp(time.seconds)).png",
+                                                       isOnNetwork: true)
         guard panel.runModal() == .OK, let output = panel.url else { return }
 
         saveSnapshot(of: asset, at: time, to: output)

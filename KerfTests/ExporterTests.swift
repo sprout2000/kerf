@@ -60,6 +60,22 @@ struct ExporterUniqueURLTests {
         #expect(url.lastPathComponent == "clip 2.mov")
     }
 
+    /// Many network drives allow only 255 bytes. Local disks keep as much of a name as they can.
+    @Test(arguments: ["a", "あ", "が", "😀"], [false, true])
+    func longNamesUseTheSpaceThereIs(character: String, isOnNetwork: Bool) {
+        // As it's saved: “が” takes two characters then.
+        func length(_ s: String) -> Int {
+            let saved = s.decomposedStringWithCanonicalMapping
+            return isOnNetwork ? saved.utf8.count : saved.utf16.count
+        }
+        let long = String(repeating: character, count: 255)
+        let name = Exporter.fileName(long, suffix: "-stamp.mov", isOnNetwork: isOnNetwork)
+        #expect(name.hasPrefix(character) && name.hasSuffix(character + "-stamp.mov"))
+        #expect(length(name) <= 255)
+        #expect(length(name) + length(character) > 255)
+        #expect(Exporter.fileName("clip", suffix: ".mov", isOnNetwork: isOnNetwork) == "clip.mov")
+    }
+
     @Test(arguments: ["a", "が", "😀"])
     func longNamesAreShortenedToFit(character: String) throws {
         let folder = try TestVideo.makeTemporaryFolder()
