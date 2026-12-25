@@ -251,6 +251,37 @@ final class KeyframeScannerTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), left, tolerance: 0.05))
     }
 
+    /// As after a download with a gap in it. Only decoding would show this, so the damage is copied, but
+    /// it may not spread to the rest.
+    @Test func damageInTheMiddleDoesNotAffectOtherFrames() async throws {
+        func frames(of url: URL) async throws -> [Data] {
+            try await TestVideo.samples(of: url, .video).map { try #require($0.dataBuffer).dataBytes() }
+        }
+        let track = try #require(try await AVURLAsset(url: source).loadTracks(withMediaType: .video).first)
+        func offset(at seconds: Double) throws -> Int {
+            let time = CMTime(seconds: seconds, preferredTimescale: 600)
+            let frame = try #require(track.makeSampleCursor(presentationTimeStamp: time))
+            return Int(frame.currentSampleStorageRange.offset)
+        }
+        let gap = try offset(at: 0.5)..<offset(at: 1)
+        var data = try Data(contentsOf: source)
+        data.replaceSubrange(gap, with: Data(count: gap.count))
+        let damaged = folder.appendingPathComponent("damaged.mov")
+        try data.write(to: damaged)
+        let intact = try await frames(of: source), all = try await frames(of: damaged)
+        try #require(zip(intact, all).filter { $0 != $1 }.count == 15)
+
+        #expect(try await scan(damaged) == scan())
+        let output = folder.appendingPathComponent("all.mov")
+        try await Exporter.export(asset: AVURLAsset(url: damaged), timeRange: range(0, 2),
+                                  to: output, fileType: .mov) { _ in }
+        #expect(try await frames(of: output) == all)
+        let rest = folder.appendingPathComponent("rest.mov")
+        try await Exporter.export(asset: AVURLAsset(url: damaged), timeRange: range(1, 2),
+                                  to: rest, fileType: .mov) { _ in }
+        #expect(try await frames(of: rest) == Array(intact.suffix(30)))
+    }
+
     /// Edits can show the end of the video first. Having read the last frame doesn't mean then that
     /// the other edits were read too.
     @Test func framesMissingInALaterEditAreNoticed() async throws {
