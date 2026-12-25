@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreVideo
 import Foundation
@@ -287,6 +288,43 @@ enum TestVideo {
         let frames = try #require(data.range(of: Data("mdat".utf8), in: header.upperBound..<data.endIndex))
         let end = frames.upperBound + Int(Double(data.endIndex - frames.upperBound) * kept)
         try data[..<end].write(to: video)
+    }
+
+    /// A complete AVI file. AVAssetWriter can't make these, so this puts JPEG images into one.
+    static func makeAVI(frames: Int, in folder: URL) throws -> URL {
+        func bytes(_ values: [UInt32]) -> Data {
+            var data = Data()
+            for value in values { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+            return data
+        }
+        func chunk(_ id: String, _ parts: Data...) -> Data {
+            let content = Data(parts.joined())
+            return Data(id.utf8) + bytes([UInt32(content.count)]) + content + Data(count: content.count % 2)
+        }
+
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 160, pixelsHigh: 120, bitsPerSample: 8, samplesPerPixel: 3,
+            hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let image = chunk("00dc", try #require(bitmap.representation(using: .jpeg, properties: [:])))
+        var images = Data("movi".utf8), index = Data()
+        for _ in 0..<frames {
+            index += Data("00dc".utf8)
+            index += bytes([0x10, UInt32(images.count), UInt32(image.count - 8)])
+            images += image
+        }
+        let count = UInt32(frames)
+        let header = bytes([33_333, 0, 0, 0x10, count, 0, 1, 0, 160, 120, 0, 0, 0, 0])
+        // 30 frames per second.
+        var stream = Data("vidsMJPG".utf8)
+        stream += bytes([0, 0, 0, 1, 30, 0, count, 0, .max, 0, 0, 160 | 120 << 16])
+        var format = bytes([40, 160, 120, 1 | 24 << 16])
+        format += Data("MJPG".utf8)
+        format += bytes([160 * 120 * 3, 0, 0, 0, 0])
+        let streamHeaders = chunk("LIST", Data("strl".utf8), chunk("strh", stream), chunk("strf", format))
+        let headers = chunk("LIST", Data("hdrl".utf8), chunk("avih", header), streamHeaders)
+        let url = folder.appendingPathComponent("complete.avi")
+        try chunk("RIFF", Data("AVI ".utf8), headers, chunk("LIST", images), chunk("idx1", index)).write(to: url)
+        return url
     }
 
     /// A file that is named like a video but can't be opened.

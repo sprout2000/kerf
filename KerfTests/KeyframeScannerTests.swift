@@ -70,7 +70,7 @@ final class KeyframeScannerTests {
         // The whole file can be scanned, so only the missing frames can make it fail.
         #expect(try await scan(video).count >= 4)
         try TestVideo.keepFrames(kept, of: video)
-        await #expect(throws: (any Error).self) { try await self.scan(video) }
+        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
     }
 
     /// Frames after the end of an edit are read, but hidden. Before a last edit of one frame,
@@ -87,7 +87,27 @@ final class KeyframeScannerTests {
         let video = try await TestVideo.exportWithHeaderFirst(composition, in: folder)
         _ = try await scan(video)
         try TestVideo.keepFrames(0.9, of: video)
-        await #expect(throws: (any Error).self) { try await self.scan(video) }
+        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
+    }
+
+    /// The reader doesn't mark the end of these.
+    @Test func aCompleteAVIIsNotCalledIncomplete() async throws {
+        #expect(try await scan(TestVideo.makeAVI(frames: 60, in: folder)).count == 60)
+    }
+
+    /// The reader may stop without an error there too.
+    @Test func aVideoThatIsGoneIsNotCalledIncomplete() async throws {
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), in: folder)
+        try TestVideo.keepFrames(0.6, of: video)
+        let asset = AVURLAsset(url: video)
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        try FileManager.default.removeItem(at: video)
+        do {
+            _ = try await KeyframeScanner.scan(asset: asset, track: track)
+            Issue.record("Scanned without the file")
+        } catch {
+            #expect(!(error is KeyframeScanner.IncompleteVideo))
+        }
     }
 
     @Test func firstKeyframeIsAtZero() async throws {
