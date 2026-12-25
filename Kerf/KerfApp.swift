@@ -185,8 +185,7 @@ final class MenuState: ObservableObject {
         @MainActor
         init(_ model: EditorModel) {
             canOpen = model.canOpen
-            // Like the keys, not behind a message: it may name segments by their numbers.
-            canEdit = model.canEdit && model.errorMessage == nil && model.exportResult == nil
+            canEdit = model.canEdit
             canExport = model.canExport
             canSaveSnapshot = model.canSaveSnapshot
             isSelectedSegmentEnabled = model.selectedSegment?.isEnabled ?? false

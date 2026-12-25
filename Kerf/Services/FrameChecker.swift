@@ -44,9 +44,7 @@ enum FrameChecker {
             let isPicture = isHEVC ? type < 32 : (1...5).contains(type)
             if isPicture { hasPicture = true }
             // A gap may have begun before the header: H.264 has no units of type 0.
-            if isPicture || header == 0 {
-                if hasGap(UnsafeRawBufferPointer(rebasing: rest.prefix(length))) { return true }
-            }
+            if isPicture || header == 0, hasGap(UnsafeRawBufferPointer(rebasing: rest.prefix(length))) { return true }
             rest = rest.dropFirst(length)
         }
         // What is left is too short for another length.
