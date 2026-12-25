@@ -428,8 +428,7 @@ enum Exporter {
                 compositions.append(composition)
             }
         }
-        for (i, composition) in compositions.enumerated() {
-            let isLast = i == compositions.count - 1
+        return try await exportFirstUsable(compositions) { composition, acceptsEarlyFrame in
             // The video matters more than these, so it's exported even if they can't be read.
             let details = (try? await trackDetails(of: asset, in: composition, for: fileType)) ?? [:]
             var early: CMTime?
@@ -445,23 +444,39 @@ enum Exporter {
                         early = try? await earlyFrame(in: output, composition: composition, source: asset)
                         try Task.checkCancellation()
                     }
-                    // The last one is kept: a frame that comes too early is better than no video.
-                    if early != nil, !isLast { throw FrameTooEarly() }
+                    if early != nil, !acceptsEarlyFrame { throw FrameTooEarly() }
                     try await add(details, to: file, fileType: fileType)
                 }
                 return MergedExport(url: saved, earlyFrame: early)
-            } catch is FrameTooEarly {
-                continue
-            } catch is UnexpectedGap {
-                continue
             } catch ExportError.incompleteVideo {
                 throw await whatIsIncomplete(in: asset, ranges: ranges, fileType: fileType)
             }
         }
-        throw ExportError.failed
     }
 
-    private struct FrameTooEarly: Error {}
+    /// Exports the first attempt that has no gap and no early frame. If there's none, a frame that comes
+    /// too early is better than no video.
+    static func exportFirstUsable<Attempt>(
+        _ attempts: [Attempt], export: (Attempt, _ acceptsEarlyFrame: Bool) async throws -> MergedExport)
+        async throws -> MergedExport {
+        var withEarlyFrame: Attempt?
+        for (i, attempt) in attempts.enumerated() {
+            do {
+                return try await export(attempt, i == attempts.count - 1)
+            } catch is FrameTooEarly {
+                withEarlyFrame = withEarlyFrame ?? attempt
+            } catch is UnexpectedGap {}
+        }
+        guard let withEarlyFrame else { throw ExportError.failed }
+        do {
+            // Its file wasn't kept, as the next attempt could have been better.
+            return try await export(withEarlyFrame, true)
+        } catch is UnexpectedGap {
+            throw ExportError.failed
+        }
+    }
+
+    struct FrameTooEarly: Error {}
     struct UnexpectedGap: Error {}
 
     private static func videoRanges(of composition: AVComposition) -> [[CMTimeRange]] {
