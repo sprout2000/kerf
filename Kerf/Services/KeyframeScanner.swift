@@ -30,8 +30,8 @@ enum KeyframeScanner {
     static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> Result {
         let edits = try await edits(of: track)
         // Right away: if the disk is renamed during the scan, the file isn't at its URL anymore.
-        let url = (asset as? AVURLAsset)?.url
-        let file = SourceFile(url: url, size: try? await size(of: url))
+        var file = SourceFile(of: asset)
+        file.earlierSize = try? await BlockingIO.run { [file] _ in try file.size(of: nil) }
         // These are exported too, and may be incomplete even if all frames are there.
         async let missingInOthers = missingParts(of: asset, except: track, file: file)
         let found = try await scan(asset: asset, track: track, edits: edits, file: file)
@@ -64,8 +64,7 @@ enum KeyframeScanner {
     /// `source` is where the file is now, if that may have changed since the asset was loaded.
     static func missesOnlyTimecodeOrChapters(_ asset: AVAsset, source: URL? = nil, in ranges: [CMTimeRange],
                                              includesTimecode: Bool) async throws -> Bool {
-        let url = (asset as? AVURLAsset)?.url
-        let file = SourceFile(url: url, size: try await size(of: source ?? url))
+        let file = SourceFile(of: asset, at: source)
         func isIncomplete(_ track: AVAssetTrack) async throws -> Bool {
             try await missingParts(of: track, file: file).contains { part in
                 ranges.contains { !$0.intersection(part).isEmpty }
@@ -262,24 +261,31 @@ enum KeyframeScanner {
         }
     }
 
-    /// The asset's own file. Its size is found out only once, as the file may not stay at its URL:
-    /// the asset doesn't notice if the disk is renamed.
+    /// The asset's own file. It may not stay at its URL: the asset doesn't notice if the disk is renamed.
     private struct SourceFile {
         /// As the asset and its samples have it.
-        let url: URL?
-        /// Nil if it's unknown.
-        let size: UInt64?
+        private let url: URL?
+        /// Where the file is now, as far as that's known.
+        private let location: URL?
+        /// Used if the file isn't there anymore. Otherwise it may be out of date, as during a download.
+        var earlierSize: UInt64?
+
+        init(of asset: AVAsset, at source: URL? = nil) {
+            url = (asset as? AVURLAsset)?.url
+            location = source ?? url
+        }
 
         /// The size of the file with these samples, which can be another one.
         func size(of storage: URL?) throws -> UInt64? {
-            guard let storage, storage.path != url?.path else { return size }
-            return try KeyframeScanner.size(of: storage)
+            if let storage, storage.path != url?.path { return try KeyframeScanner.size(of: storage) }
+            guard let location else { return nil }
+            do {
+                return try KeyframeScanner.size(of: location)
+            } catch {
+                guard let earlierSize else { throw error }
+                return earlierSize
+            }
         }
-    }
-
-    private static func size(of file: URL?) async throws -> UInt64? {
-        guard let file else { return nil }
-        return try await BlockingIO.run { _ in try size(of: file) }
     }
 
     private static func size(of file: URL) throws -> UInt64 {
