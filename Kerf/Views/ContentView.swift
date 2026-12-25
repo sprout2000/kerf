@@ -30,7 +30,7 @@ struct ContentView: View {
         }
         .overlay(alignment: .top) {
             if let url = model.loadingURL {
-                LoadingView(name: url.lastPathComponent)
+                LoadingView(url: url)
             }
         }
         .overlay {
@@ -132,30 +132,48 @@ struct EditorView: View {
 
 /// Only appears if opening the file takes a while, as it would flicker otherwise.
 struct LoadingView: View {
-    let name: String
+    let url: URL
+    /// How long opening takes until the view says why that may be. Tests shorten it.
+    var patience = Duration.seconds(5)
     @State private var isShown = false
+    @State private var isSlow = false
 
     var body: some View {
         ZStack {
             if isShown {
-                HStack(spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     ProgressView()
                         .controlSize(.small)
-                    Text("Opening “\(name)”…")
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Opening “\(url.lastPathComponent)”…")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if isSlow {
+                            Text("This is taking a while. The file may be large, or its disk may not be responding. You can open another video in the meantime.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(.regularMaterial, in: Capsule())
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 .frame(maxWidth: 480)
                 .padding(.top, 12)
             }
         }
         .allowsHitTesting(false)
-        .task {
-            try? await Task.sleep(for: .milliseconds(400))
-            isShown = true
+        // Starts again for another file, which may be on a disk that responds.
+        .task(id: url) {
+            isShown = false
+            isSlow = false
+            do {
+                try await Task.sleep(for: .milliseconds(400))
+                isShown = true
+                try await Task.sleep(for: patience)
+                isSlow = true
+            } catch {}
         }
     }
 }
