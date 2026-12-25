@@ -3325,6 +3325,46 @@
         }
       }
     },
+    "Part of this video is missing from its file, so it can't be exported. The file may be damaged, or its download may have stopped early. Segments that leave out the missing part can still be exported." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Teil dieses Videos fehlt in der Datei und kann daher nicht exportiert werden. Die Datei ist möglicherweise beschädigt oder wurde nicht vollständig heruntergeladen. Segmente ohne den fehlenden Teil lassen sich weiterhin exportieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falta una parte de este vídeo en el archivo, por lo que no se puede exportar. Es posible que el archivo esté dañado o que la descarga se haya interrumpido. Los segmentos que no incluyan la parte que falta se pueden seguir exportando."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une partie de cette vidéo est absente du fichier et ne peut donc pas être exportée. Le fichier est peut-être endommagé ou son téléchargement a été interrompu. Les segments qui ne contiennent pas la partie manquante peuvent toujours être exportés."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この動画はファイルの一部が欠けているため、その部分を書き出せません。ファイルが壊れているか、ダウンロードが途中で止まった可能性があります。欠けた部分を含まないセグメントは書き出せます。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parte deste vídeo está ausente do arquivo e, por isso, não pode ser exportada. O arquivo pode estar danificado ou o download pode ter sido interrompido. Os segmentos sem a parte ausente ainda podem ser exportados."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此视频文件缺少部分内容，因此无法导出该部分。文件可能已损坏，或下载中途停止。不包含缺失部分的片段仍可导出。"
+          }
+        }
+      }
+    },
     "Play / Pause" : {
       "localizations" : {
         "de" : {

@@ -551,8 +551,8 @@ final class EditorModel: ObservableObject {
     }
 
     private func reportUnplayable(_ url: URL) {
-        let name = url.lastPathComponent
-        reportError(String(localized: "“\(name)” can no longer be played. Its disk may have been disconnected, or the file may be damaged."))
+        // The same as after an export, so that it's only shown once.
+        reportError(ExportError.unreadableVideo(url.lastPathComponent).localizedDescription)
     }
 
     func togglePlay() {

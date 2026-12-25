@@ -267,6 +267,28 @@ enum TestVideo {
         return Int(pixel[0])
     }
 
+    /// Exports to an MP4 file in `folder` that starts with its header, so that it can still be
+    /// opened after `keepFrames` has removed its last frames.
+    static func exportWithHeaderFirst(_ asset: AVAsset, in folder: URL) async throws -> URL {
+        let output = folder.appendingPathComponent("header-first.mp4")
+        let session = try #require(AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough))
+        session.outputURL = output
+        session.outputFileType = .mp4
+        session.shouldOptimizeForNetworkUse = true
+        await session.export()
+        try #require(session.status == .completed)
+        return output
+    }
+
+    /// Cuts the file off after this part of its frames, as if a download had stopped early.
+    static func keepFrames(_ kept: Double, of video: URL) throws {
+        let data = try Data(contentsOf: video)
+        let header = try #require(data.range(of: Data("moov".utf8)))
+        let frames = try #require(data.range(of: Data("mdat".utf8), in: header.upperBound..<data.endIndex))
+        let end = frames.upperBound + Int(Double(data.endIndex - frames.upperBound) * kept)
+        try data[..<end].write(to: video)
+    }
+
     /// A file that is named like a video but can't be opened.
     static func makeDamaged() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("kerf-test-\(UUID().uuidString).mp4")

@@ -172,27 +172,72 @@ final class ExporterExportTests {
         }
     }
 
+    /// Exports `last`, after another range if `merged`.
+    @discardableResult
+    private func export(_ asset: AVAsset, _ last: CMTimeRange, merged: Bool,
+                        to name: String, _ type: AVFileType = .mov) async throws -> URL {
+        let output = folder.appendingPathComponent(name)
+        return merged
+            ? try await Exporter.exportMerged(asset: asset, ranges: [range(0, 0.3), last],
+                                              to: output, fileType: type) { _ in }
+            : try await Exporter.export(asset: asset, timeRange: last, to: output, fileType: type) { _ in }
+    }
+
     @Test(arguments: [false, true])
     func proResInMP4IsReportedAsUnsupported(merged: Bool) async throws {
         let proRes = try await TestVideo.make(seconds: 1, codec: .proRes422)
         defer { try? FileManager.default.removeItem(at: proRes) }
         let asset = AVURLAsset(url: proRes)
-        func export(_ name: String, _ type: AVFileType) async throws {
-            let output = folder.appendingPathComponent(name)
-            if merged {
-                try await Exporter.exportMerged(asset: asset, ranges: [range(0, 0.3), range(0.5, 0.8)],
-                                                to: output, fileType: type) { _ in }
-            } else {
-                try await Exporter.export(asset: asset, timeRange: range(0, 0.5), to: output, fileType: type) { _ in }
-            }
-        }
         do {
-            try await export("prores.mp4", .mp4)
+            try await export(asset, range(0.5, 0.8), merged: merged, to: "prores.mp4", .mp4)
             Issue.record("ProRes was written to MP4")
         } catch ExportError.unsupportedFileType(let type) {
             #expect(type == .mp4)
         }
-        try await export("prores.mov", .mov)
+        try await export(asset, range(0.5, 0.8), merged: merged, to: "prores.mov")
+    }
+
+    @Test(arguments: [false, true])
+    func missingFramesAreReported(merged: Bool) async throws {
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), in: folder)
+        try TestVideo.keepFrames(0.6, of: video)
+        let asset = AVURLAsset(url: video)
+        for (name, last) in [("across.mov", range(0.5, 2)), ("beyond.mov", range(1.6, 1.9))] {
+            do {
+                try await export(asset, last, merged: merged, to: name)
+                Issue.record("\(name) was exported without all its frames")
+            } catch ExportError.incompleteVideo {}
+            #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path))
+        }
+        // The message says that the rest can still be exported.
+        let output = try await export(asset, range(0.5, 0.8), merged: merged, to: "rest.mov")
+        #expect(isApproximately(try await TestVideo.duration(of: output), merged ? 0.6 : 0.3, tolerance: 0.05))
+    }
+
+    /// The system gives the same error as for missing frames.
+    @Test(arguments: [false, true])
+    func aDisconnectedDiskIsNotCalledAnIncompleteVideo(merged: Bool) async throws {
+        let volume = folder.appendingPathComponent("volume")
+        defer {
+            if FileManager.default.fileExists(atPath: volume.path) { try? hdiutil("detach", volume.path, "-force") }
+        }
+        // Not on the main thread, which other tests need.
+        try await BlockingIO.runToEnd { [folder] in
+            let disk = try makeDisk("disk", in: folder)
+            try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        }
+        let video = volume.appendingPathComponent("holiday.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        let asset = AVURLAsset(url: video)
+        // Reads what an export needs to know about the tracks, as if the disk went away during it.
+        _ = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 1)])
+        try await BlockingIO.runToEnd { try hdiutil("detach", volume.path, "-force") }
+        do {
+            try await export(asset, range(0.5, 1.5), merged: merged, to: "out.mov")
+            Issue.record("Exported without the disk")
+        } catch ExportError.unreadableVideo(let name) {
+            #expect(name == "holiday.mov")
+        }
     }
 
     /// Timecode would be wrong after a gap, so it's only kept without one.
