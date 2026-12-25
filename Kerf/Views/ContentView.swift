@@ -87,7 +87,7 @@ struct WelcomeView: View {
                 .foregroundStyle(.secondary)
             Text("Drop a video here")
                 .font(.title2.weight(.semibold))
-            Text("Cut and trim videos without re-encoding.\nMOV, MP4 and M4V files that macOS can play are supported.")
+            Text("Cut and trim videos without re-encoding.\nMOV, MP4, M4V and TS files that macOS can play are supported.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             Button("Open Video…") { model.presentOpenPanel() }
