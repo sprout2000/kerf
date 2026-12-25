@@ -5539,6 +5539,46 @@
         }
       }
     },
+    "This is taking a while. The file may be large, or its disk may not be responding. You can open another video in the meantime." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Das dauert länger. Die Datei ist möglicherweise groß, oder ihr Volume reagiert nicht. Du kannst in der Zwischenzeit ein anderes Video öffnen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Esto está tardando. Puede que el archivo sea grande o que su disco no responda. Mientras tanto, puedes abrir otro vídeo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’ouverture prend du temps. Le fichier est peut-être volumineux, ou son disque ne répond pas. Vous pouvez ouvrir une autre vidéo en attendant."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "時間がかかっています。ファイルが大きいか、ディスクが応答していない可能性があります。待っている間に、別の動画を開くこともできます。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Isso está demorando. O arquivo pode ser grande ou o disco pode não estar respondendo. Enquanto isso, você pode abrir outro vídeo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "打开所需时间较长。文件可能较大，或其所在磁盘没有响应。在此期间，你可以打开其他视频。"
+          }
+        }
+      }
+    },
     "This video can't be exported without re-encoding." : {
       "localizations" : {
         "de" : {
