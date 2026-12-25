@@ -454,17 +454,21 @@ final class EditorModel: ObservableObject {
         return tracks.first
     }
 
+    private func setKeyframes(_ times: [CMTime]) {
+        keyframeTimes = frameStepper?.undoingRounding(of: times) ?? times
+    }
+
     private func scanKeyframes(asset: AVAsset, track: AVAssetTrack) {
         keyframeScan = .scanning
         keyframeTask = Task {
             do {
                 let found = try await scanForKeyframes(asset, track)
                 guard !Task.isCancelled, asset === self.asset else { return }
-                keyframeTimes = frameStepper?.undoingRounding(of: found) ?? found
+                setKeyframes(found)
                 keyframeScan = .finished
             } catch let error as KeyframeScanner.IncompleteVideo {
                 guard asset === self.asset else { return }
-                keyframeTimes = frameStepper?.undoingRounding(of: error.keyframes) ?? error.keyframes
+                setKeyframes(error.keyframes)
                 keyframeScan = .incompleteVideo(missing: error.missing.compactMap { range in
                     let start = clamped(range.start.seconds), end = clamped(range.end.seconds)
                     return start < end ? start...end : nil
@@ -950,10 +954,11 @@ final class EditorModel: ObservableObject {
     /// The last keyframe at or before `seconds`, give or take rounding. None if some of the video is
     /// missing in between, as an export from there would fail.
     private func keyframe(before seconds: Double) -> CMTime? {
-        let next = keyframeIndex(from: (seconds + 0.0005).nextUp)
+        let tolerance = 0.0005, latest = seconds + tolerance
+        let next = keyframeIndex(from: latest.nextUp)
         guard next > 0 else { return nil }
-        let keyframe = keyframes[next - 1]
-        let isCutOff = missingRanges.contains { $0.upperBound > keyframe + 0.0005 && $0.upperBound <= seconds + 0.0005 }
+        let earliestEnd = keyframes[next - 1] + tolerance
+        let isCutOff = missingRanges.contains { $0.upperBound > earliestEnd && $0.upperBound <= latest }
         return isCutOff ? nil : keyframeTimes[next - 1]
     }
 
