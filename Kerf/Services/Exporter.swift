@@ -164,8 +164,8 @@ enum Exporter {
                                                            preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw ExportError.failed }
             if track.mediaType == .video {
-                // The whole file gets this one. By default it's often 600, which moves each cut of a video with
-                // 144 fps a little, for example. With many cuts, that adds up.
+                // The exported file rounds its cuts to this time scale. The default, often 600, doesn't fit the
+                // frames of a video with 144 fps, for example. With many cuts, the rounding adds up.
                 target.naturalTimeScale = FrameStepper.timescale(for: try await track.load(.naturalTimeScale))
             }
             target.preferredTransform = transform

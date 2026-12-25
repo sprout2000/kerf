@@ -132,9 +132,6 @@ final class ExporterExportTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), 1.0, tolerance: 0.1))
     }
 
-    /// In the still part of `TestVideo.makeStill`.
-    private let cutsWithinAFrame = [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)]
-
     /// The frames don't start at multiples of 1/600 s.
     @Test(arguments: [CMTimeScale(48), 90, 144], [AVFileType.mov, .mp4])
     func manyCutsStayExact(fps: CMTimeScale, type: AVFileType) async throws {
@@ -166,13 +163,17 @@ final class ExporterExportTests {
         let tracks = try await AVURLAsset(url: output).load(.tracks)
         #expect(tracks.map(\.mediaType) == [.video, .audio])
         for track in tracks {
-            #expect(abs(try await track.load(.timeRange).end.seconds - expected) < 0.0001, "\(track.mediaType)")
+            let end = try await track.load(.timeRange).end.seconds
+            #expect(isApproximately(end, expected, tolerance: 0.0001), "\(track.mediaType)")
             for segment in try await track.load(.segments) {
                 let start = segment.timeMapping.target.start.seconds * Double(fps)
-                #expect(abs(start - start.rounded()) < 0.01, "\(track.mediaType) at \(start) frames")
+                #expect(isApproximately(start, start.rounded()), "\(track.mediaType) at \(start) frames")
             }
         }
     }
+
+    /// In the still part of `TestVideo.makeStill`.
+    private let cutsWithinAFrame = [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)]
 
     /// Merges the segments of `cutsWithinAFrame`, and counts how often they were exported for that.
     private func exportCounting(_ asset: AVURLAsset, copy: AVURLAsset? = nil, to output: URL,
