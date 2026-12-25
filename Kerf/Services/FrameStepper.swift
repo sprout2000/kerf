@@ -31,7 +31,7 @@ struct FrameStepper {
         }
     }
 
-    /// What a stepper needs to know about a track. Loading it doesn't read any frames.
+    /// What a stepper needs to know about a track.
     struct Source {
         let track: AVAssetTrack
         let segments: [AVAssetTrackSegment]
@@ -48,7 +48,7 @@ struct FrameStepper {
             self.timescale = FrameStepper.timescale(for: trackScale)
         }
 
-        /// Reads the first frame from the file.
+        /// Finds the first frame in what is already loaded, without reading the file.
         func frames() -> FrameStepper {
             FrameStepper(track: track, segments: segments, duration: duration, frameRate: frameRate,
                          timescale: timescale)
