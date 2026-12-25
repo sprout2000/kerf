@@ -68,6 +68,7 @@ enum TestVideo {
                      frameTimes: [Int64]? = nil,
                      withTimecode: Bool = false,
                      withChapters: Bool = false,
+                     withSubtitles: Bool = false,
                      codec: AVVideoCodecType = .h264) async throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("kerf-test-\(UUID().uuidString)")
@@ -102,14 +103,17 @@ enum TestVideo {
             writer.add(timecode.input)
             input.addTrackAssociation(withTrackOf: timecode.input, type: AVAssetTrack.AssociationType.timecode.rawValue)
         }
-        let chapters = withChapters ? try chapterTrack(seconds: seconds) : nil
+        let chapters = withChapters ? try textTrack(seconds: seconds) : nil
         if let chapters {
             writer.add(chapters.input)
             input.addTrackAssociation(withTrackOf: chapters.input, type: AVAssetTrack.AssociationType.chapterList.rawValue)
         }
+        // Only the association makes the difference.
+        let subtitles = withSubtitles ? try textTrack(seconds: seconds) : nil
+        if let subtitles { writer.add(subtitles.input) }
         guard writer.startWriting() else { throw TestSupportError.writerFailed(writer.error) }
         writer.startSession(atSourceTime: .zero)
-        for track in [timecode, chapters].compactMap({ $0 }) {
+        for track in [timecode, chapters, subtitles].compactMap({ $0 }) {
             track.input.append(track.sample)
             track.input.markAsFinished()
         }
@@ -152,8 +156,8 @@ enum TestVideo {
                 try singleSample(frame, format: format, seconds: seconds))
     }
 
-    /// A text track with one chapter that covers the whole video.
-    private static func chapterTrack(seconds: Double) throws -> (input: AVAssetWriterInput, sample: CMSampleBuffer) {
+    /// A text track with one text, such as a chapter title, that covers the whole video.
+    private static func textTrack(seconds: Double) throws -> (input: AVAssetWriterInput, sample: CMSampleBuffer) {
         // A QuickTime text sample description: size, type, 6 reserved bytes, data reference 1, and
         // 43 bytes of styles, for which 0 will do.
         let description: [UInt8] = [0, 0, 0, 59] + Array("text".utf8) + [0, 0, 0, 0, 0, 0, 0, 1]
