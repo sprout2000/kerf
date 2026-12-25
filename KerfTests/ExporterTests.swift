@@ -173,6 +173,24 @@ final class ExporterExportTests {
         #expect(isApproximately(shown, 590))
     }
 
+    /// In the scale of this video, 32 bits hold less than seven hours.
+    @Test func aSubtitleForManyHoursCanBeMerged() async throws {
+        let hours = 7.0
+        let frames = try await TestVideo.make(seconds: hours * 3600,
+                                              frameTimes: (0..<Int64(hours * 6)).map { $0 * 600 * 600 },
+                                              keepsFrameOrder: true, withSubtitles: true)
+        defer { try? FileManager.default.removeItem(at: frames) }
+        let video = folder.appendingPathComponent("long.mov")
+        try await TestVideo.combine([(frames, .video), (frames, .text)], to: video) { i, track in
+            if i == 0 { track.naturalTimeScale = 90_000 }
+        }
+        let output = folder.appendingPathComponent("merged.mov")
+        try await Exporter.exportMerged(asset: AVURLAsset(url: video), ranges: [range(0, 12_000), range(12_600, 25_200)],
+                                        to: output, fileType: .mov) { _ in }
+        let text = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .text).first)
+        #expect(isApproximately(try await text.load(.timeRange).end.seconds, 24_600))
+    }
+
     /// The frames don't start at multiples of 1/600 s.
     @Test(arguments: [CMTimeScale(48), 90, 144], [AVFileType.mov, .mp4])
     func manyCutsStayExact(fps: CMTimeScale, type: AVFileType) async throws {
@@ -539,6 +557,27 @@ final class ExporterExportTests {
         }
     }
 
+    /// The end without a picture is no reason to accept a gap before it.
+    @Test func aGapIsNoticedEvenIfTheSoundIsLonger() async throws {
+        let still = try await TestVideo.makeStill()
+        defer { try? FileManager.default.removeItem(at: still) }
+        let silence = folder.appendingPathComponent("silence.caf")
+        try TestVideo.writeSilence(seconds: 12, to: silence)
+        let video = folder.appendingPathComponent("long sound.mov")
+        try await TestVideo.combine([(still, .video), (silence, .audio)], to: video) { _, _ in }
+        let asset = AVURLAsset(url: video)
+        let ranges = [range(0, 2), range(3, 12)]
+
+        await #expect(throws: ExportError.self) {
+            try await Exporter.exportMerged(asset: asset, copy: asset, ranges: ranges,
+                                            to: self.folder.appendingPathComponent("gap.mov"), fileType: .mov,
+                                            placements: [.unchanged]) { _ in }
+        }
+        let output = folder.appendingPathComponent("merged.mov")
+        try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: .mov) { _ in }
+        #expect(isApproximately(try await TestVideo.duration(of: output), 11, tolerance: 0.1))
+    }
+
     @Test func mergedExportKeepsEveryTrackAndTheMetadata() async throws {
         let rich = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: rich) }
@@ -822,6 +861,45 @@ final class ExporterExportTests {
         #expect(!FileManager.default.fileExists(atPath: missing.path))
     }
 
+    @Test func aFolderMovedDuringTheExportIsNamed() async throws {
+        let destination = folder.appendingPathComponent("Before")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        do {
+            try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil,
+                                      to: destination.appendingPathComponent("holiday.mov"), fileType: .mov,
+                                      progress: { _ in }) { _ in
+                try FileManager.default.moveItem(at: destination, to: self.folder.appendingPathComponent("After"))
+            }
+            Issue.record("The export succeeded")
+        } catch ExportError.folderNotFound(let name) {
+            #expect(name == "Before")
+        }
+    }
+
+    /// MP4 files leave out the chapters, which are a text track like the subtitles.
+    @Test(arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4")])
+    func mergedExportKeepsSubtitleNamesBesideChapters(type: AVFileType, ext: String) async throws {
+        let video = try await TestVideo.make(seconds: 2, withChapters: true, withSubtitles: true)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let movie = AVMutableMovie(url: video)
+        let texts = try await movie.loadTracks(withMediaType: .text)
+        try #require(texts.count == 2)
+        for (track, name) in zip(texts, ["Chapters", "Subtitles"]) {
+            track.metadata = [TestVideo.metadataItem(.quickTimeUserDataTrackName, name)]
+        }
+        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
+
+        let output = folder.appendingPathComponent("merged.\(ext)")
+        try await Exporter.exportMerged(asset: AVURLAsset(url: video), ranges: [range(0.2, 0.6), range(0.8, 1.2)],
+                                        to: output, fileType: type) { _ in }
+        var names: [String?] = []
+        let merged = AVURLAsset(url: output)
+        for track in try await merged.loadTracks(withMediaType: .text) {
+            names.append(try await track.load(.metadata).first?.load(.stringValue))
+        }
+        #expect(names == (type == .mov ? ["Chapters", "Subtitles"] : ["Subtitles"]))
+    }
+
     /// The video starts with a silent track that ends before the merged ranges, so tracks are
     /// numbered differently in the export.
     @Test func mergedExportKeepsTrackNamesAndLanguageChoices() async throws {
@@ -896,7 +974,7 @@ final class ExporterExportTests {
 
     /// Some tools write track names as plain bytes in a `name` atom.
     @Test(arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4")])
-    func mergedExportKeepsPlainTrackNames(type: AVFileType, ext: String) async throws {
+    func exportsKeepPlainTrackNames(type: AVFileType, ext: String) async throws {
         let input = folder.appendingPathComponent("input.\(ext)")
         try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil, to: input, fileType: type) { _ in }
         let identifier = AVMetadataIdentifier(type == .mov ? "udta/name" : "uiso/name")
@@ -922,6 +1000,20 @@ final class ExporterExportTests {
                                             to: output, fileType: outputType) { _ in }
             let track = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .video).first)
             #expect(try await track.load(.metadata).first?.load(.stringValue) == "解説")
+        }
+        // Otherwise the system keeps the atom itself, as MP4 and M4V use the same one.
+        let others = type == .mov ? [(AVFileType.mp4, "mp4"), (.m4v, "m4v")] : [(.mov, "mov")]
+        for (outputType, outputExt) in others {
+            let output = folder.appendingPathComponent("separate.\(outputExt)")
+            try await Exporter.export(asset: AVURLAsset(url: input), timeRange: range(0.2, 0.6),
+                                      to: output, fileType: outputType) { _ in }
+            let exported = AVURLAsset(url: output)
+            let track = try #require(try await exported.loadTracks(withMediaType: .video).first)
+            let names = try await track.load(.metadata)
+            #expect(names.count == 1)
+            #expect(try await names.first?.load(.stringValue) == "解説", "\(outputExt)")
+            #expect(isApproximately(try await TestVideo.duration(of: output), 0.4, tolerance: 0.1))
+            _ = try await TestVideo.grayLevel(of: output, at: CMTime(value: 2, timescale: 10))
         }
     }
 
