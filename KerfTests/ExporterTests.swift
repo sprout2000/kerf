@@ -398,13 +398,16 @@ final class ExporterExportTests {
 
     /// Which videos the system makes these mistakes with is up to the encoder, so this only pretends to export.
     @Test func anEarlyFrameIsAcceptedIfNothingElseWorks() async throws {
-        enum Outcome { case fine, early, gap }
+        enum Outcome { case fine, early, gap, failed, diskFull, cancelled }
         func export(_ outcomes: [Outcome]) async throws -> (tried: [Int], hasEarlyFrame: Bool) {
             var tried: [Int] = []
             let merged = try await Exporter.exportFirstUsable(Array(outcomes.indices)) { i, acceptsEarlyFrame in
                 tried.append(i)
                 switch outcomes[i] {
                 case .gap: throw Exporter.UnexpectedGap()
+                case .failed: throw AVError(.unknown)
+                case .diskFull: throw AVError(.diskFull)
+                case .cancelled: throw CancellationError()
                 case .early where !acceptsEarlyFrame: throw Exporter.FrameTooEarly()
                 case .early, .fine:
                     return Exporter.MergedExport(url: self.folder, earlyFrame: outcomes[i] == .early ? .zero : nil)
@@ -418,12 +421,18 @@ final class ExporterExportTests {
             ([.gap, .early], [0, 1], true),
             ([.early, .early, .gap], [0, 1, 2, 0], true),
             ([.gap, .early, .gap], [0, 1, 2, 1], true),
+            ([.early, .failed, .fine], [0, 1, 2], false),
+            ([.early, .gap, .failed], [0, 1, 2, 0], true),
         ] as [([Outcome], [Int], Bool)] {
             let result = try await export(outcomes)
             #expect(result.tried == tried, "\(outcomes)")
             #expect(result.hasEarlyFrame == hasEarlyFrame, "\(outcomes)")
         }
         await #expect(throws: ExportError.self) { _ = try await export([.gap, .gap]) }
+        // Trying again wouldn't help.
+        await #expect(throws: AVError(.unknown)) { _ = try await export([.failed, .fine]) }
+        await #expect(throws: AVError(.diskFull)) { _ = try await export([.early, .diskFull, .fine]) }
+        await #expect(throws: CancellationError.self) { _ = try await export([.early, .cancelled, .fine]) }
     }
 
     /// Rounding may shorten each segment a little, which adds up.
@@ -557,12 +566,13 @@ final class ExporterExportTests {
     /// Exports `last`, after another range if `merged`.
     @discardableResult
     private func export(_ asset: AVAsset, _ last: CMTimeRange, merged: Bool,
-                        to name: String, _ type: AVFileType = .mov) async throws -> URL {
+                        to name: String, _ type: AVFileType = .mov, source: URL? = nil) async throws -> URL {
         let output = folder.appendingPathComponent(name)
         return merged
-            ? try await Exporter.exportMerged(asset: asset, ranges: [range(0, 0.3), last],
+            ? try await Exporter.exportMerged(asset: asset, source: source, ranges: [range(0, 0.3), last],
                                               to: output, fileType: type) { _ in }.url
-            : try await Exporter.export(asset: asset, timeRange: last, to: output, fileType: type) { _ in }
+            : try await Exporter.export(asset: asset, source: source, timeRange: last,
+                                        to: output, fileType: type) { _ in }
     }
 
     @Test(arguments: [false, true])
@@ -618,6 +628,24 @@ final class ExporterExportTests {
             try await export(asset, range(0.3, 4), merged: merged, to: "incomplete", missing.type)
             Issue.record("Exported without all frames")
         } catch ExportError.incompleteVideo {}
+    }
+
+    /// The asset still has the old place of the file then.
+    @Test(arguments: [false, true])
+    func missingTimecodeSuggestsMP4AfterTheDiskIsRenamed(merged: Bool) async throws {
+        let original = try await TestVideo.make(seconds: 2, withTimecode: true)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
+        let asset = AVURLAsset(url: video)
+        _ = try await asset.load(.tracks)
+        let renamed = folder.appendingPathComponent("renamed.mov")
+        try FileManager.default.moveItem(at: video, to: renamed)
+
+        do {
+            try await export(asset, range(0.3, 1), merged: merged, to: "incomplete.mov", source: renamed)
+            Issue.record("Exported without the timecode")
+        } catch ExportError.incompleteTimecodeOrChapters {}
     }
 
     /// They are kept in MP4 files, too.
