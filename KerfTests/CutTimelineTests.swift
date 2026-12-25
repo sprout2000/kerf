@@ -87,6 +87,12 @@ struct CutTimelineTests {
         #expect(seams((.blue, 10, 12)) == [])
     }
 
+    @MainActor private func render(_ model: EditorModel) throws -> NSBitmapImageRep {
+        let renderer = ImageRenderer(content: CutTimeline(playhead: model.playhead)
+            .environmentObject(model).frame(width: 800, height: 66))
+        return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+    }
+
     /// Deleting the segment between two others and moving an edge can bring the same color together.
     @MainActor @Test func touchingSegmentsOfTheSameColorCanBeToldApart() async throws {
         let source = try await TestVideo.make(seconds: 2)
@@ -98,9 +104,7 @@ struct CutTimelineTests {
         // The outline of a selected one would show where it ends.
         model.selectedSegmentID = nil
 
-        let renderer = ImageRenderer(content: CutTimeline(playhead: model.playhead)
-            .environmentObject(model).frame(width: 800, height: 66))
-        let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        let image = try render(model)
         func color(at x: Int) throws -> NSColor { try #require(image.colorAt(x: x, y: 40)) }
         let inside = try color(at: 300)
         #expect(try color(at: 500) == inside)
@@ -118,13 +122,11 @@ struct CutTimelineTests {
         try TestVideo.keepFrames(0.6, of: video)
         let model = EditorModel()
         try #require(await model.load(video))
-        for _ in 0..<500 where model.isScanningKeyframes { try await Task.sleep(for: .milliseconds(10)) }
+        try await wait(for: "keyframe scan") { !model.isScanningKeyframes }
         let missing = try #require(model.missingRanges.first)
         if !isSelected { model.selectedSegmentID = nil }
 
-        let renderer = ImageRenderer(content: CutTimeline(playhead: model.playhead)
-            .environmentObject(model).frame(width: 800, height: 66))
-        let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        let image = try render(model)
         func colors(_ range: ClosedRange<Int>) throws -> Set<NSColor> {
             Set(try range.map { try #require(image.colorAt(x: $0, y: 25)) })
         }

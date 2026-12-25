@@ -83,20 +83,26 @@ final class KeyframeScannerTests {
         }
     }
 
+    enum VideoKind: CaseIterable { case plain, reordered, compressedSound, uncompressedSound }
+
     /// Everything up to the missing part can be exported, but nothing of it. Frames can be stored in
     /// another order than they're shown in, and the sound can end before the picture.
-    @Test(arguments: [0.3, 0.55, 0.8], [(false, false), (true, false), (false, true)])
-    func theMissingPartIsWhatCannotBeExported(kept: Double, kind: (isReordered: Bool, hasSound: Bool)) async throws {
-        let long = try await TestVideo.make(seconds: 4, frameTimes: kind.isReordered ? (0..<120).map { $0 * 20 } : nil)
+    // With uncompressed sound, no frames are in the first half of the file.
+    @Test(arguments: [0.55, 0.7, 0.85], VideoKind.allCases)
+    func theMissingPartIsWhatCannotBeExported(kept: Double, kind: VideoKind) async throws {
+        let long = try await TestVideo.make(
+            seconds: 4, frameTimes: kind == .reordered ? (0..<120).map { $0 * 20 } : nil)
         defer { try? FileManager.default.removeItem(at: long) }
         var original = long
-        if kind.hasSound {
-            let sound = folder.appendingPathComponent("sound.m4a")
-            try TestVideo.writeCompressedSilence(seconds: 4, to: sound)
+        if kind == .compressedSound || kind == .uncompressedSound {
+            let isCompressed = kind == .compressedSound
+            let sound = folder.appendingPathComponent(isCompressed ? "sound.m4a" : "sound.caf")
+            try TestVideo.writeSilence(seconds: 4, compressed: isCompressed, to: sound)
             original = folder.appendingPathComponent("with-sound.mov")
             try await TestVideo.combine([(long, .video), (sound, .audio)], to: original) { _, _ in }
         }
-        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), in: folder)
+        let video = try await TestVideo.exportWithHeaderFirst(
+            AVURLAsset(url: original), as: kind == .uncompressedSound ? .mov : .mp4, in: folder)
         try TestVideo.keepFrames(kept, of: video)
         let missing = try await missingRanges(of: video)
         #expect(missing.count == 1, "\(missing)")
