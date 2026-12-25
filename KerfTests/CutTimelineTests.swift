@@ -60,6 +60,19 @@ struct CutTimelineTests {
         #expect(first.edge == .end)
     }
 
+    /// As after setting the end at the last frame of a long video: there is no room to notice.
+    @Test func overlappingHandlesNextToAnEndOfTheVideoCanBeDraggedAwayFromIt() {
+        var last = CutTimeline.EdgeDrag(edge: .end, handlesOverlap: true, start: 990, end: 999.97,
+                                        startPointerTime: 990, duration: 1000, pointLength: 1)
+        #expect(last.newTime(pointerTime: 995, translation: 5) == 995)
+        #expect(last.edge == .start)
+
+        var first = CutTimeline.EdgeDrag(edge: .start, handlesOverlap: true, start: 0.03, end: 10,
+                                         startPointerTime: 10, duration: 1000, pointLength: 1)
+        #expect(first.newTime(pointerTime: 5, translation: -5) == 5)
+        #expect(first.edge == .end)
+    }
+
     @Test func separateHandlesCanBeDraggedInwards() {
         var drag = CutTimeline.EdgeDrag(edge: .start, start: 100, end: 200, startPointerTime: 100, duration: 1000)
         #expect(drag.newTime(pointerTime: 130, translation: 5) == 130)
@@ -85,6 +98,9 @@ struct CutTimelineTests {
         // Not next to each other in the list.
         #expect(seams((.blue, 10, 100), (.green, 50, 300), (.blue, 100, 200)) == [100])
         #expect(seams((.blue, 10, 12)) == [])
+        // Narrower than a point, as in a long video.
+        #expect(seams((.blue, 100, 100.3)) == [])
+        #expect(seams((.blue, 100, 100.3), (.blue, 100.3, 200)) == [100.3])
     }
 
     @MainActor private func render(_ model: EditorModel) throws -> NSBitmapImageRep {
@@ -109,6 +125,66 @@ struct CutTimelineTests {
         let inside = try color(at: 300)
         #expect(try color(at: 500) == inside)
         #expect(try (398...402).contains { try color(at: $0) != inside })
+    }
+
+    /// The first one is drawn wider than it is, so that it can be seen.
+    @MainActor @Test func aVeryShortSegmentHasASeamWhereItEnds() async throws {
+        let source = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let model = EditorModel()
+        try #require(await model.load(source))
+        func image(secondColor: Int) throws -> NSBitmapImageRep {
+            let (start, end) = (model.duration / 2, model.duration / 2 * 1.001)
+            model.segments = [Segment(start: start, end: end, colorIndex: 0),
+                              Segment(start: end, end: model.duration, colorIndex: secondColor)]
+            model.selectedSegmentID = nil
+            return try render(model)
+        }
+        let (same, other) = (try image(secondColor: 0), try image(secondColor: 1))
+        // Below the row, nothing differs. The seam is darker than both segments together.
+        func brightness(_ image: NSBitmapImageRep) throws -> CGFloat {
+            try (399...402).map { try #require(image.colorAt(x: $0, y: 40)?.usingColorSpace(.deviceRGB)).alphaComponent }
+                .max() ?? 0
+        }
+        let inside = try #require(same.colorAt(x: 500, y: 40)?.usingColorSpace(.deviceRGB)).alphaComponent
+        #expect(try brightness(same) > inside + 0.3)
+        #expect(try brightness(other) < inside + 0.3)
+    }
+
+    /// One that took long to open, while the previous one could still be used.
+    @MainActor @Test(arguments: [CGFloat(60), 30])
+    func aDragDoesNotGoOnInTheNextVideo(y: CGFloat) async throws {
+        let first = try await TestVideo.make(seconds: 2)
+        let second = try await TestVideo.make(seconds: 3)
+        defer { for url in [first, second] { try? FileManager.default.removeItem(at: url) } }
+        let model = EditorModel()
+        try #require(await model.load(first))
+        let (window, view) = makeWindow(showing: CutTimeline(playhead: model.playhead).environmentObject(model),
+                                        width: 800, height: 66)
+        defer { window.close() }
+        window.orderFront(nil)
+        view.layoutSubtreeIfNeeded()
+        func send(_ type: NSEvent.EventType, x: CGFloat) async throws {
+            window.sendEvent(try #require(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: x, y: y), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)))
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await send(.leftMouseDown, x: 400)
+        try await send(.leftMouseDragged, x: 420)
+        try #require(model.currentTime > 0.9)
+
+        try #require(await model.load(second))
+        try #require(model.currentTime == 0)
+        try await send(.leftMouseDragged, x: 440)
+        #expect(model.currentTime == 0)
+        try await send(.leftMouseUp, x: 440)
+        #expect(model.currentTime == 0)
+        // The next one works again.
+        try await send(.leftMouseDown, x: 400)
+        try await send(.leftMouseUp, x: 400)
+        #expect(model.currentTime > 1.4)
     }
 
     /// The colors near the top of the segments, between these positions.

@@ -10,6 +10,8 @@ struct CutTimeline: View {
     /// The segment to select if the gesture ends as a click. Cleared once it's a drag, and kept
     /// past the gesture state's reset, for `onEnded`.
     @State private var clickTarget: Segment.ID?
+    /// The video the gesture began on. Another one that took long to open can replace it meanwhile.
+    @State private var draggedVideo: URL?
 
     private enum DragKind {
         case scrub
@@ -28,6 +30,8 @@ struct CutTimeline: View {
         let startPointerTime: Double
         /// The length of the video.
         let duration: Double
+        /// How long a point is on the timeline.
+        var pointLength: Double = 0
         private(set) var isMoving = false
 
         var edgeTime: Double { edge == .start ? start : end }
@@ -37,9 +41,10 @@ struct CutTimeline: View {
             if !isMoving, abs(translation) >= CutTimeline.clickDistance {
                 isMoving = true
                 // Drag outwards, as there is hardly any room to make the segment shorter.
-                // At the end of the video there is no outwards, so the other edge moves.
+                // At the end of the video there is no outwards, or too little to see, so the other edge moves.
                 if handlesOverlap {
-                    edge = translation < 0 ? (start > 0 ? .start : .end) : (end < duration ? .end : .start)
+                    edge = translation < 0 ? (start > pointLength ? .start : .end)
+                        : (duration - end > pointLength ? .end : .start)
                 }
             }
             return isMoving ? pointerTime + (edgeTime - startPointerTime) : nil
@@ -112,8 +117,8 @@ struct CutTimeline: View {
                 }
                 segments.filter { $0.id != selectedID }.forEach(draw)
                 let spans = segments.map { segment in
-                    let rect = frame(of: segment)
-                    return (color: segment.color, startX: rect.minX, endX: rect.maxX)
+                    // Where they really end: very short ones are drawn wider.
+                    (color: segment.color, startX: x(segment.start), endX: x(segment.end))
                 }
                 var seams = Path()
                 for seam in Self.seams(between: spans) {
@@ -264,8 +269,10 @@ struct CutTimeline: View {
     /// color than those around them, but these change when segments are deleted or trimmed.
     static func seams(between spans: [(color: Color, startX: CGFloat, endX: CGFloat)]) -> [CGFloat] {
         var seams: [CGFloat] = []
-        for left in spans {
-            for right in spans where abs(right.startX - left.endX) < 1 && right.color == left.color {
+        for (i, left) in spans.enumerated() {
+            // Not with itself, or the wrong way round: some are narrower than a point.
+            for (j, right) in spans.enumerated() where i != j && left.startX <= right.startX
+                && abs(right.startX - left.endX) < 1 && right.color == left.color {
                 seams.append((left.endX + right.startX) / 2)
             }
         }
@@ -350,7 +357,8 @@ struct CutTimeline: View {
         return .edge(EdgeDrag(edge: edge, handlesOverlap: endX - startX < Self.handleWidth,
                               start: segment.start, end: segment.end,
                               startPointerTime: unclampedTime(at: point.x, width: width),
-                              duration: model.duration),
+                              duration: model.duration,
+                              pointLength: model.duration / Double(max(1, width - inset * 2))),
                      of: segment.id)
     }
 
@@ -358,6 +366,7 @@ struct CutTimeline: View {
         DragGesture(minimumDistance: 0)
             .updating($drag) { value, drag, _ in
                 if drag == nil {
+                    draggedVideo = model.url
                     let kind = beginDrag(at: value.startLocation, width: width)
                     drag = kind
                     var handleOwner: Segment.ID?
@@ -365,6 +374,7 @@ struct CutTimeline: View {
                     let clicked = clickedSegment(at: value.startLocation, width: width, onHandle: handleOwner != nil)
                     clickTarget = clicked == handleOwner ? nil : clicked
                 }
+                guard draggedVideo == model.url else { return }
                 // Stays a drag even if the pointer comes back.
                 if !Self.isClick(value.translation) { clickTarget = nil }
                 guard let kind = drag else { return }
@@ -391,7 +401,7 @@ struct CutTimeline: View {
             }
             .onEnded { value in
                 // A click (not a drag) selects the segment under it.
-                if Self.isClick(value.translation) {
+                if Self.isClick(value.translation), draggedVideo == model.url {
                     if let clickTarget {
                         model.selectSegment(clickTarget, seek: false)
                         model.scrub(to: time(at: value.location.x, width: width))
