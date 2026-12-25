@@ -133,12 +133,24 @@ enum Exporter {
     ///
     /// Timecode is left out when the ranges have gaps or overlap. It's usually one sample for the
     /// whole video, so the export would just count on there and show wrong times after it.
-    static func makeComposition(asset: AVAsset, ranges: [CMTimeRange]) async throws -> AVMutableComposition {
+    ///
+    /// Ranges on both sides of a cut are read from two copies of the asset. If both need the same frames,
+    /// the export would otherwise write them only once, and show nothing after the cut until the next ones.
+    /// `copy` should have been made along with the asset; see `secondCopy`.
+    static func makeComposition(asset: AVAsset, copy: AVURLAsset? = nil,
+                                ranges: [CMTimeRange]) async throws -> AVMutableComposition {
         let composition = AVMutableComposition()
-        let dropsTimecode = hasGapsOrOverlaps(ranges)
-        let tracks = try await asset.load(.tracks).filter { !dropsTimecode || $0.mediaType != .timecode }
+        let hasCuts = hasGapsOrOverlaps(ranges)
+        let tracks = try await asset.load(.tracks).filter { !hasCuts || $0.mediaType != .timecode }
 
-        var pairs: [(source: AVAssetTrack, target: AVMutableCompositionTrack, range: CMTimeRange)] = []
+        // Without a cut, the same frames can go on.
+        let copy = hasCuts ? copy ?? secondCopy(of: asset) : nil
+        if let copy { try await loadTracks(of: copy) }
+        // Tracks don't keep their asset alive.
+        defer { withExtendedLifetime(copy) {} }
+
+        var pairs: [(source: AVAssetTrack, copy: AVAssetTrack, target: AVMutableCompositionTrack,
+                     range: CMTimeRange)] = []
         for track in tracks {
             let (transform, volume, trackRange, isEnabled) = try await track.load(
                 .preferredTransform, .preferredVolume, .timeRange, .isEnabled)
@@ -151,7 +163,12 @@ enum Exporter {
             target.isEnabled = isEnabled
             if let language { target.languageCode = language }
             if let languageTag { target.extendedLanguageTag = languageTag }
-            pairs.append((track, target, trackRange))
+            var trackCopy = track
+            if let copy {
+                guard let found = try await copy.loadTrack(withTrackID: track.trackID) else { throw ExportError.failed }
+                trackCopy = found
+            }
+            pairs.append((track, trackCopy, target, trackRange))
         }
         // Associations tie a timecode or subtitle track to the track it belongs to.
         for pair in pairs {
@@ -165,32 +182,95 @@ enum Exporter {
         }
 
         var cursor = CMTime.zero
-        for range in ranges {
+        var usesCopy = false
+        for (i, range) in ranges.enumerated() {
+            if i > 0, ranges[i - 1].end != range.start { usesCopy.toggle() }
             for pair in pairs {
                 let overlap = CMTimeRangeGetIntersection(range, otherRange: pair.range)
                 guard overlap.duration > .zero else { continue }
-                try pair.target.insertTimeRange(overlap, of: pair.source, at: cursor + (overlap.start - range.start))
+                try pair.target.insertTimeRange(overlap, of: usesCopy ? pair.copy : pair.source,
+                                                at: cursor + (overlap.start - range.start))
             }
             cursor = cursor + range.duration
         }
         return composition
     }
 
+    /// The same file, but another one to an export, which tells files apart by their URL.
+    ///
+    /// An asset goes on with the file it was loaded from, even if that is renamed or replaced. So make
+    /// and load the copy right along with it: later, there could be another video at the URL.
+    static func secondCopy(of asset: AVAsset) -> AVURLAsset? {
+        guard let url = (asset as? AVURLAsset)?.url,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
+        components.fragment = "2"
+        return components.url.map { AVURLAsset(url: $0, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]) }
+    }
+
+    private static func loadTracks(of copy: AVURLAsset) async throws {
+        do {
+            _ = try await copy.load(.tracks)
+        } catch {
+            // The original doesn't notice that it's gone.
+            try await checkCanRead(copy.url)
+            throw error
+        }
+    }
+
+    /// The source of a composition track, and the parts of it that are shown. Nil if there are none, only
+    /// a gap: such tracks won't be in the file.
+    private static func shownParts(of track: AVCompositionTrack, from source: AVAsset)
+        async throws -> (original: AVAssetTrack, parts: [CMTimeRange])? {
+        let used = track.segments.filter { !$0.isEmpty }
+        guard let id = used.first?.sourceTrackID,
+              let original = try await source.loadTrack(withTrackID: id) else { return nil }
+        // The source may have gaps of its own.
+        let filled = try await original.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
+        let parts = used.flatMap { segment in filled.map { $0.intersection(segment.timeMapping.source) } }
+            .filter { $0.duration > .zero }
+        return parts.isEmpty ? nil : (original, parts)
+    }
+
+    /// Throws if the video in an exported composition of `source` has gaps that it shouldn't have. The
+    /// system doesn't report these.
+    static func checkForGaps(in file: URL, composition: AVComposition, source: AVAsset) async throws {
+        var expected: [Double] = []
+        for track in composition.tracks(withMediaType: .video) {
+            guard let (_, parts) = try await shownParts(of: track, from: source) else { continue }
+            let shown = parts.map(\.duration.seconds).reduce(0, +)
+            expected.append(composition.duration.seconds - shown)
+        }
+        let tracks = try await AVURLAsset(url: file).loadTracks(withMediaType: .video)
+        // Tracks that the format can't hold were left out.
+        guard tracks.count == expected.count else { return }
+        for (track, expected) in zip(tracks, expected) {
+            // Not how long the track is: rounding may shorten each range a little.
+            let gaps = try await track.load(.segments).filter(\.isEmpty)
+                .map(\.timeMapping.target.duration.seconds).reduce(0, +)
+            if gaps > expected + longestIgnoredGap { throw ExportError.failed }
+        }
+    }
+
+    /// In seconds.
+    private static let longestIgnoredGap = 0.1
+
     /// Exports the given ranges back to back as one file; see `export`.
     @discardableResult
     static func exportMerged(asset: AVAsset,
+                             copy: AVURLAsset? = nil,
                              ranges: [CMTimeRange],
                              to url: URL,
                              fileType: AVFileType,
                              makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
                              progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
-        let composition = try await makeComposition(asset: asset, ranges: ranges)
+        let composition = try await makeComposition(asset: asset, copy: copy, ranges: ranges)
         // The video matters more than these, so it's exported even if they can't be read.
         let details = (try? await trackDetails(of: asset, in: composition, for: fileType)) ?? [:]
         // A composition has no metadata of its own.
         do {
             return try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata), to: url,
                                     fileType: fileType, makeWorkFolder: makeWorkFolder, progress: progress) { file in
+                try await checkForGaps(in: file, composition: composition, source: asset)
                 try await add(details, to: file, fileType: fileType)
             }
         } catch ExportError.incompleteVideo {
@@ -251,15 +331,8 @@ enum Exporter {
         let groups = try await source.load(.trackGroups).map { $0.trackIDs.map(\.int32Value) }
         var detailsByType: [AVMediaType: [TrackDetails]] = [:]
         for track in composition.tracks {
-            let used = track.segments.filter { !$0.isEmpty }
-            guard let id = used.first?.sourceTrackID,
-                  let original = try await source.loadTrack(withTrackID: id) else { continue }
-            // Tracks with nothing in the exported ranges, or only a gap, won't be in the file.
-            let filled = try await original.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
-            guard used.contains(where: { segment in
-                filled.contains { $0.intersection(segment.timeMapping.source).duration > .zero }
-            }) else { continue }
-            let group = (groups.firstIndex { $0.contains(id) } ?? -1) + 1
+            guard let (original, _) = try await shownParts(of: track, from: source) else { continue }
+            let group = (groups.firstIndex { $0.contains(original.trackID) } ?? -1) + 1
             let all = try await original.load(.metadata)
             var metadata = all.filter { $0.identifier.map(copiedIdentifiers.contains) ?? false }
             if !metadata.contains(where: { $0.identifier.map(nameIdentifiers.contains) ?? false }),
@@ -382,9 +455,7 @@ enum Exporter {
         // The system's message is about an invalid “sample cursor”. It's the same whether frames
         // are missing from the file or all of it, as when its disk was disconnected.
         if (session.error as? AVError)?.code == .invalidSampleCursor {
-            if let source = sourceURL(of: asset), try await !BlockingIO.run({ _ in canRead(source) }) {
-                throw ExportError.unreadableVideo(source.lastPathComponent)
-            }
+            if let source = sourceURL(of: asset) { try await checkCanRead(source) }
             throw ExportError.incompleteVideo
         }
         // `supportedFileTypes` doesn't depend on the streams, so they may still not fit. Only
@@ -402,6 +473,13 @@ enum Exporter {
     private static func sourceURL(of asset: AVAsset) -> URL? {
         if let asset = asset as? AVURLAsset { return asset.url }
         return (asset as? AVComposition)?.tracks.lazy.flatMap(\.segments).compactMap(\.sourceURL).first
+    }
+
+    /// Throws if the file can't be read, as when its disk was disconnected.
+    private static func checkCanRead(_ file: URL) async throws {
+        guard try await BlockingIO.run({ _ in canRead(file) }) else {
+            throw ExportError.unreadableVideo(file.lastPathComponent)
+        }
     }
 
     private static func canRead(_ file: URL) -> Bool {

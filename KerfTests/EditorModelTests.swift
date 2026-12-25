@@ -1995,6 +1995,31 @@ final class EditorModelTests {
         #expect(started == 2)
     }
 
+    /// All of a merged video is what was opened, even if there's another video at its URL by now, or none.
+    @Test(arguments: [false, true])
+    func aMergeGoesOnWithTheFileThatWasOpened(isReplaced: Bool) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = folder.appendingPathComponent("open.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        try #require(await model.load(video))
+        try await waitForKeyframes()
+        try FileManager.default.moveItem(at: video, to: folder.appendingPathComponent("renamed.mov"))
+        if isReplaced {
+            let other = try await TestVideo.make(seconds: 2, frameDuration: CMTime(value: 1, timescale: 10))
+            try FileManager.default.moveItem(at: other, to: video)
+        }
+
+        model.segments = [Segment(start: 0, end: 0.5, colorIndex: 0), Segment(start: 1, end: 1.5, colorIndex: 1)]
+        startExport(of: model, to: folder)
+        try await wait(for: "export") { !model.isExporting }
+        #expect(model.errorMessage == nil)
+        let output = try #require(model.exportResult?.files.first)
+        for (time, original) in [(0.25, 0.25), (0.75, 1.25)] {
+            try await expectSameFrame(in: output, at: time, as: source, at: original)
+        }
+    }
+
     @Test func openingAnotherVideoIsRefusedWhileExporting() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
