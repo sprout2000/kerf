@@ -10,11 +10,20 @@ import AVFoundation
 /// rounding one to just before its keyframe would pull the previous GOP into an export.
 enum KeyframeScanner {
     /// The file ends before some of its frames.
-    struct IncompleteVideo: Error {}
+    struct IncompleteVideo: Error {
+        /// The parts whose frames or sound are missing, in order, on the asset's timeline.
+        let missing: [CMTimeRange]
+    }
 
     /// Runs off the main actor. Cancelling it doesn't wait for a volume that doesn't respond.
     static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> [CMTime] {
-        let hasOneEdit = try await track.load(.segments).filter { !$0.isEmpty }.count <= 1
+        let edits = try await edits(of: track)
+        var sound: [(track: AVAssetTrack, edits: [CMTimeMapping])] = []
+        for track in try await asset.loadTracks(withMediaType: .audio) {
+            sound.append((track, try await self.edits(of: track)))
+        }
+        // Not changed anymore, for the closure.
+        let soundTracks = sound
         return try await BlockingIO.run { isCancelled in
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
@@ -53,7 +62,14 @@ enum KeyframeScanner {
                 }
             }
             if reader.status == .failed || !isComplete {
-                let isAtEnd = try checkFrames(of: track, after: hasOneEdit ? lastRead : .negativeInfinity)
+                let (isAtEnd, missing) = try missingFrames(of: track, after: edits.count <= 1 ? lastRead : nil)
+                if !missing.isEmpty {
+                    // Only the frames tell whether the video is incomplete, but its sound may end earlier.
+                    let missingSound = soundTracks.flatMap { sound in
+                        shown(((try? missingFrames(of: sound.track, after: nil))?.missing ?? []), edits: sound.edits)
+                    }
+                    throw IncompleteVideo(missing: merged(shown(missing, edits: edits) + missingSound))
+                }
                 if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
             }
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
@@ -61,25 +77,58 @@ enum KeyframeScanner {
         }
     }
 
-    /// Whether `lastRead` is known to be the last frame. Throws `IncompleteVideo` only if the file ends before one
-    /// that wasn't read. The reader may also have stopped because the file couldn't be read for a
-    /// moment, or at all, as when its disk was disconnected.
-    private static func checkFrames(of track: AVAssetTrack, after lastRead: CMTime) throws -> Bool {
-        guard let frame = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return false }
+    private static func edits(of track: AVAssetTrack) async throws -> [CMTimeMapping] {
+        try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping)
+    }
+
+    /// Whether `lastRead` is known to be the last frame, and which of those after it, or of all if it's
+    /// nil, the file ends before. There may be none: the reader may also have stopped because the file
+    /// couldn't be read for a moment, or at all, as when its disk was disconnected.
+    private static func missingFrames(of track: AVAssetTrack,
+                                      after lastRead: CMTime?) throws -> (isAtEnd: Bool, missing: [CMTimeRange]) {
+        guard let frame = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return (false, []) }
         let end = frame.decodeTimeStamp
         // The frames of a MOV file can be in another file.
         let storage = frame.currentChunkStorageURL
-        guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return false }
+        guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return (false, []) }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let fileSize = try file.seekToEnd()
-        // Usually the last one is missing too, but frames can be stored in another order.
+        var missing: [CMTimeRange] = []
+        // Usually these are the last ones, but frames can be stored in another order.
         repeat {
             if frame.currentChunkStorageURL == storage, isMissing(frame.currentSampleStorageRange, fileSize: fileSize) {
-                throw IncompleteVideo()
+                missing.append(CMTimeRange(start: frame.presentationTimeStamp, duration: frame.currentSampleDuration))
             }
-        } while frame.decodeTimeStamp > lastRead && frame.stepInDecodeOrder(byCount: -1) == -1
-        return lastRead == end
+        } while frame.decodeTimeStamp > lastRead ?? .negativeInfinity && frame.stepInDecodeOrder(byCount: -1) == -1
+        return (lastRead == end, missing)
+    }
+
+    /// Where the edits show these parts of a track.
+    static func shown(_ ranges: [CMTimeRange], edits: [CMTimeMapping]) -> [CMTimeRange] {
+        merged(ranges).flatMap { range in
+            edits.compactMap { edit in
+                let part = range.intersection(edit.source)
+                guard !part.isEmpty else { return nil }
+                func time(_ time: CMTime) -> CMTime {
+                    CMTimeMapTimeFromRangeToRange(time, fromRange: edit.source, toRange: edit.target)
+                }
+                return CMTimeRange(start: time(part.start), end: time(part.end))
+            }
+        }
+    }
+
+    /// Joins ranges that overlap, touch or almost do. If frames are stored in another order than
+    /// they're shown in, single ones between missing ones may be there, but are of no use.
+    static func merged(_ ranges: [CMTimeRange]) -> [CMTimeRange] {
+        let gap = CMTime(value: 1, timescale: 2)
+        return ranges.sorted { $0.start < $1.start }.reduce(into: []) { merged, range in
+            if let last = merged.last, range.start <= last.end + gap {
+                merged[merged.count - 1] = CMTimeRange(start: last.start, end: max(last.end, range.end))
+            } else {
+                merged.append(range)
+            }
+        }
     }
 
     /// Whether the file ends before a frame that should be at `location`. A damaged file can give any

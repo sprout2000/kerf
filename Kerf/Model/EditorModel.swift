@@ -51,13 +51,22 @@ final class EditorModel: ObservableObject {
         didSet { keyframes = keyframeTimes.map(\.seconds) }
     }
     private(set) var keyframes: [Double] = []
-    private enum KeyframeScan { case scanning, failed, incompleteVideo, finished }
+    private enum KeyframeScan: Equatable {
+        case scanning, failed, finished
+        case incompleteVideo(missing: [ClosedRange<Double>])
+    }
     @Published private var keyframeScan = KeyframeScan.finished
     var isScanningKeyframes: Bool { keyframeScan == .scanning }
     /// The scan failed. Keyframe cuts then start exactly where marked.
     var areKeyframesUnavailable: Bool { keyframeScan == .failed || isVideoIncomplete }
     /// The scan found that frames are missing from the end of the file.
-    var isVideoIncomplete: Bool { keyframeScan == .incompleteVideo }
+    var isVideoIncomplete: Bool {
+        if case .incompleteVideo = keyframeScan { true } else { false }
+    }
+    /// The parts of an incomplete video that can't be exported, in order.
+    var missingRanges: [ClosedRange<Double>] {
+        if case .incompleteVideo(let missing) = keyframeScan { missing } else { [] }
+    }
     private var assetDuration = CMTime.zero
     /// A multiple of the video track's timescale, so frame times convert without rounding.
     private var timescale: CMTimeScale = 90_000
@@ -453,10 +462,16 @@ final class EditorModel: ObservableObject {
                 guard !Task.isCancelled, asset === self.asset else { return }
                 keyframeTimes = frameStepper?.undoingRounding(of: found) ?? found
                 keyframeScan = .finished
+            } catch let error as KeyframeScanner.IncompleteVideo {
+                guard asset === self.asset else { return }
+                keyframeScan = .incompleteVideo(missing: error.missing.compactMap { range in
+                    let start = clamped(range.start.seconds), end = clamped(range.end.seconds)
+                    return start < end ? start...end : nil
+                })
             } catch {
                 // Editing still works without keyframes.
                 guard asset === self.asset else { return }
-                keyframeScan = error is KeyframeScanner.IncompleteVideo ? .incompleteVideo : .failed
+                keyframeScan = .failed
             }
         }
     }
