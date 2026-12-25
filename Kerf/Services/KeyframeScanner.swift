@@ -18,13 +18,21 @@ enum KeyframeScanner {
     /// Runs off the main actor. Cancelling it doesn't wait for a volume that doesn't respond.
     static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> [CMTime] {
         let edits = try await edits(of: track)
-        var sound: [(track: AVAssetTrack, edits: [CMTimeMapping])] = []
-        for track in try await asset.loadTracks(withMediaType: .audio) {
-            sound.append((track, try await self.edits(of: track)))
+        do {
+            return try await scan(asset: asset, track: track, edits: edits)
+        } catch let error as IncompleteVideo {
+            // Only the frames tell whether the video is incomplete, but its sound may end earlier.
+            var missing = error.missing
+            for track in (try? await asset.loadTracks(withMediaType: .audio)) ?? [] {
+                missing += (try? await missingSound(of: track)) ?? []
+            }
+            try Task.checkCancellation()
+            throw IncompleteVideo(missing: merged(missing))
         }
-        // Not changed anymore, for the closure.
-        let soundTracks = sound
-        return try await BlockingIO.run { isCancelled in
+    }
+
+    private static func scan(asset: AVAsset, track: AVAssetTrack, edits: [CMTimeMapping]) async throws -> [CMTime] {
+        try await BlockingIO.run { isCancelled in
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
@@ -62,14 +70,9 @@ enum KeyframeScanner {
                 }
             }
             if reader.status == .failed || !isComplete {
-                let (isAtEnd, missing) = try missingFrames(of: track, after: edits.count <= 1 ? lastRead : nil)
-                if !missing.isEmpty {
-                    // Only the frames tell whether the video is incomplete, but its sound may end earlier.
-                    let missingSound = soundTracks.flatMap { sound in
-                        shown(((try? missingFrames(of: sound.track, after: nil))?.missing ?? []), edits: sound.edits)
-                    }
-                    throw IncompleteVideo(missing: merged(shown(missing, edits: edits) + missingSound))
-                }
+                let (isAtEnd, missing) = try missingFrames(
+                    of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, isCancelled: isCancelled)
+                if !missing.isEmpty { throw IncompleteVideo(missing: shown(missing, edits: edits)) }
                 if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
             }
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
@@ -81,27 +84,72 @@ enum KeyframeScanner {
         try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping)
     }
 
-    /// Whether `lastRead` is known to be the last frame, and which of those after it, or of all if it's
-    /// nil, the file ends before. There may be none: the reader may also have stopped because the file
-    /// couldn't be read for a moment, or at all, as when its disk was disconnected.
-    private static func missingFrames(of track: AVAssetTrack,
-                                      after lastRead: CMTime?) throws -> (isAtEnd: Bool, missing: [CMTimeRange]) {
+    /// Whether `lastRead` is known to be the last frame, and which parts after it the file ends before.
+    /// There may be none: the reader may also have stopped because the file couldn't be read for a
+    /// moment, or at all, as when its disk was disconnected.
+    private static func missingFrames(of track: AVAssetTrack, after lastRead: CMTime,
+                                      isCancelled: () -> Bool) throws -> (isAtEnd: Bool, missing: [CMTimeRange]) {
         guard let frame = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return (false, []) }
         let end = frame.decodeTimeStamp
         // The frames of a MOV file can be in another file.
         let storage = frame.currentChunkStorageURL
         guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return (false, []) }
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        let fileSize = try file.seekToEnd()
+        let fileSize = try size(of: url)
         var missing: [CMTimeRange] = []
         // Usually these are the last ones, but frames can be stored in another order.
         repeat {
+            if isCancelled() { throw CancellationError() }
             if frame.currentChunkStorageURL == storage, isMissing(frame.currentSampleStorageRange, fileSize: fileSize) {
-                missing.append(CMTimeRange(start: frame.presentationTimeStamp, duration: frame.currentSampleDuration))
+                add(CMTimeRange(start: frame.presentationTimeStamp, duration: frame.currentSampleDuration),
+                    to: &missing)
             }
-        } while frame.decodeTimeStamp > lastRead ?? .negativeInfinity && frame.stepInDecodeOrder(byCount: -1) == -1
+        } while frame.decodeTimeStamp > lastRead && frame.stepInDecodeOrder(byCount: -1) == -1
         return (lastRead == end, missing)
+    }
+
+    /// The parts of a sound track that the file ends before, on the asset's timeline.
+    private static func missingSound(of track: AVAssetTrack) async throws -> [CMTimeRange] {
+        let edits = try await edits(of: track)
+        return try await BlockingIO.run { isCancelled in
+            guard let sample = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return [] }
+            let storage = sample.currentChunkStorageURL
+            guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return [] }
+            let fileSize = try size(of: url)
+            var missing: [CMTimeRange] = []
+            repeat {
+                if isCancelled() { throw CancellationError() }
+                guard sample.currentChunkStorageURL == storage else { continue }
+                // Uncompressed sound has tens of thousands of samples per second, so one by one only in
+                // the chunk that the file ends in.
+                let chunk = sample.currentChunkStorageRange
+                let before = max(0, sample.currentSampleIndexInChunk)
+                let end = sample.presentationTimeStamp + sample.currentSampleDuration
+                if !isMissing(chunk, fileSize: fileSize) {
+                    _ = sample.stepInDecodeOrder(byCount: -before)
+                } else if chunk.offset >= fileSize {
+                    _ = sample.stepInDecodeOrder(byCount: -before)
+                    add(CMTimeRange(start: sample.presentationTimeStamp, end: end), to: &missing)
+                } else if isMissing(sample.currentSampleStorageRange, fileSize: fileSize) {
+                    add(CMTimeRange(start: sample.presentationTimeStamp, end: end), to: &missing)
+                }
+            } while sample.stepInDecodeOrder(byCount: -1) == -1
+            return shown(missing, edits: edits)
+        }
+    }
+
+    private static func size(of file: URL) throws -> UInt64 {
+        let file = try FileHandle(forReadingFrom: file)
+        defer { try? file.close() }
+        return try file.seekToEnd()
+    }
+
+    /// Extends the last range if `range` touches it, as there can be millions of samples.
+    private static func add(_ range: CMTimeRange, to ranges: inout [CMTimeRange]) {
+        if let last = ranges.last, range.start <= last.end, last.start <= range.end {
+            ranges[ranges.count - 1] = last.union(range)
+        } else {
+            ranges.append(range)
+        }
     }
 
     /// Where the edits show these parts of a track.

@@ -192,7 +192,7 @@ struct CutTimeline: View {
                         .offset(x: startX, y: size.height - 4)
                         .accessibilityElement()
                         .accessibilityLabel(Text("Missing part", comment: "VoiceOver label of a part of the timeline whose frames are missing from the video file."))
-                        .accessibilityValue(Text("\(TimeFormat.spoken(missing.lowerBound)) to \(TimeFormat.spoken(missing.upperBound))", comment: "VoiceOver value of a segment: its start and end time, such as “5 seconds to 1 minute, 2 seconds”."))
+                        .accessibilityValue(Self.spokenRange(from: missing.lowerBound, to: missing.upperBound))
                 }
                 ForEach(Array(model.segments.enumerated()), id: \.element.id) { index, segment in
                     let span = span(of: segment, width: size.width)
@@ -213,12 +213,15 @@ struct CutTimeline: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 
+    private static func spokenRange(from start: Double, to end: Double) -> Text {
+        Text("\(TimeFormat.spoken(start)) to \(TimeFormat.spoken(end))", comment: "VoiceOver value of a segment: its start and end time, such as “5 seconds to 1 minute, 2 seconds”.")
+    }
+
     private static func spokenRange(of segment: Segment) -> Text {
+        guard !segment.isEnabled else { return spokenRange(from: segment.start, to: segment.end) }
         let start = TimeFormat.spoken(segment.start)
         let end = TimeFormat.spoken(segment.end)
-        return segment.isEnabled
-            ? Text("\(start) to \(end)", comment: "VoiceOver value of a segment: its start and end time, such as “5 seconds to 1 minute, 2 seconds”.")
-            : Text("\(start) to \(end), excluded from export", comment: "VoiceOver value of a segment that won't be exported: its start and end time.")
+        return Text("\(start) to \(end), excluded from export", comment: "VoiceOver value of a segment that won't be exported: its start and end time.")
     }
 
     /// Goes past the ends of the video, so that an edge grabbed off-centre can still reach them.
