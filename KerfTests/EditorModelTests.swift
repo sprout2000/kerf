@@ -1892,6 +1892,82 @@ final class EditorModelTests {
         #expect(model.errorMessage != nil)
     }
 
+    /// The player goes on with the file, so exports have to find its new place too.
+    @Test(arguments: [ExportMode.separate, .merge], [false, true])
+    func exportsWorkAfterTheDiskIsRenamed(mode: ExportMode, choosesFolder: Bool) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let id = UUID().uuidString.prefix(8)
+        // Only disks in this folder move when they are renamed.
+        let volumes = URL(fileURLWithPath: "/Volumes")
+        let old = volumes.appendingPathComponent("Kerf \(id)", isDirectory: true)
+        let new = volumes.appendingPathComponent("Kerf \(id) ビデオ", isDirectory: true)
+        defer {
+            for url in [old, new] where FileManager.default.fileExists(atPath: url.path) {
+                try? hdiutil("detach", url.path, "-force")
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let disk = try await BlockingIO.runToEnd {
+            let disk = try makeDisk("disk", named: old.lastPathComponent, in: folder)
+            try hdiutil("attach", disk.path, "-nobrowse")
+            return disk
+        }
+        let video = old.appendingPathComponent("holiday.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        let exports = old.appendingPathComponent("exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
+        try #require(await model.load(video))
+        try await waitForKeyframes()
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        if choosesFolder { model.chosenExportFolder = exports }
+
+        try await BlockingIO.runToEnd {
+            try run("/usr/sbin/diskutil", "rename", old.path, new.lastPathComponent)
+        }
+        try await wait(for: "the new place") { model.url != video }
+        let renamed = new.appendingPathComponent("holiday.mov")
+        #expect(model.url?.path == renamed.path)
+        #expect(model.errorMessage == nil)
+        #expect(model.segments.count == 2)
+        let target = choosesFolder ? new.appendingPathComponent("exports") : new
+        let exportFolder = try #require(model.exportFolder)
+        #expect(exportFolder.path == target.path)
+
+        model.export(with: ExportOptions(mode: mode, container: .source, cutMode: .precise, folder: exportFolder))
+        try await wait(for: "the export") { !model.isExporting }
+        #expect(model.errorMessage == nil)
+        guard case .finished(let files) = model.exportResult else {
+            Issue.record("\(String(describing: model.exportResult))")
+            return
+        }
+        #expect(files.count == (mode == .separate ? 2 : 1))
+        #expect(files.allSatisfy { $0.deletingLastPathComponent().path == target.path })
+
+        // Its segments are kept there as well.
+        guard mode == .separate, !choosesFolder else { return }
+        model.moveEdge(of: model.segments[0].id, end: 0.5)
+        let segments = model.segments
+        try await BlockingIO.runToEnd { try hdiutil("detach", new.path, "-force") }
+        try await wait(for: "the message") { model.errorMessage != nil }
+        model.dismissError()
+        try await BlockingIO.runToEnd { try hdiutil("attach", disk.path, "-nobrowse") }
+        model.confirmDiscardingSegments = { _ in
+            Issue.record("Asked to discard the segments")
+            return false
+        }
+        #expect(await model.load(renamed))
+        #expect(model.segments == segments)
+    }
+
+    @Test(arguments: [("/Volumes/A/b/c.mov", "/Volumes/New/b/c.mov"), ("/Volumes/A", "/Volumes/New"),
+                      ("/Volumes/AB/c.mov", "/Volumes/AB/c.mov"), ("/Users/A/c.mov", "/Users/A/c.mov")])
+    func onlyFilesOnARenamedDiskMove(path: String, expected: String) {
+        let moved = EditorModel.moved(URL(fileURLWithPath: path), from: URL(fileURLWithPath: "/Volumes/A"),
+                                      to: URL(fileURLWithPath: "/Volumes/New"))
+        #expect(moved.path == expected)
+    }
+
     @Test func aVideoOpensIfItsDiskIsRenamedButStaysInPlace() async throws {
         let volume = try #require(try source.resourceValues(forKeys: [.volumeURLKey]).volume)
         model.seek(to: 1)
