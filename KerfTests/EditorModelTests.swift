@@ -2142,6 +2142,26 @@ final class EditorModelTests {
         #expect(files.count == 1)
     }
 
+    @Test func aSegmentWithoutPictureAndSoundIsNamedAndTheOthersAreExported() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = try await TestVideo.makeWithGap(from: source, in: folder)
+        try #require(await model.load(video))
+        for time in [0.7, 1.3] {
+            model.seek(to: time)
+            model.splitSelectedSegment()
+        }
+        try #require(model.segments.count == 3)
+        startExport(of: model, to: folder, mode: .separate)
+        try await wait(for: "export") { !model.isExporting }
+
+        #expect(model.exportResult == nil)
+        #expect(model.exportedDespiteError.count == 2)
+        let message = try #require(model.errorMessage)
+        #expect(message.contains("#2") && !message.contains("#1") && !message.contains("#3"))
+        #expect(message.contains(try #require(ExportError.noPictureOrSound.errorDescription)))
+    }
+
     /// Which of the videos show a frame too early is up to the encoder.
     @Test func aFrameThatMayAppearTooEarlyIsMentioned() async throws {
         let folder = try TestVideo.makeTemporaryFolder()

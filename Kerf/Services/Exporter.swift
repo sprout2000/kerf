@@ -38,6 +38,8 @@ enum ExportError: LocalizedError {
     case unsupportedFileType(AVFileType)
     case failed
     case nothingToExport
+    /// The video has a gap in all of its tracks there.
+    case noPictureOrSound
     case folderNotFound(String)
     /// Frames or sound to be exported are missing from the file.
     case incompleteVideo
@@ -57,6 +59,8 @@ enum ExportError: LocalizedError {
             return String(localized: "The export failed.")
         case .nothingToExport:
             return String(localized: "There are no enabled segments to export.")
+        case .noPictureOrSound:
+            return String(localized: "The selected part of this video has neither picture nor sound, so there's nothing to export.")
         case .folderNotFound(let name):
             return String(localized: "The folder “\(name)” can't be found. It may have been moved or renamed. Choose where to save again.")
         case .incompleteVideo:
@@ -74,7 +78,8 @@ enum Exporter {
     /// Whether other ranges of the same video may still be exported to the same folder after this error.
     static func mayOnlyAffectOneRange(_ error: Error) -> Bool {
         switch error {
-        case ExportError.incompleteVideo, ExportError.incompleteTimecodeOrChapters, ExportError.failed: return true
+        case ExportError.incompleteVideo, ExportError.incompleteTimecodeOrChapters, ExportError.noPictureOrSound,
+             ExportError.failed: return true
         case let error as AVError: return error.code != .diskFull
         default: return false
         }
@@ -585,6 +590,9 @@ enum Exporter {
             if let timeRange { session.timeRange = timeRange }
             if let metadata { session.metadata = metadata }
             try await run(session, asset: asset, fileType: fileType, progress: progress)
+            // The system reports no error if it saves a file without picture and sound.
+            let types = try await AVURLAsset(url: workURL).load(.tracks).map(\.mediaType)
+            guard types.contains(where: [.video, .audio, .muxed].contains) else { throw ExportError.noPictureOrSound }
             try await finish(workURL)
             let saved = try await moveIntoPlace(workURL, url)
             // Not waited for: cancelling meanwhile could make the saved file count as cancelled.
