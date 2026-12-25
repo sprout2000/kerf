@@ -566,12 +566,13 @@ final class ExporterExportTests {
     /// Exports `last`, after another range if `merged`.
     @discardableResult
     private func export(_ asset: AVAsset, _ last: CMTimeRange, merged: Bool,
-                        to name: String, _ type: AVFileType = .mov) async throws -> URL {
+                        to name: String, _ type: AVFileType = .mov, source: URL? = nil) async throws -> URL {
         let output = folder.appendingPathComponent(name)
         return merged
-            ? try await Exporter.exportMerged(asset: asset, ranges: [range(0, 0.3), last],
+            ? try await Exporter.exportMerged(asset: asset, source: source, ranges: [range(0, 0.3), last],
                                               to: output, fileType: type) { _ in }.url
-            : try await Exporter.export(asset: asset, timeRange: last, to: output, fileType: type) { _ in }
+            : try await Exporter.export(asset: asset, source: source, timeRange: last,
+                                        to: output, fileType: type) { _ in }
     }
 
     @Test(arguments: [false, true])
@@ -637,21 +638,12 @@ final class ExporterExportTests {
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
         try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
         let asset = AVURLAsset(url: video)
-        let copy = try #require(Exporter.secondCopy(of: asset))
-        _ = try await (asset.load(.tracks), copy.load(.tracks))
+        _ = try await asset.load(.tracks)
         let renamed = folder.appendingPathComponent("renamed.mov")
         try FileManager.default.moveItem(at: video, to: renamed)
 
-        let output = folder.appendingPathComponent("incomplete.mov")
         do {
-            if merged {
-                try await Exporter.exportMerged(asset: asset, copy: copy, source: renamed,
-                                                ranges: [range(0.3, 0.6), range(0.6, 1)], to: output,
-                                                fileType: .mov, progress: { _ in })
-            } else {
-                try await Exporter.export(asset: asset, source: renamed, timeRange: range(0.3, 1), to: output,
-                                          fileType: .mov, progress: { _ in })
-            }
+            try await export(asset, range(0.3, 1), merged: merged, to: "incomplete.mov", source: renamed)
             Issue.record("Exported without the timecode")
         } catch ExportError.incompleteTimecodeOrChapters {}
     }
