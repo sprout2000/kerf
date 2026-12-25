@@ -151,6 +151,14 @@ final class EditorModel: ObservableObject {
         let modificationDate: Date
     }
     private var fileVersion: FileVersion?
+    /// Where a file is on its disk, wherever that is mounted.
+    private struct PlaceOnDisk: Equatable {
+        let disk: String
+        let path: [String]
+    }
+    private var placeOnDisk: PlaceOnDisk?
+    /// Where the disk with the video was mounted until it was disconnected.
+    private var lostVolume: URL?
     /// All since the launch, for a video that is still being opened. See `volumeChanged`.
     private var changedVolumes: [String] = []
 
@@ -429,14 +437,22 @@ final class EditorModel: ObservableObject {
             let url = try await BlockingIO.run { [findOriginal] _ in try findOriginal(url) }
             foundURL = url
             let earlierChanges = changedVolumes.count
-            let (volume, fileVersion) = try await BlockingIO.run { _ in
-                let values = try? url.resolvingSymlinksInPath()
-                    .resourceValues(forKeys: [.volumeURLKey, .fileSizeKey, .contentModificationDateKey])
+            let (volume, fileVersion, placeOnDisk) = try await BlockingIO.run { _ in
+                let values = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [
+                    .volumeURLKey, .fileSizeKey, .contentModificationDateKey, .volumeUUIDStringKey, .canonicalPathKey,
+                ])
                 var version: FileVersion?
                 if let size = values?.fileSize, let date = values?.contentModificationDate {
                     version = FileVersion(size: size, modificationDate: date)
                 }
-                return (values?.volume, version)
+                var place: PlaceOnDisk?
+                if let disk = values?.volumeUUIDString, let path = values?.canonicalPath,
+                   let root = try? values?.volume?.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath,
+                   case let (path, root) = (URL(fileURLWithPath: path).pathComponents,
+                                            URL(fileURLWithPath: root).pathComponents), path.starts(with: root) {
+                    place = PlaceOnDisk(disk: disk, path: Array(path.dropFirst(root.count)))
+                }
+                return (values?.volume, version, place)
             }
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             let assetCopy = Exporter.secondCopy(of: asset)
@@ -463,9 +479,10 @@ final class EditorModel: ObservableObject {
             // Its options were opened for the previous video while this one was loading.
             isExportSheetPresented = false
             // The same video, whose disk is back after it was disconnected: editing goes on.
-            // The paths, as the URLs can encode the same name in different ways.
-            let isBack = self.asset == nil && self.url?.path == url.path
-                && fileVersion != nil && self.fileVersion == fileVersion
+            // The paths, as the URLs can encode the same name in different ways. The disk may be mounted
+            // in another place now.
+            let isSamePlace = self.url?.path == url.path || placeOnDisk != nil && self.placeOnDisk == placeOnDisk
+            let isBack = self.asset == nil && isSamePlace && fileVersion != nil && self.fileVersion == fileVersion
             // Only now: the video can be opened, and edits made while it was loading count too.
             if hasSegmentsToLose, !isBack {
                 isConfirmingDiscard = true
@@ -485,6 +502,7 @@ final class EditorModel: ObservableObject {
             self.url = url
             self.volume = volume
             self.fileVersion = fileVersion
+            self.placeOnDisk = placeOnDisk
             self.duration = seconds
             self.assetDuration = cmDuration
             self.timescale = frameSource.timescale
@@ -497,8 +515,12 @@ final class EditorModel: ObservableObject {
             self.damagedRanges = []
             if isBack {
                 // So is the folder, if it's on the same disk.
-                if let volume, let folder = chosenExportFolder, Self.isFile(folder, on: volume) {
-                    isExportFolderDisconnected = false
+                if let volume, let folder = chosenExportFolder {
+                    if isExportFolderDisconnected, let lostVolume, Self.isFile(folder, on: lostVolume) {
+                        chosenExportFolder = Self.moved(folder, from: lostVolume, to: volume)
+                    } else if Self.isFile(folder, on: volume) {
+                        isExportFolderDisconnected = false
+                    }
                 }
             } else {
                 self.chosenExportFolder = nil
@@ -655,6 +677,7 @@ final class EditorModel: ObservableObject {
         }
         guard old.path == volume?.path else { return }
         volume = new
+        lostVolume = new == nil ? old : nil
         guard new == nil, let url else { return }
         // The player itself doesn't notice: its time goes on without a picture.
         releaseVideo()
@@ -718,7 +741,8 @@ final class EditorModel: ObservableObject {
             playbackFailed(of: player.currentItem)
         } else if player.timeControlStatus == .paused {
             // Interrupts a running seek, so playback never starts from an older position.
-            if currentTime >= duration - 0.01 {
+            // The last frame may be shorter than that.
+            if currentTime >= duration - min(0.01, 0.5 / frameRate) {
                 playhead.time = 0
                 startSeek(to: mediaTime(0))
             } else if let pendingSeek {
@@ -1136,7 +1160,9 @@ final class EditorModel: ObservableObject {
             let range = exportRange(for: segment, cutMode: .keyframe)
             let markedStart = mediaTime(segment.start)
             let latestEnd = ranges.map(\.end).max() ?? .zero
-            if let last = ranges.last, last.end == latestEnd, range.start <= last.end, last.end <= markedStart {
+            // A keyframe just after the marked start counts too, but leaves no gap.
+            if let last = ranges.last, last.end == latestEnd, min(range.start, markedStart) <= last.end,
+               last.end <= markedStart {
                 // Keep the start: moving it back could repeat a range before the last one.
                 ranges[ranges.count - 1] = CMTimeRange(start: last.start, end: range.end)
                 kept += (markedStart - last.end).seconds
@@ -1144,7 +1170,7 @@ final class EditorModel: ObservableObject {
                 ranges.append(exportRange(for: segment, cutMode: .precise))
                 startsSomeWhereMarked = true
             } else {
-                if !ranges.isEmpty { kept += (markedStart - range.start).seconds }
+                if !ranges.isEmpty { kept += max(0, (markedStart - range.start).seconds) }
                 ranges.append(range)
             }
         }
@@ -1296,6 +1322,9 @@ final class EditorModel: ObservableObject {
     /// saved, but no longer than `limit`: their volumes may not respond.
     func finishForQuitting(within limit: Duration) async {
         isQuitting = true
+        // A video that is still being opened could ask about the segments once more.
+        loadGeneration += 1
+        loadingURL = nil
         // Its Export button would still start one.
         isExportSheetPresented = false
         cancelExport()
