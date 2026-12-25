@@ -3,6 +3,8 @@
 A lossless video cutter for macOS, built with SwiftUI and AVFoundation.
 Inspired by [LosslessCut](https://github.com/mifi/lossless-cut).
 
+<img alt="Kerf showing a video with three segments on the timeline and in the sidebar" src="./images/screenshot.webp">
+
 Kerf trims and splits videos by copying the existing audio and video streams
 instead of re-encoding them, so exports are fast and keep the original quality.
 
