@@ -135,6 +135,45 @@ final class ExporterExportTests {
     /// In the still part of `TestVideo.makeStill`.
     private let cutsWithinAFrame = [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)]
 
+    /// The frames don't start at multiples of 1/600 s.
+    @Test(arguments: [CMTimeScale(48), 90, 144], [AVFileType.mov, .mp4])
+    func manyCutsStayExact(fps: CMTimeScale, type: AVFileType) async throws {
+        let frames = try await TestVideo.make(seconds: 2, frameDuration: CMTime(value: 1, timescale: fps))
+        defer { try? FileManager.default.removeItem(at: frames) }
+        let sound = folder.appendingPathComponent("sound.caf")
+        try TestVideo.writeSilence(seconds: 2, to: sound)
+        let video = folder.appendingPathComponent("many cuts.mov")
+        try await TestVideo.combine([(frames, .video), (sound, .audio)], to: video) { i, track in
+            if i == 0 { track.naturalTimeScale = fps }
+        }
+
+        let asset = AVURLAsset(url: video)
+        try #require(try await asset.loadTracks(withMediaType: .video)[0].load(.naturalTimeScale) == fps)
+
+        var ranges: [CMTimeRange] = []
+        var next: Int64 = 0
+        while next + 6 < 2 * Int64(fps) {
+            // Pieces of 2, 3 and 5 frames, without the frame between them.
+            let count: Int64 = [2, 3, 5][ranges.count % 3]
+            ranges.append(CMTimeRange(start: CMTime(value: next, timescale: fps),
+                                      duration: CMTime(value: count, timescale: fps)))
+            next += count + 1
+        }
+        let output = folder.appendingPathComponent("merged.\(type == .mov ? "mov" : "mp4")")
+        try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: type) { _ in }
+
+        let expected = ranges.map(\.duration.seconds).reduce(0, +)
+        let tracks = try await AVURLAsset(url: output).load(.tracks)
+        #expect(tracks.map(\.mediaType) == [.video, .audio])
+        for track in tracks {
+            #expect(abs(try await track.load(.timeRange).end.seconds - expected) < 0.0001, "\(track.mediaType)")
+            for segment in try await track.load(.segments) {
+                let start = segment.timeMapping.target.start.seconds * Double(fps)
+                #expect(abs(start - start.rounded()) < 0.01, "\(track.mediaType) at \(start) frames")
+            }
+        }
+    }
+
     /// Merges the segments of `cutsWithinAFrame`, and counts how often they were exported for that.
     private func exportCounting(_ asset: AVURLAsset, copy: AVURLAsset? = nil, to output: URL,
                                 _ fileType: AVFileType = .mov, placements: [Exporter.CutPlacement])
