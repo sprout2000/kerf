@@ -14,7 +14,8 @@ enum KeyframeScanner {
 
     /// Runs off the main actor. Cancelling it doesn't wait for a volume that doesn't respond.
     static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> [CMTime] {
-        try await BlockingIO.run { isCancelled in
+        let hasOneEdit = try await track.load(.segments).filter { !$0.isEmpty }.count <= 1
+        return try await BlockingIO.run { isCancelled in
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
@@ -27,8 +28,8 @@ enum KeyframeScanner {
             var times: [CMTime] = []
             var hasKeyframes = false
             // The reader often stops at missing frames without an error, but only marks the real end with
-            // `permanentEmptyMedia`, and never in some formats, such as AVI. The times can't tell: hidden frames may
-            // reach the end early.
+            // `permanentEmptyMedia`, and never in some formats, such as AVI. With several edits, the times
+            // can't tell: an earlier one, or its hidden frames, may reach the last frame.
             var isComplete = false
             var lastRead = CMTime.negativeInfinity
             while let sample = output.copyNextSampleBuffer() {
@@ -52,7 +53,7 @@ enum KeyframeScanner {
                 }
             }
             if reader.status == .failed || !isComplete {
-                let isAtEnd = try checkFrames(of: track, after: lastRead)
+                let isAtEnd = try checkFrames(of: track, after: hasOneEdit ? lastRead : .negativeInfinity)
                 if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
             }
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
@@ -60,16 +61,15 @@ enum KeyframeScanner {
         }
     }
 
-    /// Whether `lastRead` is the last frame. Throws `IncompleteVideo` only if the file ends before one
+    /// Whether `lastRead` is known to be the last frame. Throws `IncompleteVideo` only if the file ends before one
     /// that wasn't read. The reader may also have stopped because the file couldn't be read for a
     /// moment, or at all, as when its disk was disconnected.
     private static func checkFrames(of track: AVAssetTrack, after lastRead: CMTime) throws -> Bool {
-        // Without a list of its frames, there's no telling.
-        guard let frame = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return true }
+        guard let frame = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return false }
         let end = frame.decodeTimeStamp
         // The frames of a MOV file can be in another file.
         let storage = frame.currentChunkStorageURL
-        guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return true }
+        guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return false }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let fileSize = try file.seekToEnd()
