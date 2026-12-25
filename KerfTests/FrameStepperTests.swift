@@ -128,6 +128,34 @@ final class FrameStepperTests {
                                         to: output, fileType: .mov) { _ in }
         try await expectSteppingVisitsEveryFrame(of: output)
     }
+
+    /// The app would freeze on a disk that stops responding, as frames are looked up on the main thread.
+    @Test(arguments: ["mov", "ts"])
+    func framesAreFoundWithoutReadingTheFile(pathExtension: String) async throws {
+        let video = pathExtension == "ts" ? try await TestVideo.makeTransportStream(from: source, in: folder) : source
+        func loadTrack() async throws -> FrameStepper.Source {
+            let asset = AVURLAsset(url: video, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            return try await FrameStepper.Source(track, duration: asset.load(.duration))
+        }
+        func stops(_ track: FrameStepper.Source) -> [CMTime?] {
+            let stepper = track.frames()
+            return [stepper.firstFrame] + (0..<60).map { stepper.time(from: .zero, by: $0) }
+        }
+        let expected = try await stops(loadTrack())
+        #expect(Set(expected.compactMap { $0?.seconds }).count == 60)
+        // Not asked for any frames yet.
+        let loaded = try await loadTrack()
+
+        // Whatever is read from now on is wrong.
+        let size = try Data(contentsOf: video).count
+        let file = try FileHandle(forWritingTo: video)
+        try file.write(contentsOf: Data(count: size))
+        try file.close()
+        await #expect(throws: (any Error).self) { try await AVURLAsset(url: video).load(.tracks) }
+
+        #expect(stops(loaded) == expected)
+    }
 }
 
 /// Edits that a recorded video doesn't have, put together from a 30 fps video of two seconds.

@@ -971,16 +971,19 @@ final class ExporterExportTests {
         let output = folder.appendingPathComponent("cancelled.mov")
         let asset = AVURLAsset(url: source)
         let recorder = ProgressRecorder()
+        let countBefore = OSAllocatedUnfairLock(initialState: 0)
         let task = Task {
             try await Exporter.export(asset: asset, timeRange: nil, to: output, fileType: .mov) {
                 recorder.record($0)
             } finish: { _ in
                 withUnsafeCurrentTask { $0?.cancel() }
+                countBefore.withLock { $0 = recorder.all.count }
             }
         }
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
-        #expect(recorder.last != 1)
+        // The last one before may already be 1, as the video itself is complete.
+        #expect(recorder.all.count == countBefore.withLock { $0 })
     }
 
     @Test func theWorkFolderIsRemovedAfterASuccessfulExport() async throws {
