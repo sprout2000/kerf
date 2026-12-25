@@ -303,13 +303,29 @@ final class KeyframeScannerTests {
         #expect(try await result(video).damaged.isEmpty)
         try await TestVideo.damage(video, damage.times, with: damage.byte)
         let result = try await result(video)
-        let next = try #require(try await scan(video).first { $0 >= damage.times.upperBound - 0.001 })
+        let next = try #require(result.keyframes.map(\.seconds).first { $0 >= damage.times.upperBound - 0.001 })
         #expect(result.damaged.count == 1)
         let damaged = try #require(result.damaged.first)
         // HEVC frames shown a little earlier can build on the damaged ones too.
         let tolerance = codec == .hevc ? 0.15 : 0.01
         #expect(isApproximately(damaged.start.seconds, damage.times.lowerBound, tolerance: tolerance))
         #expect(isApproximately(damaged.end.seconds, next))
+    }
+
+    /// Decoding can start at these too, but frames stored after one and shown before it still need others.
+    @Test func damageEndsAtAPartialSyncFrame() async throws {
+        let video = try copyOfSource()
+        try await TestVideo.damage(video, 0.7..<0.8)
+        var frames = try await TestVideo.samples(of: video, .video)
+        frames[27].sampleAttachments[0][.notSync] = true
+        frames[27].sampleAttachments[0][.partialSync] = true
+        frames.swapAt(26, 27)
+        var damage = KeyframeScanner.Damage()
+        frames.forEach { damage.add($0) }
+        let parts = KeyframeScanner.merged(damage.parts)
+        #expect(parts.count == 1)
+        #expect(isApproximately(try #require(parts.first).start.seconds, 0.7))
+        #expect(isApproximately(try #require(parts.first).end.seconds, 0.9))
     }
 
     @Test func damageGoesOnToTheEndWithoutAnotherKeyframe() async throws {
