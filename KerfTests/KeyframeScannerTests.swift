@@ -115,19 +115,46 @@ final class KeyframeScannerTests {
         #expect(try await scan(stream).count == all.count)
     }
 
-    /// The last frame is there, but not those that are stored after it.
-    @Test func framesMissingBeforeTheLastOneAreNoticed() async throws {
+    /// Edits can show the end of the video first. Having read the last frame doesn't mean then that
+    /// the other edits were read too.
+    @Test func framesMissingInALaterEditAreNoticed() async throws {
         let long = try await TestVideo.make(seconds: 5)
         defer { try? FileManager.default.removeItem(at: long) }
-        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
+        let composition = try await Exporter.makeComposition(
+            asset: AVURLAsset(url: long), ranges: [range(0, 2.2), range(3.2, 5)])
+        let video = try await TestVideo.exportWithHeaderFirst(composition, in: folder)
+        var data = try Data(contentsOf: video)
+        // Edits of 12 bytes each, after the version and count.
+        let edits = try #require(data.range(of: Data("elst".utf8))).upperBound + 8
+        let version = data[edits - 8], count = Int(data[edits - 1])
+        try #require(version == 0 && count >= 2)
+        let reversed = (0..<count).reversed().map { data.subdata(in: edits + $0 * 12..<edits + ($0 + 1) * 12) }
+        data.replaceSubrange(edits..<edits + count * 12, with: Data(reversed.joined()))
+        try data.write(to: video)
+        #expect(try await scan(video).count >= 7)
+
+        try moveFramesPastTheEnd(of: video) { _ in 0 }
+        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
+    }
+
+    /// Makes the file end before the group of frames that `pick` returns for the number of groups.
+    private func moveFramesPastTheEnd(of video: URL, pick: (Int) -> Int) throws {
         var data = try Data(contentsOf: video)
         // The locations of the groups of frames, after the version and count.
         let table = try #require(data.range(of: Data("stco".utf8))).upperBound + 4
         let count = data[table..<table + 4].reduce(0) { $0 << 8 | Int($1) }
         try #require(count >= 3)
-        let entry = table + 4 + count / 2 * 4
+        let entry = table + 4 + pick(count) * 4
         withUnsafeBytes(of: UInt32(data.count + 1000).bigEndian) { data.replaceSubrange(entry..<entry + 4, with: $0) }
         try data.write(to: video)
+    }
+
+    /// The last frame is there, but not those that are stored after it.
+    @Test func framesMissingBeforeTheLastOneAreNoticed() async throws {
+        let long = try await TestVideo.make(seconds: 5)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
+        try moveFramesPastTheEnd(of: video) { $0 / 2 }
         await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
     }
 
