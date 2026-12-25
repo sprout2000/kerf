@@ -334,6 +334,26 @@ enum TestVideo {
         try data[..<end].write(to: video)
     }
 
+    /// Overwrites the frames of these times, in seconds, as if a download had left a gap in the file.
+    static func damage(_ video: URL, _ times: Range<Double>, with byte: UInt8 = 0) async throws {
+        let asset = AVURLAsset(url: video)
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        var data = try Data(contentsOf: video)
+        // Tracks don't keep their asset.
+        try withExtendedLifetime(asset) {
+            let frame = try #require(track.makeSampleCursorAtFirstSampleInDecodeOrder())
+            repeat {
+                // Between the starts of frames, so that rounding doesn't matter.
+                let time = frame.presentationTimeStamp.seconds + 0.01
+                guard times.contains(time) else { continue }
+                let location = frame.currentSampleStorageRange
+                let bytes = Int(location.offset)..<Int(location.offset + location.length)
+                data.replaceSubrange(bytes, with: Data(repeating: byte, count: bytes.count))
+            } while frame.stepInDecodeOrder(byCount: 1) == 1
+        }
+        try data.write(to: video)
+    }
+
     /// A file that is named like a video but can't be opened.
     static func makeDamaged() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("kerf-test-\(UUID().uuidString).mp4")

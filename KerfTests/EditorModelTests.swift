@@ -1438,7 +1438,8 @@ final class EditorModelTests {
     @Test func keyframeCutsDoNotGoBackOverAMissingPart() async throws {
         let keyframes = [0, 0.5, 1.5].map { CMTime(seconds: $0, preferredTimescale: 600) }
         model.scanForKeyframes = { _, _ in
-            throw KeyframeScanner.IncompleteVideo(missing: [range(0.7, 0.9), range(1, 1.5)], keyframes: keyframes)
+            throw KeyframeScanner.IncompleteVideo(missing: [range(0.7, 0.9), range(1, 1.5)],
+                                                  found: .init(keyframes: keyframes))
         }
         await model.load(source)
         try await waitForKeyframes()
@@ -1481,6 +1482,27 @@ final class EditorModelTests {
         await model.load(source)
         #expect(!model.isVideoIncomplete)
         #expect(model.missingRanges.isEmpty)
+    }
+
+    @Test func damagedFramesAreNoticedOnOpening() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = folder.appendingPathComponent("damaged.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        try await TestVideo.damage(video, 0.5..<1)
+        await model.load(video)
+        try await waitForKeyframes()
+        #expect(model.damagedRanges.count == 1)
+        let damaged = try #require(model.damagedRanges.first)
+        #expect(isApproximately(damaged.lowerBound, 0.5) && isApproximately(damaged.upperBound, 1))
+        #expect(!model.isVideoIncomplete, "All of it can be exported")
+        #expect(!model.areKeyframesUnavailable)
+        #expect(model.canExport)
+
+        await model.load(source)
+        #expect(model.damagedRanges.isEmpty)
+        try await waitForKeyframes()
+        #expect(model.damagedRanges.isEmpty)
     }
 
     @Test func missingSoundIsNoticedOnOpening() async throws {
@@ -1659,7 +1681,9 @@ final class EditorModelTests {
         defer { window.close() }
         // As if the disk had been disconnected before the scan was done.
         model.scanForKeyframes = { asset, track in
-            try await Array(KeyframeScanner.scan(asset: asset, track: track).prefix(1))
+            var result = try await KeyframeScanner.scan(asset: asset, track: track)
+            result.keyframes = Array(result.keyframes.prefix(1))
+            return result
         }
         try #require(await model.load(video))
         try await waitForPlayer()

@@ -99,6 +99,8 @@ final class EditorModel: ObservableObject {
     var missingRanges: [ClosedRange<Double>] {
         if case .incompleteVideo(let missing) = keyframeScan { missing } else { [] }
     }
+    /// The parts with damaged frames, in order. They can be exported, but stay damaged.
+    @Published private(set) var damagedRanges: [ClosedRange<Double>] = []
     private var assetDuration = CMTime.zero
     /// A multiple of the video track's timescale, so frame times convert without rounding.
     private var timescale: CMTimeScale = 90_000
@@ -146,7 +148,7 @@ final class EditorModel: ObservableObject {
     /// Asks whether to open the video at the URL and lose the segments of this one. Tests replace it.
     lazy var confirmDiscardingSegments: (URL) async -> Bool = { [unowned self] in await askToDiscardSegments(for: $0) }
     /// Tests replace it to make the scan fail.
-    var scanForKeyframes: (AVAsset, AVAssetTrack) async throws -> [CMTime] = KeyframeScanner.scan
+    var scanForKeyframes: (AVAsset, AVAssetTrack) async throws -> KeyframeScanner.Result = KeyframeScanner.scan
     /// Tests replace it to act like a disk that doesn't respond.
     var findOriginal: (URL) throws -> URL = EditorModel.original
     /// Tests replace it to act like a folder that doesn't respond.
@@ -426,6 +428,7 @@ final class EditorModel: ObservableObject {
             self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
             self.hasChapters = !chapterLocales.isEmpty
             self.keyframeTimes = []
+            self.damagedRanges = []
             if !isBack {
                 self.chosenExportFolder = nil
                 self.pendingSeek = nil
@@ -489,8 +492,16 @@ final class EditorModel: ObservableObject {
         return tracks.first
     }
 
-    private func setKeyframes(_ times: [CMTime]) {
-        keyframeTimes = frameStepper?.undoingRounding(of: times) ?? times
+    private func setScanResult(_ result: KeyframeScanner.Result) {
+        keyframeTimes = frameStepper?.undoingRounding(of: result.keyframes) ?? result.keyframes
+        damagedRanges = seconds(of: result.damaged)
+    }
+
+    private func seconds(of ranges: [CMTimeRange]) -> [ClosedRange<Double>] {
+        ranges.compactMap { range in
+            let start = clamped(range.start.seconds), end = clamped(range.end.seconds)
+            return start < end ? start...end : nil
+        }
     }
 
     private func scanKeyframes(asset: AVAsset, track: AVAssetTrack) {
@@ -499,15 +510,12 @@ final class EditorModel: ObservableObject {
             do {
                 let found = try await scanForKeyframes(asset, track)
                 guard !Task.isCancelled, asset === self.asset else { return }
-                setKeyframes(found)
+                setScanResult(found)
                 keyframeScan = .finished
             } catch let error as KeyframeScanner.IncompleteVideo {
                 guard asset === self.asset else { return }
-                setKeyframes(error.keyframes)
-                keyframeScan = .incompleteVideo(missing: error.missing.compactMap { range in
-                    let start = clamped(range.start.seconds), end = clamped(range.end.seconds)
-                    return start < end ? start...end : nil
-                })
+                setScanResult(error.found)
+                keyframeScan = .incompleteVideo(missing: seconds(of: error.missing))
             } catch {
                 // Editing still works without keyframes.
                 guard asset === self.asset else { return }
