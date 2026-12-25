@@ -63,7 +63,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "“%@”には中身がないため、開けません。録画またはコピーに失敗した可能性があります。"
           }
         },
@@ -81,42 +81,42 @@
         }
       }
     },
-    "“%@” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V)." : {
+    "“%@” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V, TS)." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "„%@“ kann nicht geöffnet werden. Kerf unterstützt Videodateien, die macOS abspielen kann (MOV, MP4, M4V)."
+            "value" : "„%@“ kann nicht geöffnet werden. Kerf unterstützt Videodateien, die macOS abspielen kann (MOV, MP4, M4V, TS)."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se puede abrir “%@”. Kerf admite archivos de vídeo que macOS pueda reproducir (MOV, MP4, M4V)."
+            "value" : "No se puede abrir “%@”. Kerf admite archivos de vídeo que macOS pueda reproducir (MOV, MP4, M4V, TS)."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossible d’ouvrir « %@ ». Kerf prend en charge les fichiers vidéo lisibles par macOS (MOV, MP4, M4V)."
+            "value" : "Impossible d’ouvrir « %@ ». Kerf prend en charge les fichiers vidéo lisibles par macOS (MOV, MP4, M4V, TS)."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%@”を開けません。Kerf は macOS で再生できる動画ファイル（MOV・MP4・M4V）に対応しています。"
+            "value" : "“%@”を開けません。Kerf は macOS で再生できる動画ファイル（MOV・MP4・M4V・TS）に対応しています。"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não é possível abrir “%@”. O Kerf é compatível com arquivos de vídeo que o macOS consegue reproduzir (MOV, MP4, M4V)."
+            "value" : "Não é possível abrir “%@”. O Kerf é compatível com arquivos de vídeo que o macOS consegue reproduzir (MOV, MP4, M4V, TS)."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法打开“%@”。Kerf 支持 macOS 可以播放的视频文件（MOV、MP4、M4V）。"
+            "value" : "无法打开“%@”。Kerf 支持 macOS 可以播放的视频文件（MOV、MP4、M4V、TS）。"
           }
         }
       }
@@ -1001,42 +1001,42 @@
         }
       }
     },
-    "Cut and trim videos without re-encoding.\nMOV, MP4 and M4V files that macOS can play are supported." : {
+    "Cut and trim videos without re-encoding.\nMOV, MP4, M4V and TS files that macOS can play are supported." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Videos ohne Neukodierung schneiden und kürzen.\nUnterstützt werden MOV-, MP4- und M4V-Dateien, die macOS abspielen kann."
+            "value" : "Videos ohne Neukodierung schneiden und kürzen.\nUnterstützt werden MOV-, MP4-, M4V- und TS-Dateien, die macOS abspielen kann."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Corta y recorta vídeos sin volver a codificarlos.\nAdmite archivos MOV, MP4 y M4V que macOS pueda reproducir."
+            "value" : "Corta y recorta vídeos sin volver a codificarlos.\nAdmite archivos MOV, MP4, M4V y TS que macOS pueda reproducir."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Coupez et raccourcissez des vidéos sans réencodage.\nLes fichiers MOV, MP4 et M4V lisibles par macOS sont pris en charge."
+            "value" : "Coupez et raccourcissez des vidéos sans réencodage.\nLes fichiers MOV, MP4, M4V et TS lisibles par macOS sont pris en charge."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "再エンコードせずに動画をカット・トリミングします。\nmacOS で再生できる MOV・MP4・M4V ファイルに対応しています。"
+            "value" : "再エンコードせずに動画をカット・トリミングします。\nmacOS で再生できる MOV・MP4・M4V・TS ファイルに対応しています。"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Corte e apare vídeos sem recodificação.\nSão compatíveis arquivos MOV, MP4 e M4V que o macOS consegue reproduzir."
+            "value" : "Corte e apare vídeos sem recodificação.\nSão compatíveis arquivos MOV, MP4, M4V e TS que o macOS consegue reproduzir."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无需重新编码即可剪切和修剪视频。\n支持 macOS 可以播放的 MOV、MP4 和 M4V 文件。"
+            "value" : "无需重新编码即可剪切和修剪视频。\n支持 macOS 可以播放的 MOV、MP4、M4V 和 TS 文件。"
           }
         }
       }
