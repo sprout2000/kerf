@@ -40,8 +40,12 @@ struct WorkFolders {
         remove(folder, at: folder)
     }
 
-    /// `location` is where the folder is now.
-    private func remove(_ folder: URL, at location: URL) {
+    /// `location` is where the folder is now, as far as that's known.
+    func remove(_ folder: URL, at location: URL) {
+        var location = location
+        if Self.isMissing(location), let entry = entry(for: folder) {
+            location = Self.location(of: folder, entry: entry) ?? location
+        }
         let marker = Self.marker(in: location)
         do {
             // The marker goes last: without it, the next launch wouldn't remove what is left.

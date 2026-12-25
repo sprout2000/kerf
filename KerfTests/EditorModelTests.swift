@@ -1929,23 +1929,9 @@ final class EditorModelTests {
     /// The player goes on with the file, so exports have to find its new place too.
     @Test(arguments: [(ExportMode.separate, false), (.merge, true)])
     func exportsWorkAfterTheDiskIsRenamed(mode: ExportMode, choosesFolder: Bool) async throws {
-        let folder = try TestVideo.makeTemporaryFolder()
-        let id = UUID().uuidString.prefix(8)
-        // Only disks in this folder move when they are renamed.
-        let volumes = URL(fileURLWithPath: "/Volumes")
-        let old = volumes.appendingPathComponent("Kerf \(id)", isDirectory: true)
-        let new = volumes.appendingPathComponent("Kerf \(id) ビデオ", isDirectory: true)
-        defer {
-            for url in [old, new] where FileManager.default.fileExists(atPath: url.path) {
-                try? hdiutil("detach", url.path, "-force")
-            }
-            try? FileManager.default.removeItem(at: folder)
-        }
-        let disk = try await BlockingIO.runToEnd {
-            let disk = try makeDisk("disk", named: old.lastPathComponent, in: folder)
-            try hdiutil("attach", disk.path, "-nobrowse")
-            return disk
-        }
+        let disk = try await BlockingIO.runToEnd { try RenamableDisk() }
+        defer { disk.remove() }
+        let (old, new) = (disk.old, disk.new)
         // Names can be encoded in two ways. This isn't the one that file URLs are made with.
         let name = "\u{30AC}\u{30A4}\u{30C9}.mov"
         func composedURL(in folder: URL) throws -> URL {
@@ -1962,9 +1948,7 @@ final class EditorModelTests {
         model.splitSelectedSegment()
         if choosesFolder { model.chosenExportFolder = exports }
 
-        try await BlockingIO.runToEnd {
-            try run("/usr/sbin/diskutil", ["rename", old.path, new.lastPathComponent])
-        }
+        try await BlockingIO.runToEnd { disk.rename() }
         try await wait(for: "the new place") { model.url != video }
         let renamed = try composedURL(in: new)
         #expect(model.url?.path == renamed.path)
@@ -1990,7 +1974,7 @@ final class EditorModelTests {
         try await BlockingIO.runToEnd { try hdiutil("detach", new.path, "-force") }
         try await wait(for: "the message") { model.errorMessage != nil }
         model.dismissError()
-        try await BlockingIO.runToEnd { try hdiutil("attach", disk.path, "-nobrowse") }
+        try await BlockingIO.runToEnd { try hdiutil("attach", disk.image.path, "-nobrowse") }
         model.confirmDiscardingSegments = { _ in
             Issue.record("Asked to discard the segments")
             return false
@@ -1998,11 +1982,43 @@ final class EditorModelTests {
         #expect(await model.load(renamed))
         #expect(model.segments == segments)
         // It's the same disk again, so another new name is followed too.
-        let last = volumes.appendingPathComponent("Last", isDirectory: true)
+        let last = URL(fileURLWithPath: "/Volumes/Last", isDirectory: true)
         model.volumeChanged(from: new, to: last)
         #expect(model.exportFolder?.path == (choosesFolder ? last.appendingPathComponent("exports") : last).path)
         // Not only at the end: on the main thread, the disk would wait for the video to be closed.
         try await BlockingIO.runToEnd { try hdiutil("detach", new.path, "-force") }
+    }
+
+    /// All files are found afterwards, also those saved before.
+    @Test(arguments: [(ExportMode.separate, 1), (.separate, 2), (.merge, 1)])
+    func theDiskCanBeRenamedDuringAnExport(mode: ExportMode, renamedInExport number: Int) async throws {
+        let disk = try await BlockingIO.runToEnd { try RenamableDisk() }
+        defer { disk.remove() }
+        let video = disk.old.appendingPathComponent("holiday.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        try #require(await model.load(video))
+        try await waitForKeyframes()
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        model.makeWorkFolder = { url in
+            let folder = try WorkFolders().make(for: url)
+            if count.withLock({ $0 += 1; return $0 }) == number { disk.rename() }
+            return folder
+        }
+
+        startExport(of: model, to: disk.old, mode: mode, container: .source)
+        try await wait(for: "the export") { !model.isExporting }
+        #expect(model.errorMessage == nil)
+        guard case .finished(let files) = model.exportResult else {
+            Issue.record("\(String(describing: model.exportResult))")
+            return
+        }
+        #expect(files.count == (mode == .separate ? 2 : 1))
+        #expect(files.allSatisfy { $0.deletingLastPathComponent().path == disk.new.path })
+        #expect(files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        // Not only at the end: on the main thread, the disk would wait for the video to be closed.
+        try await BlockingIO.runToEnd { disk.remove() }
     }
 
     /// The link is on the renamed disk, but not the file itself.

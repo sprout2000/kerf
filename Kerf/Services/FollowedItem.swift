@@ -1,0 +1,66 @@
+import Foundation
+
+/// A file or folder that is found again after its disk was renamed, which usually changes where the
+/// disk is mounted. It's kept open for that, in a way that doesn't stop the disk from being ejected.
+///
+/// Creating one and using it can block for long if the disk doesn't respond.
+final class FollowedItem: Sendable {
+    private let original: URL
+    private let descriptor: Int32
+    /// Without links, and empty for the disk itself. Nil if it isn't known, or on the startup disk, which
+    /// stays where it is.
+    private let pathOnDisk: String?
+
+    init(_ url: URL) {
+        original = url
+        descriptor = open(url.path, O_EVTONLY | O_CLOEXEC)
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        if let disk = Self.disk(of: descriptor), fcntl(descriptor, F_GETPATH, &buffer) == 0,
+           case let path = String(cString: buffer), path == disk || path.hasPrefix(disk + "/") {
+            pathOnDisk = String(path.dropFirst(disk.count))
+        } else {
+            pathOnDisk = nil
+        }
+    }
+
+    deinit {
+        if descriptor >= 0 { close(descriptor) }
+    }
+
+    /// Where it is now. It's only followed with its disk, not if it was moved itself.
+    var url: URL {
+        guard let pathOnDisk, !isAtOriginal, let disk = Self.disk(of: descriptor) else { return original }
+        return URL(fileURLWithPath: disk + pathOnDisk, isDirectory: original.hasDirectoryPath)
+    }
+
+    /// The same, without blocking the caller's thread.
+    var currentURL: URL {
+        get async throws { try await BlockingIO.runToEnd { self.url } }
+    }
+
+    /// Does the work again if it failed as the disk was renamed meanwhile.
+    func whereItIs<Output>(_ work: (URL) throws -> Output) throws -> Output {
+        while true {
+            let url = url
+            do {
+                return try work(url)
+            } catch {
+                if self.url == url { throw error }
+            }
+        }
+    }
+
+    /// Another disk may have taken the place.
+    private var isAtOriginal: Bool {
+        var item = stat(), found = stat()
+        return fstat(descriptor, &item) == 0 && stat(original.path, &found) == 0
+            && item.st_dev == found.st_dev && item.st_ino == found.st_ino
+    }
+
+    /// Where the disk of an open file is mounted.
+    private static func disk(of descriptor: Int32) -> String? {
+        var volume = statfs()
+        guard fstatfs(descriptor, &volume) == 0 else { return nil }
+        return withUnsafeBytes(of: volume.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+}
