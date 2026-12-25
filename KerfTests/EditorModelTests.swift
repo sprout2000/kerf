@@ -1963,6 +1963,10 @@ final class EditorModelTests {
         }
         #expect(await model.load(renamed))
         #expect(model.segments == segments)
+        // It's the same disk again, so another new name is followed too.
+        let last = volumes.appendingPathComponent("Last", isDirectory: true)
+        model.volumeChanged(from: new, to: last)
+        #expect(model.exportFolder?.path == (choosesFolder ? last.appendingPathComponent("exports") : last).path)
         // Not only at the end: on the main thread, the disk would wait for the video to be closed.
         try await BlockingIO.runToEnd { try hdiutil("detach", new.path, "-force") }
     }
@@ -1979,9 +1983,9 @@ final class EditorModelTests {
         #expect(model.url?.path == "/Volumes/Renamed/holiday.mov")
         #expect(model.errorMessage == nil)
 
-        // Once its own disk is disconnected, another one can take the place.
-        let volume = try #require(try source.resourceValues(forKeys: [.volumeURLKey]).volume)
-        model.volumeChanged(from: volume, to: nil)
+        // The file can still be read without the disk of the link, but another disk can take its place.
+        model.volumeChanged(from: renamed, to: nil)
+        #expect(model.errorMessage == nil)
         model.volumeChanged(from: renamed, to: disk)
         #expect(model.url?.path == "/Volumes/Renamed/holiday.mov")
     }
