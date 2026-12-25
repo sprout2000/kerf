@@ -465,13 +465,13 @@ enum Exporter {
                 }
                 return MergedExport(url: saved, earlyFrame: early)
             } catch ExportError.incompleteVideo {
-                throw await whatIsIncomplete(in: asset, ranges: ranges, fileType: fileType)
+                throw await whatIsIncomplete(in: asset, source: source, ranges: ranges, fileType: fileType)
             }
         }
     }
 
     /// Exports the first attempt that has no gap and no early frame. If there's none, a frame that comes
-    /// too early is better than no video.
+    /// too early is better than no video, even if a later attempt fails in another way.
     static func exportFirstUsable<Attempt>(
         _ attempts: [Attempt], export: (Attempt, _ acceptsEarlyFrame: Bool) async throws -> MergedExport)
         async throws -> MergedExport {
@@ -481,7 +481,8 @@ enum Exporter {
                 return try await export(attempt, i == attempts.count - 1)
             } catch is FrameTooEarly {
                 withEarlyFrame = withEarlyFrame ?? attempt
-            } catch is UnexpectedGap {}
+            } catch is UnexpectedGap {
+            } catch where withEarlyFrame != nil && !Task.isCancelled && mayOnlyAffectOneRange(error) {}
         }
         guard let withEarlyFrame else { throw ExportError.failed }
         do {
@@ -502,12 +503,12 @@ enum Exporter {
     }
 
     /// The error for an export of these ranges that failed as something is missing from the file.
-    private static func whatIsIncomplete(in asset: AVAsset, ranges: [CMTimeRange],
+    private static func whatIsIncomplete(in asset: AVAsset, source: URL?, ranges: [CMTimeRange],
                                          fileType: AVFileType) async -> ExportError {
         let includesTimecode = timecodeLoss(merging: ranges, fileType: fileType) == nil
         guard keepsChapters(in: fileType),
               (try? await KeyframeScanner.missesOnlyTimecodeOrChapters(
-                asset, in: ranges, includesTimecode: includesTimecode)) == true,
+                asset, source: source, in: ranges, includesTimecode: includesTimecode)) == true,
               await fitsMP4(asset)
         else { return .incompleteVideo }
         return .incompleteTimecodeOrChapters
@@ -655,7 +656,7 @@ enum Exporter {
         } catch {
             try? await BlockingIO.runToEnd(removeWorkFolder)
             if case ExportError.incompleteVideo = error, let timeRange {
-                throw await whatIsIncomplete(in: asset, ranges: [timeRange], fileType: fileType)
+                throw await whatIsIncomplete(in: asset, source: source, ranges: [timeRange], fileType: fileType)
             }
             throw error
         }
