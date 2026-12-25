@@ -37,7 +37,6 @@ struct FrameStepper {
         let segments: [AVAssetTrackSegment]
         let duration: CMTime
         let frameRate: Double
-        /// A multiple of the track's timescale, so frame times convert without rounding.
         let timescale: CMTimeScale
 
         init(_ track: AVAssetTrack, duration: CMTime) async throws {
@@ -46,7 +45,7 @@ struct FrameStepper {
             self.segments = segments
             self.duration = duration
             self.frameRate = try await FrameStepper.frameRate(of: track) ?? 30
-            self.timescale = trackScale > 0 ? trackScale * max(1, 90_000 / trackScale) : 90_000
+            self.timescale = FrameStepper.timescale(for: trackScale)
         }
 
         /// Reads the first frame from the file.
@@ -54,6 +53,11 @@ struct FrameStepper {
             FrameStepper(track: track, segments: segments, duration: duration, frameRate: frameRate,
                          timescale: timescale)
         }
+    }
+
+    /// A multiple of the track's timescale, so frame times convert without rounding.
+    static func timescale(for trackScale: CMTimeScale) -> CMTimeScale {
+        trackScale > 0 ? trackScale * max(1, 90_000 / trackScale) : 90_000
     }
 
     /// Nil if the track doesn't say.
