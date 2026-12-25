@@ -11,7 +11,7 @@ enum EditorError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupported(let name):
-            return String(localized: "“\(name)” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V).")
+            return String(localized: "“\(name)” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V, TS).")
         case .noContent(let name):
             return String(localized: "“\(name)” can't be opened because it has no content. Recording or copying it may have failed.")
         }

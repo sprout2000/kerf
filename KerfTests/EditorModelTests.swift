@@ -164,6 +164,18 @@ final class EditorModelTests {
         #expect(Int64(exactly: longest * Double(CMTimeScale.max)) != nil)
     }
 
+    /// The messages name them as supported.
+    @Test func transportStreamsCanBeOpened() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
+
+        #expect(await model.load(stream))
+        #expect(model.url == stream)
+        #expect(model.duration > 1)
+        #expect(model.errorMessage == nil)
+    }
+
     /// The system's own message for these is only "Cannot Open".
     @Test(arguments: ["mkv", "mp4", "ts"])
     func filesInOtherFormatsNameTheSupportedOnes(pathExtension: String) async throws {

@@ -61,7 +61,7 @@ you want to open an app downloaded from the internet. Click **Open**.
 ## ⚠️ Limitations
 
 Kerf uses AVFoundation, so it handles the containers and codecs macOS can play
-(MOV, MP4, M4V with H.264, HEVC, ProRes, AAC, …). MKV, WebM, and other formats
+(MOV, MP4, M4V, TS with H.264, HEVC, ProRes, AAC, …). MKV, WebM, and other formats
 that need FFmpeg are not supported.
 
 ## 🔨 Building
