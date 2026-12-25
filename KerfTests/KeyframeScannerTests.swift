@@ -466,14 +466,19 @@ final class KeyframeScannerTests {
     }
 
     /// Only MP4 files leave out the timecode of a single segment, and they can't hold ProRes.
-    @Test(arguments: [false, true])
-    func missingTimecodeCountsIfTheVideoDoesNotFitMP4(missesFrames: Bool) async throws {
+    @Test func missingTimecodeCountsIfTheVideoDoesNotFitMP4() async throws {
         let original = try await TestVideo.make(seconds: 2, withTimecode: true, codec: .proRes422)
         defer { try? FileManager.default.removeItem(at: original) }
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        let keyframes = try await scan(video)
         try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
-        if missesFrames { try TestVideo.moveFramesPastTheEnd(of: video) { $0 - 1 } }
         await expectExportToFail(of: video, in: range(0.3, 0.6))
+        // Merging segments with gaps between them leaves it out, too, so the video isn't called incomplete.
+        #expect(try await scan(video) == keyframes)
+        try await Exporter.exportMerged(asset: AVURLAsset(url: video), ranges: [range(0, 0.3), range(0.6, 0.9)],
+                                        to: folder.appendingPathComponent("merged.mov"), fileType: .mov) { _ in }
+
+        try TestVideo.moveFramesPastTheEnd(of: video) { $0 - 1 }
         let missing = try await missingRanges(of: video)
         #expect(missing.count == 1 && missing.first?.start == .zero, "\(missing)")
     }

@@ -34,14 +34,13 @@ enum KeyframeScanner {
         let found = try await scan(asset: asset, track: track, edits: edits)
         let others = await missingInOthers
         try Task.checkCancellation()
-        // Exports to MP4 leave out timecode and chapters, so if the video fits, what misses only those can
-        // still be exported.
-        var optional: [CMPersistentTrackID] = []
-        if !others.isEmpty, await Exporter.fitsMP4(asset) {
-            optional = ((try? await timecodeAndChapters(of: asset)) ?? []).map(\.trackID)
-        }
-        let missing = found.missing + others.filter { !optional.contains($0.track) }.flatMap(\.parts)
+        // Timecode and chapters are left out of some exports, such as to MP4. If only those are missing,
+        // everything can still be exported that way.
+        let optional = others.isEmpty ? [] : ((try? await timecodeAndChapters(of: asset)) ?? []).map(\.trackID)
+        var missing = found.missing + others.filter { !optional.contains($0.track) }.flatMap(\.parts)
         guard !missing.isEmpty else { return found.result }
+        // Without MP4, only merges with gaps leave out timecode, so single segments can't be exported there.
+        if !others.isEmpty, await !Exporter.fitsMP4(asset) { missing = found.missing + others.flatMap(\.parts) }
         throw IncompleteVideo(missing: merged(missing), found: found.result)
     }
 
