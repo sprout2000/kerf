@@ -20,7 +20,7 @@ enum KeyframeScanner {
     /// The file ends before some of its frames or sound.
     struct IncompleteVideo: Error {
         /// The parts that can't be exported, as frames, sound or other data are missing, in order, on
-        /// the asset's timeline.
+        /// the asset's timeline. Timecode and chapters don't count if an export to MP4 can leave them out.
         let missing: [CMTimeRange]
         /// What was found in the rest, as `scan` returns it.
         let found: Result
@@ -37,10 +37,11 @@ enum KeyframeScanner {
         // Timecode and chapters are left out of some exports, such as to MP4. If only those are missing,
         // everything can still be exported that way.
         let optional = others.isEmpty ? [] : ((try? await timecodeAndChapters(of: asset)) ?? []).map(\.trackID)
-        guard !found.missing.isEmpty || others.contains(where: { !optional.contains($0.track) }) else {
-            return found.result
-        }
-        throw IncompleteVideo(missing: merged(found.missing + others.flatMap(\.parts)), found: found.result)
+        var missing = found.missing + others.filter { !optional.contains($0.track) }.flatMap(\.parts)
+        guard !missing.isEmpty else { return found.result }
+        // Without MP4, only merges with gaps leave out timecode, so single segments can't be exported there.
+        if !others.isEmpty, await !Exporter.fitsMP4(asset) { missing = found.missing + others.flatMap(\.parts) }
+        throw IncompleteVideo(missing: merged(missing), found: found.result)
     }
 
     /// Timecode tracks, and those with chapters. Other text tracks, such as subtitles, aren't left out of MP4 files.
