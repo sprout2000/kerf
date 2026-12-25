@@ -19,8 +19,8 @@ enum KeyframeScanner {
 
     /// The file ends before some of its frames or sound.
     struct IncompleteVideo: Error {
-        /// The parts that can't be exported, as frames, sound or other data are missing, in order, on
-        /// the asset's timeline. Without those that only miss timecode or chapters.
+        /// The parts that can't be exported, as frames, sound or other data except timecode and chapters
+        /// are missing, in order, on the asset's timeline.
         let missing: [CMTimeRange]
         /// What was found in the rest, as `scan` returns it.
         let found: Result
