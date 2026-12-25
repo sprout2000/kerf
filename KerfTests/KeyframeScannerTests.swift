@@ -107,11 +107,8 @@ final class KeyframeScannerTests {
         defer { try? FileManager.default.removeItem(at: long) }
         var original = long
         if kind == .compressedSound || kind == .uncompressedSound {
-            let isCompressed = kind == .compressedSound
-            let sound = folder.appendingPathComponent(isCompressed ? "sound.m4a" : "sound.caf")
-            try TestVideo.writeSilence(seconds: 4, compressed: isCompressed, to: sound)
-            original = folder.appendingPathComponent("with-sound.mov")
-            try await TestVideo.combine([(long, .video), (sound, .audio)], to: original) { _, _ in }
+            original = try await TestVideo.makeWithSound(
+                seconds: 4, compressed: kind == .compressedSound, in: folder)
         }
         if kind == .secondVideo {
             original = folder.appendingPathComponent("two-videos.mov")
@@ -173,7 +170,7 @@ final class KeyframeScannerTests {
         defer { try? FileManager.default.removeItem(at: long) }
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
         let keyframes = try await scan(video)
-        try moveFramesPastTheEnd(of: video) { $0 / 2 }
+        try TestVideo.moveFramesPastTheEnd(of: video) { $0 / 2 }
         let incomplete = try await incompleteVideo(video)
         expectKeyframes(of: incomplete, among: keyframes)
         let missing = incomplete.missing
@@ -219,14 +216,19 @@ final class KeyframeScannerTests {
 
     /// The reader doesn't mark the end of these.
     @Test func aCompleteAVIIsNotCalledIncomplete() async throws {
-        #expect(try await scan(TestVideo.makeAVI(frames: 60, in: folder)).count == 60)
+        let video = try TestVideo.makeAVI(frames: 60, in: folder)
+        #expect(try await scan(video).count == 60)
+        #expect(try await AVURLAsset(url: video).loadTracks(withMediaType: .audio).count == 1)
     }
 
     /// These don't have a list with the locations of their frames.
     @Test func aCompleteTransportStreamIsNotCalledIncomplete() async throws {
         let all = try await scan()
-        let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
+        let sound = folder.appendingPathComponent("sound.m4a")
+        try TestVideo.writeSilence(seconds: 2, compressed: true, to: sound)
+        let stream = try await TestVideo.makeTransportStream(from: source, sound: sound, in: folder)
         #expect(try await scan(stream).count == all.count)
+        #expect(try await AVURLAsset(url: stream).loadTracks(withMediaType: .audio).count == 1)
     }
 
     /// Edits can show the end of the video first. Having read the last frame doesn't mean then that
@@ -248,7 +250,7 @@ final class KeyframeScannerTests {
         let keyframes = try await scan(video)
         #expect(keyframes.count >= 7)
 
-        try moveFramesPastTheEnd(of: video) { _ in 0 }
+        try TestVideo.moveFramesPastTheEnd(of: video) { _ in 0 }
         let incomplete = try await incompleteVideo(video)
         expectKeyframes(of: incomplete, among: keyframes)
         let missing = incomplete.missing
@@ -270,17 +272,54 @@ final class KeyframeScannerTests {
         expectKeyframes(of: try await incompleteVideo(video), among: keyframes)
     }
 
+    /// All frames are there, so only the export would fail.
+    @Test(arguments: [true, false])
+    func missingSoundIsNoticedAlone(isCompressed: Bool) async throws {
+        let original = try await TestVideo.makeWithSound(seconds: 8, compressed: isCompressed, in: folder)
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        let keyframes = try await scan(video)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 / 2 }
+
+        let incomplete = try await incompleteVideo(video)
+        expect(incomplete.keyframes.map(\.seconds), toMatch: keyframes)
+        #expect(incomplete.missing.count == 1, "\(incomplete.missing)")
+        let part = try #require(incomplete.missing.first)
+        #expect(part.start.seconds > 0.5 && part.end.seconds < 7.5, "\(part)")
+        let asset = AVURLAsset(url: video), end = CMTime(value: 78, timescale: 10)
+        for (i, rest) in [CMTimeRange(start: .zero, end: part.start),
+                          CMTimeRange(start: part.end, end: end)].enumerated() {
+            try await Exporter.export(asset: asset, timeRange: rest,
+                                      to: folder.appendingPathComponent("rest-\(i).mov"), fileType: .mov) { _ in }
+        }
+        await #expect(throws: ExportError.self) {
+            try await Exporter.export(asset: asset, timeRange: part,
+                                      to: self.folder.appendingPathComponent("part.mov"), fileType: .mov) { _ in }
+        }
+    }
+
+    /// The timecode and the chapters are exported, too.
+    @Test(arguments: [1, 2])
+    func otherMissingTracksAreNoticedAlone(track: Int) async throws {
+        let original = try await TestVideo.make(seconds: 4, withTimecode: true, withChapters: true)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        #expect(try await scan(video).count >= 8)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: track) { _ in 0 }
+        let missing = try await missingRanges(of: video)
+        #expect(missing.count == 1)
+        let part = try #require(missing.first)
+        await #expect(throws: ExportError.self) {
+            try await Exporter.export(asset: AVURLAsset(url: video), timeRange: part,
+                                      to: self.folder.appendingPathComponent("part.mov"), fileType: .mov) { _ in }
+        }
+    }
+
     /// Compressed sound needs what comes right before it, too.
     @Test func soundCanBeExportedFromTheEndOfAMissingPart() async throws {
-        let long = try await TestVideo.make(seconds: 8)
-        defer { try? FileManager.default.removeItem(at: long) }
-        let sound = folder.appendingPathComponent("sound.m4a")
-        try TestVideo.writeSilence(seconds: 8, compressed: true, to: sound)
-        let original = folder.appendingPathComponent("with-sound.mov")
-        try await TestVideo.combine([(long, .video), (sound, .audio)], to: original) { _, _ in }
+        let original = try await TestVideo.makeWithSound(seconds: 8, compressed: true, in: folder)
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), in: folder)
-        try moveFramesPastTheEnd(of: video) { _ in 0 }
-        try moveFramesPastTheEnd(of: video, track: 1) { $0 / 2 }
+        try TestVideo.moveFramesPastTheEnd(of: video) { _ in 0 }
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 / 2 }
 
         let missing = try await missingRanges(of: video)
         #expect(missing.count == 2, "\(missing)")
@@ -295,28 +334,12 @@ final class KeyframeScannerTests {
         }
     }
 
-    /// Makes the file end before the group of frames that `pick` returns for the number of groups.
-    private func moveFramesPastTheEnd(of video: URL, track: Int = 0, pick: (Int) -> Int) throws {
-        var data = try Data(contentsOf: video)
-        // The locations of the groups of frames, after the version and count.
-        var table = 0
-        for _ in 0...track {
-            table = try #require(data.range(of: Data("stco".utf8), in: table..<data.count)).upperBound
-        }
-        table += 4
-        let count = data[table..<table + 4].reduce(0) { $0 << 8 | Int($1) }
-        try #require(count >= 3)
-        let entry = table + 4 + pick(count) * 4
-        withUnsafeBytes(of: UInt32(data.count + 1000).bigEndian) { data.replaceSubrange(entry..<entry + 4, with: $0) }
-        try data.write(to: video)
-    }
-
     /// The last frame is there, but not those that are stored after it.
     @Test func framesMissingBeforeTheLastOneAreNoticed() async throws {
         let long = try await TestVideo.make(seconds: 5)
         defer { try? FileManager.default.removeItem(at: long) }
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
-        try moveFramesPastTheEnd(of: video) { $0 / 2 }
+        try TestVideo.moveFramesPastTheEnd(of: video) { $0 / 2 }
         let missing = try await missingRanges(of: video)
         #expect(missing.count == 1)
         let part = try #require(missing.first)

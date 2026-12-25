@@ -91,7 +91,7 @@ final class EditorModel: ObservableObject {
     var isScanningKeyframes: Bool { keyframeScan == .scanning }
     /// The scan failed. Keyframe cuts then start exactly where marked.
     var areKeyframesUnavailable: Bool { keyframeScan == .failed }
-    /// The scan found that frames are missing from the end of the file.
+    /// The scan found that frames, sound or other data are missing from the file.
     var isVideoIncomplete: Bool {
         if case .incompleteVideo = keyframeScan { true } else { false }
     }
