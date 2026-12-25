@@ -590,7 +590,7 @@ enum Exporter {
             if let timeRange { session.timeRange = timeRange }
             if let metadata { session.metadata = metadata }
             try await run(session, asset: asset, fileType: fileType, progress: progress)
-            // The system saves a file without any tracks, and reports no error.
+            // The system reports no error if it saves a file without picture and sound.
             let types = try await AVURLAsset(url: workURL).load(.tracks).map(\.mediaType)
             guard types.contains(where: [.video, .audio, .muxed].contains) else { throw ExportError.noPictureOrSound }
             try await finish(workURL)

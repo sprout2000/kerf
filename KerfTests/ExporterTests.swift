@@ -662,10 +662,7 @@ final class ExporterExportTests {
     /// The system would save a file of no length.
     @Test(arguments: [AVFileType.mov, .mp4], [false, true])
     func aPartWithoutPictureAndSoundIsNotSaved(type: AVFileType, merged: Bool) async throws {
-        let video = folder.appendingPathComponent("gap.mov")
-        try await TestVideo.combine([(source, .video)], to: video) { _, track in
-            track.insertEmptyTimeRange(range(0.5, 1.5))
-        }
+        let video = try await TestVideo.makeWithGap(from: source, in: folder)
         let asset = AVURLAsset(url: video)
         func export(_ ranges: [CMTimeRange]) async throws -> URL {
             let output = folder.appendingPathComponent("output.\(type == .mov ? "mov" : "mp4")")
@@ -677,10 +674,7 @@ final class ExporterExportTests {
         let error = await #expect(throws: ExportError.self) {
             _ = try await export([range(0.6, 0.8), range(1, 1.4)])
         }
-        guard case .noPictureOrSound = error else {
-            Issue.record("\(String(describing: error))")
-            return
-        }
+        #expect(error?.errorDescription == ExportError.noPictureOrSound.errorDescription)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == before)
 
         // A gap next to a picture is part of the video.

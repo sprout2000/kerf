@@ -288,6 +288,16 @@ enum TestVideo {
         return url
     }
 
+    /// The video with a gap from 0.5 to 1.5 s, which has neither picture nor sound.
+    static func makeWithGap(from video: URL, in folder: URL) async throws -> URL {
+        let url = folder.appendingPathComponent("gap.mov")
+        try await combine([(video, .video)], to: url) { _, track in
+            track.insertEmptyTimeRange(CMTimeRange(start: CMTime(seconds: 0.5, preferredTimescale: 600),
+                                                   end: CMTime(seconds: 1.5, preferredTimescale: 600)))
+        }
+        return url
+    }
+
     static func duration(of url: URL) async throws -> Double {
         try await AVURLAsset(url: url).load(.duration).seconds
     }

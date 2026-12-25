@@ -2145,10 +2145,7 @@ final class EditorModelTests {
     @Test func aSegmentWithoutPictureAndSoundIsNamedAndTheOthersAreExported() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let video = folder.appendingPathComponent("gap.mov")
-        try await TestVideo.combine([(source, .video)], to: video) { _, track in
-            track.insertEmptyTimeRange(range(0.5, 1.5))
-        }
+        let video = try await TestVideo.makeWithGap(from: source, in: folder)
         try #require(await model.load(video))
         for time in [0.7, 1.3] {
             model.seek(to: time)
