@@ -1392,6 +1392,7 @@ final class EditorModelTests {
         await model.load(video)
         try await waitForKeyframes()
         #expect(!model.isVideoIncomplete)
+        #expect(model.missingRanges.isEmpty)
 
         try TestVideo.keepFrames(0.6, of: video)
         await model.load(video)
@@ -1399,9 +1400,14 @@ final class EditorModelTests {
         #expect(model.isVideoIncomplete)
         #expect(model.areKeyframesUnavailable)
         #expect(model.canExport, "The rest can still be exported")
+        #expect(model.missingRanges.count == 1)
+        let missing = try #require(model.missingRanges.first)
+        #expect(missing.lowerBound > 0.5 && missing.lowerBound < 1.9)
+        #expect(isApproximately(missing.upperBound, model.duration, tolerance: 0.05))
 
         await model.load(source)
         #expect(!model.isVideoIncomplete)
+        #expect(model.missingRanges.isEmpty)
     }
 
     /// Opens a precise cut of the video, which hides the frames before its start.

@@ -73,6 +73,102 @@ final class KeyframeScannerTests {
         await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
     }
 
+    private func missingRanges(of video: URL) async throws -> [CMTimeRange] {
+        do {
+            _ = try await scan(video)
+            Issue.record("Nothing is missing")
+            return []
+        } catch let error as KeyframeScanner.IncompleteVideo {
+            return error.missing
+        }
+    }
+
+    enum VideoKind: CaseIterable {
+        case plain, reordered, compressedSound, uncompressedSound, extraTracks, secondVideo
+
+        var fitsMP4: Bool { [.plain, .reordered, .compressedSound].contains(self) }
+    }
+
+    /// Everything up to the missing part can be exported, but nothing of it. Frames can be stored in
+    /// another order than they're shown in, and the sound can end before the picture.
+    // With uncompressed sound, no frames are in the first half of the file.
+    @Test(arguments: [0.55, 0.7, 0.85], VideoKind.allCases)
+    func theMissingPartIsWhatCannotBeExported(kept: Double, kind: VideoKind) async throws {
+        let long = try await TestVideo.make(
+            seconds: 4, frameTimes: kind == .reordered ? (0..<120).map { $0 * 20 } : nil,
+            withTimecode: kind == .extraTracks, withChapters: kind == .extraTracks)
+        defer { try? FileManager.default.removeItem(at: long) }
+        var original = long
+        if kind == .compressedSound || kind == .uncompressedSound {
+            let isCompressed = kind == .compressedSound
+            let sound = folder.appendingPathComponent(isCompressed ? "sound.m4a" : "sound.caf")
+            try TestVideo.writeSilence(seconds: 4, compressed: isCompressed, to: sound)
+            original = folder.appendingPathComponent("with-sound.mov")
+            try await TestVideo.combine([(long, .video), (sound, .audio)], to: original) { _, _ in }
+        }
+        if kind == .secondVideo {
+            original = folder.appendingPathComponent("two-videos.mov")
+            try await TestVideo.combine([(long, .video), (long, .video)], to: original) { _, _ in }
+        }
+        let video = try await TestVideo.exportWithHeaderFirst(
+            AVURLAsset(url: original), as: kind.fitsMP4 ? .mp4 : .mov, in: folder)
+        try TestVideo.keepFrames(kept, of: video)
+        let missing = try await missingRanges(of: video)
+        #expect(missing.count == 1, "\(missing)")
+        let start = try #require(missing.first).start
+        #expect(start.seconds > 0.2 && start.seconds < 3.9)
+        #expect(isApproximately(try #require(missing.last).end.seconds, 4, tolerance: 0.1))
+
+        let asset = AVURLAsset(url: video)
+        try await Exporter.export(asset: asset, timeRange: CMTimeRange(start: .zero, end: start),
+                                  to: folder.appendingPathComponent("rest.mov"), fileType: .mov) { _ in }
+        let beyond = CMTimeRange(start: .zero, end: start + CMTime(value: 1, timescale: 10))
+        await #expect(throws: ExportError.self) {
+            try await Exporter.export(asset: asset, timeRange: beyond,
+                                      to: self.folder.appendingPathComponent("beyond.mov"), fileType: .mov) { _ in }
+        }
+    }
+
+    @Test func rangesCloseToEachOtherAreJoined() {
+        let ranges = [range(3, 4), range(0, 1), range(1.1, 2), range(0.2, 0.4), range(3.5, 5)]
+        #expect(KeyframeScanner.merged(ranges) == [range(0, 1), range(1.1, 2), range(3, 5)])
+        #expect(KeyframeScanner.merged(ranges, across: CMTime(value: 1, timescale: 2)) == [range(0, 2), range(3, 5)])
+        #expect(KeyframeScanner.merged([]) == [])
+    }
+
+    @Test func missingPartsAreShownWhereTheEditsShowThem() {
+        func edit(_ source: CMTimeRange, _ target: CMTimeRange) -> CMTimeMapping {
+            CMTimeMapping(source: source, target: target)
+        }
+        // A short edit between two missing ones isn't missing, although it's between them.
+        let edits = [edit(range(5, 6), range(0, 1)), edit(range(0, 0.25), range(1, 1.25)),
+                     edit(range(6, 7), range(1.25, 2.25))]
+        #expect(KeyframeScanner.merged(KeyframeScanner.shown([range(5, 7)], edits: edits))
+            == [range(0, 1), range(1.25, 2.25)])
+        // The last frame stays on screen.
+        let still = [edit(range(0, 4), range(0, 4)), edit(range(3.5, 3.5), range(4, 9))]
+        #expect(KeyframeScanner.shown([range(3.25, 4)], edits: still) == [range(3.25, 4), range(4, 9)])
+        #expect(KeyframeScanner.shown([range(1, 2)], edits: still) == [range(1, 2)])
+    }
+
+    /// The frames up to the next keyframe build on the missing ones.
+    @Test func theMissingPartGoesOnUntilTheNextKeyframe() async throws {
+        let long = try await TestVideo.make(seconds: 6, keyframeInterval: 45)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
+        let keyframes = try await scan(video)
+        try moveFramesPastTheEnd(of: video) { $0 / 2 }
+        let missing = try await missingRanges(of: video)
+        #expect(missing.count == 1)
+        let end = try #require(missing.first).end
+        #expect(end.seconds < 5.9)
+        #expect(keyframes.contains { isApproximately($0, end.seconds, tolerance: 0.002) }, "\(missing), \(keyframes)")
+
+        let asset = AVURLAsset(url: video)
+        try await Exporter.export(asset: asset, timeRange: CMTimeRange(start: end, end: CMTime(value: 6, timescale: 1)),
+                                  to: folder.appendingPathComponent("rest.mov"), fileType: .mov) { _ in }
+    }
+
     /// Older MOV files can start with other parts than those of today.
     @Test(arguments: ["pnot", "udta"])
     func missingFramesAreNoticedWhateverTheFileStartsWith(type: String) async throws {
@@ -134,7 +230,10 @@ final class KeyframeScannerTests {
         #expect(try await scan(video).count >= 7)
 
         try moveFramesPastTheEnd(of: video) { _ in 0 }
-        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
+        let missing = try await missingRanges(of: video)
+        // The first edit shows 1.8 s from the end of the video.
+        #expect(missing.count == 1)
+        #expect(isApproximately(try #require(missing.first).start.seconds, 1.8, tolerance: 0.04), "\(missing)")
     }
 
     /// Makes the file end before the group of frames that `pick` returns for the number of groups.
@@ -155,7 +254,10 @@ final class KeyframeScannerTests {
         defer { try? FileManager.default.removeItem(at: long) }
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
         try moveFramesPastTheEnd(of: video) { $0 / 2 }
-        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
+        let missing = try await missingRanges(of: video)
+        #expect(missing.count == 1)
+        let part = try #require(missing.first)
+        #expect(part.start.seconds > 0.5 && part.end.seconds < 4.9, "\(missing)")
     }
 
     @Test(arguments: [(0, 100, false), (90, 10, false), (90, 11, true), (101, 0, true), (-1, 0, false),
