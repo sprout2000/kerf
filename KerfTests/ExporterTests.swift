@@ -150,10 +150,7 @@ final class ExporterExportTests {
         let segments = try await AVURLAsset(url: output).loadTracks(withMediaType: .video)[0].load(.segments)
         #expect(segments.filter(\.isEmpty).isEmpty)
         for (time, original) in [(1.9, 1.9), (2.5, 3.5), (3.5, 4.5), (4, 5)] {
-            let shown = try await TestVideo.grayLevel(of: output, at: CMTime(seconds: time, preferredTimescale: 600))
-            let marked = try await TestVideo.grayLevel(of: still,
-                                                       at: CMTime(seconds: original, preferredTimescale: 600))
-            #expect(abs(shown - marked) <= 1, "\(time)")
+            try await expectSameFrame(in: output, at: time, as: still, at: original)
         }
     }
 
@@ -162,22 +159,17 @@ final class ExporterExportTests {
         let video = try await TestVideo.make(seconds: 2, keyframeInterval: 12,
                                              frameTimes: (0..<60).map { Int64($0) * 20 }, codec: .hevc)
         defer { try? FileManager.default.removeItem(at: video) }
-        func time(_ frame: Int, _ part: Double = 0) -> CMTime {
-            CMTime(seconds: (Double(frame) + part) / 30, preferredTimescale: 600)
-        }
-        for end in 13..<21 {
-            let start = end + 1 + end % 3
+        func time(_ frame: Double) -> Double { frame / 30 }
+        for end in stride(from: 13.0, to: 21, by: 1) {
+            let start = end + 1 + end.truncatingRemainder(dividingBy: 3)
             let output = folder.appendingPathComponent("reordered-\(end).mov")
-            let ranges = [CMTimeRange(start: time(2), end: time(end)),
-                          CMTimeRange(start: time(start), end: time(start + 15))]
+            let ranges = [range(time(2), time(end)), range(time(start), time(start + 15))]
             try await Exporter.exportMerged(asset: AVURLAsset(url: video), ranges: ranges,
                                             to: output, fileType: .mov) { _ in }
             let track = try await AVURLAsset(url: output).loadTracks(withMediaType: .video)[0]
             #expect(try await track.load(.segments).filter(\.isEmpty).isEmpty, "\(end)–\(start)")
-            for frame in 0..<3 {
-                let shown = try await TestVideo.grayLevel(of: output, at: time(end - 2 + frame, 0.5))
-                let marked = try await TestVideo.grayLevel(of: video, at: time(start + frame, 0.5))
-                #expect(abs(shown - marked) <= 1, "\(end)–\(start), frame \(frame)")
+            for frame in [0.5, 1.5, 2.5] {
+                try await expectSameFrame(in: output, at: time(end - 2 + frame), as: video, at: time(start + frame))
             }
         }
     }

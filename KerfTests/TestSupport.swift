@@ -375,6 +375,15 @@ func isApproximately(_ a: Double, _ b: Double, tolerance: Double = 0.01) -> Bool
     abs(a - b) <= tolerance
 }
 
+/// Expects a video to show the same frame at `time` as another one does at `originalTime`, in seconds.
+func expectSameFrame(in video: URL, at time: Double, as original: URL, at originalTime: Double,
+                     sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    let shown = try await TestVideo.grayLevel(of: video, at: CMTime(seconds: time, preferredTimescale: 600))
+    let expected = try await TestVideo.grayLevel(of: original,
+                                                 at: CMTime(seconds: originalTime, preferredTimescale: 600))
+    #expect(abs(shown - expected) <= 1, "\(time) s, originally \(originalTime) s", sourceLocation: sourceLocation)
+}
+
 func range(_ start: Double, _ end: Double) -> CMTimeRange {
     CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
                 end: CMTime(seconds: end, preferredTimescale: 600))
