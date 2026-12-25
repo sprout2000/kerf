@@ -451,6 +451,22 @@ final class KeyframeScannerTests {
                                   to: folder.appendingPathComponent("part.mp4"), fileType: .mp4) { _ in }
     }
 
+    /// They cover the whole video, but frames are only missing at its end.
+    @Test(arguments: [1, 2])
+    func whatExportsCanLeaveOutDoesNotCountAsMissing(track: Int) async throws {
+        let original = try await TestVideo.make(seconds: 4, withTimecode: true, withChapters: true)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        try TestVideo.moveFramesPastTheEnd(of: video) { $0 - 1 }
+        let missing = try await missingRanges(of: video)
+        #expect(try #require(missing.first).start.seconds > 1, "\(missing)")
+
+        try TestVideo.moveFramesPastTheEnd(of: video, track: track) { _ in 0 }
+        #expect(try await missingRanges(of: video) == missing)
+        try await Exporter.export(asset: AVURLAsset(url: video), timeRange: range(0.3, 1),
+                                  to: folder.appendingPathComponent("part.mp4"), fileType: .mp4) { _ in }
+    }
+
     /// No export can leave these out.
     @Test func missingSubtitlesAreNoticed() async throws {
         let original = try await TestVideo.make(seconds: 2, withSubtitles: true)
