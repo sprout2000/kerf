@@ -73,17 +73,17 @@ struct CutTimelineTests {
     }
 
     @Test func onlyTouchingSegmentsOfTheSameColorHaveASeam() {
-        func seams(_ spans: (color: String, startX: CGFloat, endX: CGFloat)...) -> [CGFloat] {
-            CutTimeline.seams(between: spans).sorted()
+        func seams(_ spans: (color: Color, startX: CGFloat, endX: CGFloat)...) -> [CGFloat] {
+            CutTimeline.seams(between: spans)
         }
-        #expect(seams(("blue", 10, 100), ("blue", 100, 200), ("blue", 200, 300)) == [100, 200])
+        #expect(seams((.blue, 10, 100), (.blue, 100, 200), (.blue, 200, 300)) == [100, 200])
         // Too close to see a gap.
-        #expect(seams(("blue", 10, 100), ("blue", 100.5, 200)) == [100.25])
-        #expect(seams(("blue", 10, 100), ("green", 100, 200), ("blue", 200, 300)) == [])
-        #expect(seams(("blue", 10, 100), ("blue", 103, 200)) == [])
+        #expect(seams((.blue, 10, 100), (.blue, 100.5, 200)) == [100.25])
+        #expect(seams((.blue, 10, 100), (.green, 100, 200), (.blue, 200, 300)) == [])
+        #expect(seams((.blue, 10, 100), (.blue, 103, 200)) == [])
         // Not next to each other in the list.
-        #expect(seams(("blue", 10, 100), ("green", 50, 300), ("blue", 100, 200)) == [100])
-        #expect(seams(("blue", 10, 12)) == [])
+        #expect(seams((.blue, 10, 100), (.green, 50, 300), (.blue, 100, 200)) == [100])
+        #expect(seams((.blue, 10, 12)) == [])
     }
 
     /// Deleting the segment between two others and moving an edge can bring the same color together.
