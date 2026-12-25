@@ -96,7 +96,9 @@ final class EditorModel: ObservableObject {
     private(set) var asset: AVURLAsset?
     /// For merged exports; see `Exporter.secondCopy`.
     private var assetCopy: AVURLAsset?
-    @Published private(set) var url: URL?
+    @Published private(set) var url: URL? { didSet { isURLDisconnected = false } }
+    /// Another disk may take the place of the one that `url` is on then. That can be a link to another disk.
+    private var isURLDisconnected = false
     @Published private(set) var duration: Double = 0
     @Published private(set) var frameRate: Double = 30
     @Published private(set) var mediaSummary: String = ""
@@ -492,7 +494,12 @@ final class EditorModel: ObservableObject {
             self.hasChapters = !chapterLocales.isEmpty
             self.keyframeTimes = []
             self.damagedRanges = []
-            if !isBack {
+            if isBack {
+                // So is the folder, if it's on the same disk.
+                if let volume, let folder = chosenExportFolder, Self.isFile(folder, on: volume) {
+                    isExportFolderDisconnected = false
+                }
+            } else {
                 self.chosenExportFolder = nil
                 self.pendingSeek = nil
                 self.playhead.time = 0
@@ -639,11 +646,11 @@ final class EditorModel: ObservableObject {
             if !isExportFolderDisconnected {
                 chosenExportFolder = chosenExportFolder.map { Self.moved($0, from: old, to: new) }
             }
-            // The player goes on with the file, but exports are saved next to this URL. If the disk of
-            // the video was disconnected, this is another one.
-            if asset != nil { url = url.map { Self.moved($0, from: old, to: new) } }
-        } else if let chosenExportFolder, Self.isFile(chosenExportFolder, on: old) {
-            isExportFolderDisconnected = true
+            // The player goes on with the file, but exports are saved next to this URL.
+            if !isURLDisconnected { url = url.map { Self.moved($0, from: old, to: new) } }
+        } else {
+            if let chosenExportFolder, Self.isFile(chosenExportFolder, on: old) { isExportFolderDisconnected = true }
+            if let url, Self.isFile(url, on: old) { isURLDisconnected = true }
         }
         guard old.path == volume?.path else { return }
         volume = new
