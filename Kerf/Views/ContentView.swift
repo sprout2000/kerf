@@ -45,7 +45,7 @@ struct ContentView: View {
                isPresented: Binding(get: { model.errorMessage != nil },
                                     set: { if !$0 { model.dismissError() } })) {
             // Captured, as dismissing the alert goes on to the next error.
-            let saved = model.exportedBeforeError
+            let saved = model.exportedDespiteError
             if !saved.isEmpty {
                 Button("Show in Finder") { model.reveal(saved) }
             }
