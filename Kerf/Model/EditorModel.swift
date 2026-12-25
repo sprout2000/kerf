@@ -236,7 +236,7 @@ final class EditorModel: ObservableObject {
     /// times up to here fit into the integers of `CMTime`.
     static let longestDuration = 1e9
     /// Bumped by each `load` and export, so a slower, older load can't replace the video.
-    private var loadGeneration = 0
+    private(set) var loadGeneration = 0
     private var exportTask: Task<Void, Never>?
     /// The latest snapshot saved in each file, kept until all are done.
     private var snapshotTasks: [URL: Task<Void, Never>] = [:]
@@ -1188,6 +1188,8 @@ final class EditorModel: ObservableObject {
         loadingURL = nil
         isExporting = true
         exportProgress = 0
+        // Not that of the last export until the folder's disk responds.
+        exportStatus = String(localized: "Exporting…")
         exportTask = Task {
             defer {
                 isExporting = false
