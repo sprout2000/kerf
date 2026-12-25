@@ -38,11 +38,11 @@ enum ExportResult {
         case .cancelled(let files, let segmentCount):
             return String(localized: "Segments exported before you cancelled: \(files.count) of \(segmentCount)")
         case .finishedWithEarlyFrame(let file, let seconds):
-            let (name, time) = (file.lastPathComponent, TimeFormat.string(seconds))
+            let (name, time) = (file.shownName, TimeFormat.string(seconds))
             return String(localized: "“\(name)” was saved, but a later picture may appear too early around \(time). If it does, export it again with “Separate file for each segment”.",
                           comment: "After merging segments: a file name and a time such as 00:01:02.345.")
         case .finished(let files) where files.count == 1:
-            return files[0].lastPathComponent
+            return files[0].shownName
         case .finished(let files):
             return String(localized: "\(files.count) files were created.")
         }
@@ -324,7 +324,9 @@ final class EditorModel: ObservableObject {
         func isVideo(_ url: URL) -> Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true }
         // Aliases have no usable extension. The system doesn't know MKV, just like subtitles.
         func mayBeVideo(_ url: URL) -> Bool {
-            isVideo(url) || UTType(filenameExtension: url.pathExtension) == nil || url.pathExtension.lowercased() == "mkv"
+            guard !url.hasDirectoryPath else { return false }
+            return isVideo(url) || UTType(filenameExtension: url.pathExtension) == nil
+                || url.pathExtension.lowercased() == "mkv"
         }
         guard let url = urls.first(where: isVideo) ?? urls.first else { return false }
         return open(url, ignoringOthers: urls.filter(mayBeVideo).count > 1)
@@ -355,14 +357,14 @@ final class EditorModel: ObservableObject {
         // Not `canBecomeMain`: it's false while the app is hidden or the window leaves the Dock.
         guard let window = NSApp.windows.first(where: \.isEditorWindow)
         else { return false }
-        let alert = discardAlert(title: String(localized: "Discard your segments and open “\(newURL.lastPathComponent)”?"),
+        let alert = discardAlert(title: String(localized: "Discard your segments and open “\(newURL.shownName)”?"),
                                  button: String(localized: "Discard and Open"))
         // Unlike `runModal`, this doesn't block the main actor. It waits for a sheet that is still open.
         return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
     }
 
     var segmentsLostNote: String {
-        String(localized: "Your segments in “\(url?.lastPathComponent ?? "")” will be lost.")
+        String(localized: "Your segments in “\(url?.shownName ?? "")” will be lost.")
     }
 
     /// Its first button discards the segments of the open video, the second one cancels.
@@ -444,12 +446,12 @@ final class EditorModel: ObservableObject {
             let (isPlayable, cmDuration, tracks) = try await asset.load(.isPlayable, .duration, .tracks)
             let seconds = cmDuration.seconds
             guard isPlayable, seconds > 0, seconds <= Self.longestDuration else {
-                throw EditorError.unsupported(url.lastPathComponent)
+                throw EditorError.unsupported(url.shownName)
             }
 
             // Audio files are playable too, but have nothing to cut here.
             guard let videoTrack = try await Self.displayedVideoTrack(of: asset) else {
-                throw EditorError.unsupported(url.lastPathComponent)
+                throw EditorError.unsupported(url.shownName)
             }
             let frameSource = try await FrameStepper.Source(videoTrack, duration: cmDuration)
             let frameStepper = frameSource.frames()
@@ -535,7 +537,7 @@ final class EditorModel: ObservableObject {
             guard generation == loadGeneration else { return false }
             loadingURL = nil
             if hasNoContent {
-                reportError(EditorError.noContent(url.lastPathComponent).localizedDescription)
+                reportError(EditorError.noContent(url.shownName).localizedDescription)
                 return false
             }
             let underlying = (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError
@@ -544,7 +546,7 @@ final class EditorModel: ObservableObject {
             case .fileFormatNotRecognized, .fileFailedToParse,
                  // The same for a transport stream.
                  .unknown where underlying?.code == Int(kAudioFileInvalidFileError):
-                reportError(EditorError.unsupported(url.lastPathComponent).localizedDescription)
+                reportError(EditorError.unsupported(url.shownName).localizedDescription)
             default:
                 reportError(error.localizedDescription)
             }
@@ -708,7 +710,7 @@ final class EditorModel: ObservableObject {
 
     private func reportUnplayable(_ url: URL) {
         // The same as after an export, so that it's only shown once.
-        reportError(ExportError.unreadableVideo(url.lastPathComponent).localizedDescription)
+        reportError(ExportError.unreadableVideo(url.shownName).localizedDescription)
     }
 
     func togglePlay() {
@@ -827,12 +829,14 @@ final class EditorModel: ObservableObject {
 
     func jumpToKeyframe(forward: Bool) {
         guard hasVideo else { return }
-        let time = pauseAtPlayhead()
+        let time = exactTime
         let epsilon = 0.0005
         let target = forward
             ? keyframes.first { $0 > time + epsilon }
             : keyframes.last { $0 < time - epsilon }
-        if let target { seek(to: target) } else { beep() }
+        guard let target else { beep(); return }
+        player.pause()
+        seek(to: target)
     }
 
     func jumpToSelectedEdge(start: Bool) {
@@ -1221,7 +1225,8 @@ final class EditorModel: ObservableObject {
                         do {
                             let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
                                 try await Exporter.export(asset: asset, source: url, timeRange: range, to: output,
-                                                          fileType: fileType, makeWorkFolder: makeWorkFolder) { p in
+                                                          suffix: stamp, fileType: fileType,
+                                                          makeWorkFolder: makeWorkFolder) { p in
                                     Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
                                 }
                             }
@@ -1235,10 +1240,11 @@ final class EditorModel: ObservableObject {
                     exportStatus = selected.count == 1
                         ? String(localized: "Exporting…")
                         : String(localized: "Merging \(selected.count) segments…")
-                    let output = try await uniqueURL(suffix: "-cut")
+                    let suffix = "-cut"
+                    let output = try await uniqueURL(suffix: suffix)
                     let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder, assetCopy, cutPlacements] in
                         try await Exporter.exportMerged(asset: asset, copy: assetCopy, source: url, ranges: ranges,
-                                                        to: output, fileType: fileType,
+                                                        to: output, suffix: suffix, fileType: fileType,
                                                         placements: cutPlacements,
                                                         makeWorkFolder: makeWorkFolder) { p in
                             Task { @MainActor in self.exportProgress = p }

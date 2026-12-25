@@ -219,7 +219,8 @@ final class ExporterExportTests {
 
     /// Merges the segments of `cutsWithinAFrame`, and counts how often they were exported for that.
     private func exportCounting(_ asset: AVURLAsset, copy: AVURLAsset? = nil, to output: URL,
-                                _ fileType: AVFileType = .mov, placements: [Exporter.CutPlacement])
+                                _ fileType: AVFileType = .mov, placements: [Exporter.CutPlacement],
+                                progress: @escaping @Sendable (Double) -> Void = { _ in })
         async throws -> (merged: Exporter.MergedExport, count: Int) {
         let count = OSAllocatedUnfairLock(initialState: 0)
         let merged = try await Exporter.exportMerged(
@@ -228,7 +229,7 @@ final class ExporterExportTests {
             makeWorkFolder: { url in
                 count.withLock { $0 += 1 }
                 return try WorkFolders().make(for: url)
-            }, progress: { _ in })
+            }, progress: progress)
         return (merged, count.withLock { $0 })
     }
 
@@ -261,6 +262,21 @@ final class ExporterExportTests {
 
         #expect(try await exportWithGap(still, to: output, placements: [.unchanged, .frameEnd]) == 2)
         try await expectNoGap(in: output, of: still)
+    }
+
+    @Test func theProgressNeverGoesBack() async throws {
+        let still = try await TestVideo.makeStill()
+        defer { try? FileManager.default.removeItem(at: still) }
+        let asset = AVURLAsset(url: still)
+        let progress = ProgressRecorder()
+        let count = try await exportCounting(asset, copy: asset, to: folder.appendingPathComponent("progress.mov"),
+                                             placements: [.unchanged, .frameEnd], progress: progress.record).count
+        #expect(count == 2)
+        #expect(progress.all == progress.all.sorted(), "\(progress.all)")
+        // The second attempt starts at a half, and leaves room for another one. The video is too short to
+        // tell from the values in between.
+        #expect(progress.all.contains(0.75), "\(progress.all)")
+        #expect(progress.last == 1)
     }
 
     /// The images are a second video track, which is disabled.
@@ -990,6 +1006,25 @@ final class ExporterExportTests {
         #expect(try Data(contentsOf: output) == Data("someone else's".utf8))
     }
 
+    /// Only the name of the video is shortened then.
+    @Test(arguments: [false, true])
+    func aLongTakenNameKeepsItsEnding(merged: Bool) async throws {
+        let suffix = merged ? "-cut" : "-00.00.00.000-00.00.01.000"
+        let asset = AVURLAsset(url: source)
+        let output = Exporter.uniqueURL(in: folder, baseName: String(repeating: "a", count: 255), suffix: suffix,
+                                        ext: "mov")
+        for number in 2...3 {
+            // Taken after the name was chosen.
+            try? Data().write(to: output, options: .withoutOverwriting)
+            let saved = merged
+                ? try await Exporter.exportMerged(asset: asset, ranges: [range(0, 1)], to: output, suffix: suffix,
+                                                  fileType: .mov) { _ in }.url
+                : try await Exporter.export(asset: asset, timeRange: range(0, 1), to: output, suffix: suffix,
+                                            fileType: .mov) { _ in }
+            #expect(saved.lastPathComponent.hasSuffix("a\(suffix) \(number).mov"), "\(saved.lastPathComponent)")
+        }
+    }
+
     /// Cancelling between creating and starting the session used to crash the app.
     @Test func cancellingAroundTheStartNeverCrashesOrLeavesAFile() async throws {
         let asset = AVURLAsset(url: source)
@@ -1019,8 +1054,10 @@ final class ProgressRecorder: @unchecked Sendable {
         lock.lock(); values.append(value); lock.unlock()
     }
 
-    var last: Double? {
+    var all: [Double] {
         lock.lock(); defer { lock.unlock() }
-        return values.last
+        return values
     }
+
+    var last: Double? { all.last }
 }

@@ -328,6 +328,16 @@ final class EditorModelTests {
         #expect(model.url == source)
     }
 
+    @Test func foldersAreNotCalledIgnoredVideos() async throws {
+        let folder = URL(fileURLWithPath: "/Notes", isDirectory: true)
+        #expect(model.open([folder, source]))
+        try await wait(for: "the video") { model.loadingURL == nil }
+        #expect(model.url == source)
+        // The message would come right after the video.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(model.errorMessage == nil)
+    }
+
     @Test func aliasesOpenTheirOriginal() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -1056,6 +1066,29 @@ final class EditorModelTests {
 
         model.jumpToKeyframe(forward: true)
         #expect(isApproximately(model.currentTime, second, tolerance: 0.001))
+    }
+
+    @Test func playbackGoesOnWithoutAKeyframeToJumpTo() async throws {
+        try await waitForKeyframes()
+        model.seek(to: try #require(model.keyframes.last))
+        model.togglePlay()
+        try await wait(for: "playback") { model.isPlaying }
+        var beeps = 0
+        model.beep = { beeps += 1 }
+        model.jumpToKeyframe(forward: true)
+        #expect(beeps == 1)
+        #expect(model.player.timeControlStatus != .paused)
+
+        model.jumpToKeyframe(forward: false)
+        #expect(model.player.timeControlStatus == .paused)
+    }
+
+    /// The Finder shows a colon in a file's name as a slash.
+    @Test func namesAreShownAsInTheFinder() {
+        let file = URL(fileURLWithPath: "/Videos/9:11.mov")
+        #expect(file.shownName == "9/11.mov")
+        #expect(ExportResult.finished([file]).message == "9/11.mov")
+        #expect(ExportResult.finishedWithEarlyFrame(file, at: 1).message.contains("9/11.mov"))
     }
 
     // MARK: Export ranges
