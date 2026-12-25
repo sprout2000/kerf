@@ -1,0 +1,261 @@
+# Kerf Specification
+
+This document describes how Kerf 0.1.0, a video cutter for macOS, currently behaves.
+See [README.md](README.md) for how to build and test it.
+
+## 1. Overview
+
+- Choose the parts of a video to keep (**segments**) and export them without re-encoding.
+- Video and audio data is copied as it is, so the quality doesn't change.
+- The original file is never modified.
+
+| Item | Details |
+| --- | --- |
+| System | macOS 14 or later |
+| Technologies | SwiftUI, AppKit, and AVFoundation, with no third-party libraries |
+| Languages | English, French, German, Spanish, Portuguese, Simplified Chinese, Japanese |
+| Windows | One. Closing it quits the app |
+| App Sandbox | Not used (the hardened runtime is enabled) |
+
+### Terms
+
+| Term | Meaning |
+| --- | --- |
+| Segment | A range to export. It has a start, an end, a color, and can be included in or excluded from the export |
+| Playhead | The time currently shown |
+| Keyframe | A frame that can be shown on its own. Other frames also need data from frames around them |
+| Edit list | Information in a file that hides parts of it during playback |
+
+### Out of scope
+
+- Formats that macOS can't play, such as MKV and WebM
+- Files with only audio
+- Re-encoding or changing the picture
+- Undoing edits, or saving them as a project
+- Opening several videos at once, or joining different videos
+
+## 2. Opening a video
+
+### Ways to open
+
+- Drag and drop onto the window
+- **Open…** (⌘O), or **Open Video…** on the first screen
+- From the Finder
+
+Kerf opens videos that macOS can play, such as MOV, MP4, M4V, and TS files. A Finder alias opens its original.
+
+### Behavior
+
+- If several files are given, only the first video is opened, and a message says that the others were ignored.
+- If opening takes longer than 0.4 seconds, “Opening…” appears. After 5 more seconds, it also says why that may be.
+- The previous video can still be used in the meantime. If another video is opened, the latest one wins.
+- A newly opened video has one segment that covers all of it.
+- If segments would be lost, Kerf asks first (see [Protecting edits](#7-protecting-edits)).
+- No video can be opened while the export options, an export, or the question about losing segments is open, or while Kerf is quitting.
+
+### If a file can't be opened
+
+| Cause | Message |
+| --- | --- |
+| Unsupported format, no video track, or an invalid duration | Lists the supported formats |
+| The file is empty or contains only zeros | Says that it has no content |
+| Anything else | Shows the error from macOS |
+
+### Scanning
+
+After opening a video, Kerf scans the whole file in the background. Editing and exporting are possible meanwhile.
+
+- **Keyframes** are shown as ticks on the timeline.
+- **Missing parts**, such as after a download that stopped early, can't be exported. Neither can segments that include them.
+- **Damaged parts** are H.264 or HEVC frames that are clearly broken. They can be exported, but stay damaged. Small damage isn't detected.
+
+Missing and damaged parts are hatched on the timeline, and a notice appears in the sidebar.
+
+## 3. Window
+
+| Area | Contents |
+| --- | --- |
+| Video | The picture, with its aspect ratio kept |
+| Timeline | Keyframe ticks, segments, hatched parts, and the playhead (a red line) |
+| Control bar | Current time and duration, playback and navigation, **Start** and **End**, snapshot, and the list of shortcuts. In a narrow window, only icons are shown |
+| Sidebar | The segment list, video details (codecs, resolution, frame rate), number of keyframes, total marked length, and **Export** |
+
+- Times are shown as `HH:MM:SS.mmm`, such as `00:01:02.345`.
+- The content area is at least 960 × 600 points.
+- VoiceOver can read the playhead, segments, and missing and damaged parts of the timeline.
+
+### Timeline
+
+| Action | Result |
+| --- | --- |
+| Click | Moves the playhead and selects the segment there |
+| Drag | Moves the playhead |
+| Drag a handle of the selected segment | Changes its start or end, and the picture follows |
+
+- Moving less than 3 points counts as a click.
+- On the ruler at the top, only the playhead moves.
+- Even very short segments can be clicked in an area at least 8 points wide.
+
+### Segment list
+
+- Clicking a row selects the segment and moves to its start.
+- The checkbox includes the segment in the export or excludes it.
+- The context menu can go to the start or end, include or exclude the segment, and delete it.
+
+## 4. Playback and navigation
+
+- The playhead can move by a frame, a second, or a keyframe. This pauses playback, but going to the start or end of the video doesn't.
+- Playing from the end starts again from the beginning.
+- Frame steps use the actual times of the frames, so they also work with variable frame rates.
+- Kerf beeps if there is no previous or next keyframe.
+
+### Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| Space | Play / Pause |
+| ← / → | Previous / next frame |
+| ⇧← / ⇧→ | Back / forward 1 second |
+| ↑ / ↓ | Previous / next keyframe |
+| Home / End | Go to start / end |
+| I / O | Set cut start / end |
+| N (or +) | New segment at playhead |
+| S | Split segment at playhead |
+| [ / ] | Go to segment start / end |
+| ⌫ (or Forward Delete) | Delete segment |
+| E | Include in / exclude from export |
+| ⌘O | Open |
+| ⌘E | Export |
+| ⇧⌘S | Save snapshot |
+
+- Holding a key down repeats only navigation, not playback or edits.
+- The letter shortcuts also work with non-Latin keyboard layouts, such as Japanese kana or Russian.
+- If keyboard navigation is turned on in macOS and a control has the focus, Space presses that control.
+
+## 5. Editing segments
+
+| Action | Result |
+| --- | --- |
+| Set cut start | Moves the start of the selected segment to the playhead. Without a selection, adds a segment |
+| Set cut end | Moves the end of the selected segment to the playhead |
+| New segment | Goes from the playhead to the start of the next segment, or to the end of the video |
+| Split | Divides the selected segment at the playhead. Both parts stay included or excluded |
+| Delete | Removes the selected segment and selects one next to it |
+
+- Segments are listed by start time and numbered in that order (#1, #2, …).
+- Segments may overlap.
+- A segment lasts at least one frame. Kerf beeps and does nothing if an action would make it shorter. Dragging a handle stops at the shortest length.
+- Segments use eight colors in turn. Kerf avoids the colors of adjacent and overlapping segments where possible, and draws a line where segments of the same color touch.
+
+## 6. Export
+
+**Export** (⌘E) opens the options if at least one segment is included.
+
+### Options
+
+| Option | Choices (default first) |
+| --- | --- |
+| Output | Separate file for each segment / Merge segments into one file |
+| Format | Same as source / QuickTime (.mov) / MPEG-4 (.mp4) |
+| Cut | Keyframe cut / Precise cut |
+| Save to | The folder of the video / a chosen folder |
+
+- Output, format, and cut are remembered after quitting. The folder is reset when another video is opened.
+- **Same as source** keeps MOV, MP4, and M4V. Other formats, such as TS, are saved as MOV.
+
+### Cut modes
+
+| | Keyframe cut | Precise cut |
+| --- | --- | --- |
+| Starts at | The last keyframe before the marked start | Exactly the marked start |
+| Advantage | Plays the same everywhere | Doesn't play anything extra |
+| Drawback | May begin slightly earlier than marked | The hidden frames stay in the file and appear in software that ignores edit lists |
+
+Both end where marked. A keyframe cut also starts exactly where marked in these cases:
+
+- The keyframe scan hasn't finished, or it failed.
+- There is no usable keyframe before the start.
+- In a merge, moving the start back would play the same frames twice.
+
+### Merging
+
+- The included segments are joined in order of their start times.
+- If a keyframe cut would start inside the previous segment, or right at its end, the two are joined and everything between them plays. The options show how much extra will play in total.
+- If segments overlap, the overlapping part plays once for each of them.
+- Before saving, Kerf checks the file for unexpected gaps and for later pictures that appear too early. If it finds any, it tries other ways to join the segments.
+- If an early picture can't be avoided, the file is still saved. Kerf shows the time and suggests exporting separate files.
+
+### What is kept
+
+- All tracks are kept, including subtitles and alternate audio, unless the format can't hold them.
+- **Timecode** is kept only in MOV files, and not if merged ranges have gaps or overlap.
+- **Chapters** are kept in MOV and M4V files, but not in MP4.
+- The options say so if timecode or chapters will be left out.
+
+### File names
+
+| Output | Name |
+| --- | --- |
+| Separate files | `name-start-end.ext`, such as `Trip-00.00.05.000-00.00.12.500.mp4` |
+| Merged file | `name-cut.ext` |
+
+- The times are those marked, whatever the cut mode.
+- Existing files are never overwritten: ` 2`, ` 3`, and so on is added instead.
+- If a name is too long, the part from the video's name is shortened. The limit is 255 UTF-16 units, or 255 bytes on network drives.
+
+### Progress, cancelling, and errors
+
+- The progress is shown during an export, and nothing can be edited.
+- Files are written to a temporary folder and moved to their destination when complete, so unfinished files never appear there.
+- Cancelling discards the unfinished file and keeps those already completed.
+- If only some of the separate files fail, the others are still exported. A message then lists the failed segments and the reasons. Problems that affect all segments, such as a full disk, end the export.
+- Afterwards, **Show in Finder** selects the saved files.
+- Temporary folders left behind by a crash are removed at the next launch, or when their disk is connected.
+
+### Snapshots
+
+- The current frame can be saved as PNG or JPEG (quality 0.95).
+- The suggested name is `name-time.png`, in the folder of the video.
+
+## 7. Protecting edits
+
+Edits can't be undone and aren't saved, so Kerf asks before they are lost.
+
+- **What counts:** any segment that is neither as it was when the video was opened nor already exported. Segments changed after their export count too.
+- **Opening another video:** choose **Discard and Open** or **Cancel**.
+- **Quitting or closing the window:** choose **Discard and Quit** or **Cancel**.
+- **Quitting during an export:** choose **Continue Exporting** or **Stop and Quit**. The window can't be closed during an export.
+- When quitting, Kerf waits up to 5 seconds for an export to clean up and for snapshots to be saved.
+
+## 8. Disks and network drives
+
+| Situation | Behavior |
+| --- | --- |
+| The video's disk is disconnected | A message says so. The segments and playhead are kept |
+| The disk is connected again and the same video is opened | Editing continues where it stopped. If the file has changed, it's treated as another video |
+| A disk is renamed | Editing and exporting continue with the new location |
+| A disk doesn't respond | The app stays usable. Kerf stops waiting for a cancelled export after 5 seconds |
+| The destination folder is missing | A message says so before anything is exported |
+
+### Known limitations
+
+- Renaming the disk during an export or a keyframe scan can make it fail.
+- If a chosen folder is on a separate disk that is disconnected, connected again, and then renamed, the folder has to be chosen again.
+
+## 9. Code structure
+
+| Location | Purpose |
+| --- | --- |
+| `Kerf/KerfApp.swift` | Launching, quitting, menus, and receiving key presses |
+| `Kerf/Model/EditorModel.swift` | State and actions for the video, playback, segments, and exports |
+| `Kerf/Model/Segment.swift` | Segments and time formats |
+| `Kerf/Services/Exporter.swift` | Exporting, merging, and file names |
+| `Kerf/Services/KeyframeScanner.swift` | Finds keyframes and missing parts |
+| `Kerf/Services/FrameChecker.swift` | Finds damaged frames |
+| `Kerf/Services/FrameStepper.swift` | Exact frame times |
+| `Kerf/Services/KeyboardLayout.swift` | Makes shortcuts work with different keyboard layouts |
+| `Kerf/Services/WorkFolders.swift` | Temporary folders for exports |
+| `Kerf/Services/BlockingIO.swift` | Keeps the app responsive when a disk isn't |
+| `Kerf/Views/` | User interface |
+| `Kerf/Localizable.xcstrings` | Texts in seven languages |
+| `KerfTests/` | Automated tests |
