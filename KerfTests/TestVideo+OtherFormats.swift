@@ -50,18 +50,26 @@ extension TestVideo {
         return url
     }
 
-    /// The packets of an AAC file, each with the header that it needs in a stream, and when they're heard.
-    private static func streamPackets(of sound: URL) async throws -> [(time: Double, data: Data)] {
-        let asset = AVURLAsset(url: sound)
-        let track = try #require(try await asset.loadTracks(withMediaType: .audio).first)
+    /// The compressed samples of the first track of this type.
+    private static func samples(of url: URL, _ type: AVMediaType) async throws -> [CMSampleBuffer] {
+        let asset = AVURLAsset(url: url)
+        let track = try #require(try await asset.loadTracks(withMediaType: type).first)
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
         reader.add(output)
         try #require(reader.startReading())
-        var packets: [(time: Double, data: Data)] = []
+        var samples: [CMSampleBuffer] = []
         while let sample = output.copyNextSampleBuffer() {
-            guard sample.numSamples > 0, let buffer = sample.dataBuffer else { continue }
-            var rest = try buffer.dataBytes()[...]
+            if sample.numSamples > 0, sample.dataBuffer != nil { samples.append(sample) }
+        }
+        return samples
+    }
+
+    /// The packets of an AAC file, each with the header that it needs in a stream, and when they're heard.
+    private static func streamPackets(of sound: URL) async throws -> [(time: Double, data: Data)] {
+        var packets: [(time: Double, data: Data)] = []
+        for sample in try await samples(of: sound, .audio) {
+            var rest = try #require(sample.dataBuffer).dataBytes()[...]
             for index in 0..<sample.numSamples {
                 let size = CMSampleBufferGetSampleSize(sample, at: index)
                 let length = size + 7
@@ -79,13 +87,8 @@ extension TestVideo {
     /// TV recordings and camcorders do.
     static func makeTransportStream(from video: URL, sound: URL, in folder: URL) async throws -> URL {
         var packets = try await streamPackets(of: sound)[...]
-        let asset = AVURLAsset(url: video)
-        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
-        let format = try #require(try await track.load(.formatDescriptions).first)
-        let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-        reader.add(output)
-        try #require(reader.startReading())
+        let frames = try await samples(of: video, .video)
+        let format = try #require(frames.first?.formatDescription)
 
         let videoID = 0x100, soundID = 0x101, tableID = 0x1000
         let startCode = Data([0, 0, 0, 1])
@@ -147,8 +150,7 @@ extension TestVideo {
                   UInt8(time >> 7 & 0xFF), UInt8(time & 0x7F) << 1 | 1])
         }
 
-        while let sample = output.copyNextSampleBuffer() {
-            guard sample.numSamples > 0, let buffer = sample.dataBuffer else { continue }
+        for sample in frames {
             let isSync = !(sample.sampleAttachments.first?[.notSync] as? Bool ?? false)
             if isSync {
                 addTable(0, [0, 1, 0xE0 | UInt8(tableID >> 8), UInt8(tableID & 0xFF)], id: 0)
@@ -158,7 +160,7 @@ extension TestVideo {
             }
             var frame = startCode + Data([9, 0xF0]) + (isSync ? parameterSets : Data())
             // Each part starts with its length instead of a start code.
-            var rest = try buffer.dataBytes()[...]
+            var rest = try #require(sample.dataBuffer).dataBytes()[...]
             while rest.count > 4 {
                 let length = rest.prefix(4).reduce(0) { $0 << 8 | Int($1) }
                 frame += startCode + rest.dropFirst(4).prefix(length)
