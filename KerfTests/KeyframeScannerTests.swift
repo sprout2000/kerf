@@ -66,8 +66,7 @@ final class KeyframeScannerTests {
     /// The keyframes found until then would look like all there are.
     @Test(arguments: [0, 0.6, 0.98])
     func aVideoWithoutAllItsFramesFails(kept: Double) async throws {
-        let video = folder.appendingPathComponent("incomplete.mp4")
-        try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), to: video)
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), in: folder)
         // The whole file can be scanned, so only the missing frames can make it fail.
         #expect(try await scan(video).count >= 4)
         try TestVideo.keepFrames(kept, of: video)
@@ -85,8 +84,7 @@ final class KeyframeScannerTests {
         }
         let composition = try await Exporter.makeComposition(
             asset: AVURLAsset(url: reordered), ranges: [frames(0, firstEditFrames), frames(70, 71)])
-        let video = folder.appendingPathComponent("incomplete.mp4")
-        try await TestVideo.exportWithHeaderFirst(composition, to: video)
+        let video = try await TestVideo.exportWithHeaderFirst(composition, in: folder)
         _ = try await scan(video)
         try TestVideo.keepFrames(0.9, of: video)
         await #expect(throws: (any Error).self) { try await self.scan(video) }
