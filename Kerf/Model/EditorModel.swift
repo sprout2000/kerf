@@ -1194,9 +1194,12 @@ final class EditorModel: ObservableObject {
             ? merge(selected, cutMode: options.cutMode).ranges
             : selected.map { exportRange(for: $0, cutMode: options.cutMode) }
 
-        /// Not on the main thread: if the folder's volume doesn't respond, this waits for it.
-        func uniqueURL(suffix: String) async throws -> URL {
-            try await BlockingIO.run { [findUniqueURL] _ in findUniqueURL(options.folder, baseName, suffix, ext) }
+        /// Where the video is now, and a free name in the folder. Not on the main thread: if the folder's volume
+        /// doesn't respond, this waits for it.
+        func urls(_ video: FollowedItem, _ folder: FollowedItem, suffix: String) async throws -> (URL, URL) {
+            try await BlockingIO.run { [findUniqueURL] _ in
+                (video.url, findUniqueURL(folder.url, baseName, suffix, ext))
+            }
         }
 
         loadGeneration += 1
@@ -1212,18 +1215,24 @@ final class EditorModel: ObservableObject {
             var earlyFrame: CMTime?
             var failures = ExportFailures()
             var isCancelled = false
+            var usedFolder: FollowedItem?
             do {
+                // Their disks may be renamed during the export.
+                let (video, folder) = try await BlockingIO.run { _ in
+                    (FollowedItem(url), FollowedItem(options.folder))
+                }
+                usedFolder = folder
                 switch options.mode {
                 case .separate:
                     for (i, range) in ranges.enumerated() {
                         exportStatus = String(localized: "Exporting segment \(i + 1) of \(ranges.count)…")
                         let (start, end) = (selected[i].start, selected[i].end)
                         let stamp = "-\(TimeFormat.fileStamp(start))-\(TimeFormat.fileStamp(end))"
-                        let output = try await uniqueURL(suffix: stamp)
+                        let (source, output) = try await urls(video, folder, suffix: stamp)
                         let count = Double(ranges.count)
                         do {
                             let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
-                                try await Exporter.export(asset: asset, source: url, timeRange: range, to: output,
+                                try await Exporter.export(asset: asset, source: source, timeRange: range, to: output,
                                                           suffix: stamp, fileType: fileType,
                                                           makeWorkFolder: makeWorkFolder) { p in
                                     Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
@@ -1240,9 +1249,9 @@ final class EditorModel: ObservableObject {
                         ? String(localized: "Exporting…")
                         : String(localized: "Merging \(selected.count) segments…")
                     let suffix = "-cut"
-                    let output = try await uniqueURL(suffix: suffix)
+                    let (source, output) = try await urls(video, folder, suffix: suffix)
                     let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder, assetCopy, cutPlacements] in
-                        try await Exporter.exportMerged(asset: asset, copy: assetCopy, source: url, ranges: ranges,
+                        try await Exporter.exportMerged(asset: asset, copy: assetCopy, source: source, ranges: ranges,
                                                         to: output, suffix: suffix, fileType: fileType,
                                                         placements: cutPlacements,
                                                         makeWorkFolder: makeWorkFolder) { p in
@@ -1259,6 +1268,11 @@ final class EditorModel: ObservableObject {
             } catch {
                 // The remaining segments weren't tried.
                 failures.add(error.localizedDescription, segment: nil)
+            }
+            // The first ones may have been saved before the disk was renamed.
+            if !outputs.isEmpty, let usedFolder,
+               let folder = try? await BlockingIO.run(givingUpAfter: cancelLimit, { try await usedFolder.currentURL }) {
+                outputs = outputs.map { folder.appendingPathComponent($0.lastPathComponent) }
             }
             if !failures.isEmpty {
                 reportError(failures.message(exported: outputs.count, of: ranges.count, isCancelled: isCancelled),

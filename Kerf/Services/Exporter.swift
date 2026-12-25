@@ -435,6 +435,10 @@ enum Exporter {
                              placements: [CutPlacement] = CutPlacement.all,
                              makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
                              progress: @escaping @Sendable (Double) -> Void) async throws -> MergedExport {
+        // The disk may be renamed until the last attempt.
+        let (folder, source) = try await BlockingIO.runToEnd {
+            (FollowedItem(url.deletingLastPathComponent()), source.map(FollowedItem.init))
+        }
         let hasCuts = hasGapsOrOverlaps(ranges)
         // Without those that change nothing.
         var compositions: [AVMutableComposition] = []
@@ -456,8 +460,9 @@ enum Exporter {
             var early: CMTime?
             do {
                 // A composition has no metadata of its own.
-                let saved = try await export(asset: composition, source: source, timeRange: nil,
-                                             metadata: asset.load(.metadata), to: url, suffix: suffix,
+                let output = try await folder.currentURL.appendingPathComponent(url.lastPathComponent)
+                let saved = try await export(asset: composition, source: source?.currentURL, timeRange: nil,
+                                             metadata: asset.load(.metadata), to: output, suffix: suffix,
                                              fileType: fileType, makeWorkFolder: makeWorkFolder,
                                              progress: { progress(start + share * $0) }) { file in
                     let output = AVURLAsset(url: file)
@@ -513,12 +518,12 @@ enum Exporter {
     }
 
     /// The error for an export of these ranges that failed as something is missing from the file.
-    private static func whatIsIncomplete(in asset: AVAsset, source: URL?, ranges: [CMTimeRange],
+    private static func whatIsIncomplete(in asset: AVAsset, source: FollowedItem?, ranges: [CMTimeRange],
                                          fileType: AVFileType) async -> ExportError {
         let includesTimecode = timecodeLoss(merging: ranges, fileType: fileType) == nil
         guard keepsChapters(in: fileType),
               (try? await KeyframeScanner.missesOnlyTimecodeOrChapters(
-                asset, source: source, in: ranges, includesTimecode: includesTimecode)) == true,
+                asset, source: source?.currentURL, in: ranges, includesTimecode: includesTimecode)) == true,
               await fitsMP4(asset)
         else { return .incompleteVideo }
         return .incompleteTimecodeOrChapters
@@ -617,7 +622,7 @@ enum Exporter {
     /// Returns where the file was saved. The asset's own metadata is kept unless
     /// `metadata` replaces it. `source` is where the video is now, if that may have changed since the
     /// asset was loaded, as when its disk was renamed. `finish` can change the exported file before it's
-    /// moved to `url`.
+    /// moved to `url`. It's called again if the disk is renamed meanwhile, as it may not have found the file.
     ///
     /// When cancelled or failed, this first cleans up, which may take forever if the volume doesn't respond.
     @discardableResult
@@ -633,33 +638,53 @@ enum Exporter {
                        finish: (URL) async throws -> Void = { _ in }) async throws -> URL {
         // Don't start a session for a task that's already cancelled.
         try Task.checkCancellation()
-        let (session, workFolder) = try await BlockingIO.runToEnd {
+        let (folder, source) = try await BlockingIO.runToEnd {
+            (FollowedItem(url.deletingLastPathComponent()), (source ?? sourceURL(of: asset)).map(FollowedItem.init))
+        }
+        while true {
+            let place = try await folder.currentURL
+            do {
+                return try await export(asset: asset, source: source, timeRange: timeRange, metadata: metadata,
+                                        to: folder, name: url.lastPathComponent, suffix: suffix, fileType: fileType,
+                                        makeWorkFolder: makeWorkFolder, progress: progress, finish: finish)
+            } catch {
+                // A session goes on if the disk is renamed while it writes, but it can't start then.
+                guard !Task.isCancelled, try await folder.currentURL != place else { throw error }
+            }
+        }
+    }
+
+    private static func export(asset: AVAsset, source: FollowedItem?, timeRange: CMTimeRange?,
+                               metadata: [AVMetadataItem]?, to folder: FollowedItem, name: String, suffix: String,
+                               fileType: AVFileType, makeWorkFolder: @escaping (URL) throws -> URL,
+                               progress: @escaping @Sendable (Double) -> Void,
+                               finish: (URL) async throws -> Void) async throws -> URL {
+        try Task.checkCancellation()
+        let (session, workFolder, work) = try await BlockingIO.runToEnd {
             guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
                 throw ExportError.sessionUnavailable
             }
             guard session.supportedFileTypes.contains(fileType) else {
                 throw ExportError.unsupportedFileType(fileType)
             }
+            let url = folder.url.appendingPathComponent(name)
             try checkCanCreateFile(at: url)
             // Write to a private folder on the same volume and move the finished file into place.
             // A cancelled session can still create its file late, and `url` may have been taken by
             // another app in the meantime; neither may leave or delete anything at `url`.
-            return (session, try makeWorkFolder(url))
+            let workFolder = try makeWorkFolder(url)
+            return (session, workFolder, FollowedItem(workFolder))
         }
-        func removeWorkFolder() { WorkFolders().remove(workFolder) }
+        func removeWorkFolder() { WorkFolders().remove(workFolder, at: work.url) }
         do {
-            let workURL = workFolder.appendingPathComponent(url.lastPathComponent)
-            session.outputURL = workURL
+            session.outputURL = try await work.currentURL.appendingPathComponent(name)
             session.outputFileType = fileType
             session.shouldOptimizeForNetworkUse = false
             if let timeRange { session.timeRange = timeRange }
             if let metadata { session.metadata = metadata }
             try await run(session, asset: asset, source: source, fileType: fileType, progress: progress)
-            // The system reports no error if it saves a file without picture and sound.
-            let types = try await AVURLAsset(url: workURL).load(.tracks).map(\.mediaType)
-            guard types.contains(where: [.video, .audio, .muxed].contains) else { throw ExportError.noPictureOrSound }
-            try await finish(workURL)
-            let saved = try await moveIntoPlace(workURL, url, suffix: suffix)
+            try await check(name, in: work, finish: finish)
+            let saved = try await moveIntoPlace(name, from: work, to: folder, suffix: suffix)
             // Not waited for: cancelling meanwhile could make the saved file count as cancelled.
             DispatchQueue(label: "Exporter", qos: .utility).async(execute: removeWorkFolder)
             // The caller may have given up, and another export may be showing its progress.
@@ -674,9 +699,35 @@ enum Exporter {
         }
     }
 
+    /// Checks the exported file and calls `finish`. Does both again if the disk was renamed meanwhile, even
+    /// without an error: `finish` leaves out some steps if they fail.
+    private static func check(_ name: String, in work: FollowedItem,
+                              finish: (URL) async throws -> Void) async throws {
+        while true {
+            let place = try await work.currentURL
+            let file = place.appendingPathComponent(name)
+            var failure: Error?
+            do {
+                // The system reports no error if it saves a file without picture and sound.
+                let types = try await AVURLAsset(url: file).load(.tracks).map(\.mediaType)
+                guard types.contains(where: [.video, .audio, .muxed].contains) else {
+                    throw ExportError.noPictureOrSound
+                }
+                try await finish(file)
+            } catch {
+                failure = error
+            }
+            let newPlace = try await work.currentURL
+            if newPlace == place || Task.isCancelled {
+                if let failure { throw failure }
+                return
+            }
+        }
+    }
+
     /// Runs a session to its end. Throws if it failed or was cancelled.
-    private static func run(_ session: AVAssetExportSession, asset: AVAsset, source: URL?, fileType: AVFileType,
-                            progress: @escaping @Sendable (Double) -> Void) async throws {
+    private static func run(_ session: AVAssetExportSession, asset: AVAsset, source: FollowedItem?,
+                            fileType: AVFileType, progress: @escaping @Sendable (Double) -> Void) async throws {
         try Task.checkCancellation()
         let poller = Task.detached {
             while !Task.isCancelled {
@@ -702,7 +753,7 @@ enum Exporter {
         // The system's message is about an invalid “sample cursor”. It's the same whether frames
         // are missing from the file or all of it, as when its disk was disconnected.
         if (session.error as? AVError)?.code == .invalidSampleCursor {
-            if let source = source ?? sourceURL(of: asset) { try await checkCanRead(source) }
+            if let source { try await checkCanRead(source.currentURL) }
             throw ExportError.incompleteVideo
         }
         // `supportedFileTypes` doesn't depend on the streams, so they may still not fit. Only
@@ -756,30 +807,37 @@ enum Exporter {
         try? FileManager.default.removeItem(at: probe)
     }
 
-    /// Moves a finished export to `url` without overwriting, taking another name if needed. Once
-    /// cancelled, it leaves no file there: the caller may have stopped waiting for it.
-    private static func moveIntoPlace(_ file: URL, _ url: URL, suffix: String) async throws -> URL {
-        var destination = url
+    /// Moves a finished export from `work` to `folder` without overwriting, taking another name if needed.
+    /// Once cancelled, it leaves no file there: the caller may have stopped waiting for it.
+    private static func moveIntoPlace(_ name: String, from work: FollowedItem, to folder: FollowedItem,
+                                      suffix: String) async throws -> URL {
+        var newName = name
+        let destination: URL
         while true {
             try Task.checkCancellation()
             do {
-                try await BlockingIO.runToEnd { [destination] in
-                    try FileManager.default.moveItem(at: file, to: destination)
+                destination = try await BlockingIO.runToEnd { [newName] in
+                    try folder.whereItIs { folder in
+                        let destination = folder.appendingPathComponent(newName)
+                        try FileManager.default.moveItem(at: work.url.appendingPathComponent(name), to: destination)
+                        return destination
+                    }
                 }
                 break
             } catch CocoaError.fileWriteFileExists {
-                let name = url.deletingPathExtension().lastPathComponent
+                let url = URL(fileURLWithPath: name)
+                let base = url.deletingPathExtension().lastPathComponent
                 // A number may follow the suffix.
-                let baseEnd = name.range(of: suffix, options: .backwards)?.lowerBound ?? name.endIndex
-                destination = try await BlockingIO.runToEnd {
-                    uniqueURL(in: url.deletingLastPathComponent(),
-                              baseName: String(name[..<baseEnd]), suffix: suffix, ext: url.pathExtension)
+                let baseEnd = base.range(of: suffix, options: .backwards)?.lowerBound ?? base.endIndex
+                newName = try await BlockingIO.runToEnd {
+                    uniqueURL(in: folder.url, baseName: String(base[..<baseEnd]), suffix: suffix,
+                              ext: url.pathExtension).lastPathComponent
                 }
             }
         }
         // If it can't be deleted, it counts as saved.
-        if Task.isCancelled, (try? await BlockingIO.runToEnd { [destination] in
-            try FileManager.default.removeItem(at: destination)
+        if Task.isCancelled, (try? await BlockingIO.runToEnd { [newName] in
+            try folder.whereItIs { try FileManager.default.removeItem(at: $0.appendingPathComponent(newName)) }
         }) != nil {
             throw CancellationError()
         }

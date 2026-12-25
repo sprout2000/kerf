@@ -61,6 +61,45 @@ func makeDisk(_ name: String, named volumeName: String = "KerfTest", in folder: 
     return image
 }
 
+/// A disk that moves when it's renamed, as only those in /Volumes do.
+final class RenamableDisk: @unchecked Sendable {
+    let old: URL, new: URL
+    let image: URL
+    private let folder: URL
+    private let lock = NSLock()
+    private var isRenamed = false
+
+    init() throws {
+        let id = UUID().uuidString.prefix(8)
+        let volumes = URL(fileURLWithPath: "/Volumes")
+        old = volumes.appendingPathComponent("Kerf \(id)", isDirectory: true)
+        new = volumes.appendingPathComponent("Kerf \(id) ビデオ", isDirectory: true)
+        folder = try TestVideo.makeTemporaryFolder()
+        image = try makeDisk("disk", named: old.lastPathComponent, in: folder)
+        try hdiutil("attach", image.path, "-nobrowse")
+    }
+
+    /// Only the first call does. Waits until it's done.
+    func rename() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isRenamed else { return }
+        isRenamed = true
+        do {
+            try run("/usr/sbin/diskutil", ["rename", old.path, new.lastPathComponent])
+        } catch {
+            Issue.record(error)
+        }
+    }
+
+    func remove() {
+        for url in [old, new] where FileManager.default.fileExists(atPath: url.path) {
+            try? hdiutil("detach", url.path, "-force")
+        }
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
+
 /// Creates small H.264 test videos on disk.
 enum TestVideo {
     /// A screen recording where nothing changes for four seconds. Cuts there have the

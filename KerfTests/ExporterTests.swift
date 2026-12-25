@@ -729,6 +729,49 @@ final class ExporterExportTests {
         }
     }
 
+    /// Before the file is written, or before it's moved into place. A session that is already writing goes on.
+    @Test(arguments: [(false, false), (false, true), (true, false)])
+    func theDiskCanBeRenamedDuringAnExport(merged: Bool, isWritten: Bool) async throws {
+        let disk = try await BlockingIO.runToEnd { try RenamableDisk() }
+        defer { disk.remove() }
+        let video = disk.old.appendingPathComponent("holiday.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        let asset = AVURLAsset(url: video)
+        // As when it was opened.
+        _ = try await asset.load(.tracks)
+        let output = disk.old.appendingPathComponent("a.mov")
+        let workFolders = OSAllocatedUnfairLock<[URL]>(initialState: [])
+        let makeWorkFolder = { (url: URL) in
+            let folder = try WorkFolders().make(for: url)
+            workFolders.withLock { $0.append(folder) }
+            if !isWritten { disk.rename() }
+            return folder
+        }
+        let saved = if merged {
+            try await Exporter.exportMerged(asset: asset, source: video, ranges: [range(0, 0.5), range(1, 1.5)],
+                                            to: output, fileType: .mov, makeWorkFolder: makeWorkFolder) { _ in }.url
+        } else {
+            try await Exporter.export(asset: asset, source: video, timeRange: range(0, 1), to: output, fileType: .mov,
+                                      makeWorkFolder: makeWorkFolder) { _ in
+            } finish: { _ in
+                disk.rename()
+            }
+        }
+        #expect(saved.path == disk.new.appendingPathComponent("a.mov").path)
+        #expect(abs(try await TestVideo.duration(of: saved) - 1) < 0.1)
+        // Once written, it isn't exported again.
+        #expect(workFolders.withLock { $0.count } == (isWritten ? 1 : 2))
+
+        // Nothing is left behind on the disk, nor remembered.
+        try await wait(for: "removal") {
+            workFolders.withLock { $0 }.allSatisfy { folder in
+                let path = folder.path.replacingOccurrences(of: disk.old.path, with: disk.new.path)
+                return !FileManager.default.fileExists(atPath: path)
+                    && !UserDefaults.standard.dictionaryRepresentation().keys.contains { $0.hasSuffix(folder.path) }
+            }
+        }
+    }
+
     /// Timecode would be wrong after a gap, so it's only kept without one.
     @Test(arguments: [(1.0, true), (1.2, false)])
     func mergedExportKeepsTimecodeOnlyWithoutGaps(secondStart: Double, keepsTimecode: Bool) async throws {
