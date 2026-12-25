@@ -137,8 +137,8 @@ enum Exporter {
     /// Ranges on both sides of a cut are read from two copies of the asset. If both need the same frames,
     /// the export would otherwise write them only once, and show nothing after the cut until the next ones.
     /// `copy` should have been made along with the asset; see `secondCopy`.
-    static func makeComposition(asset: AVAsset, copy: AVURLAsset? = nil,
-                                ranges: [CMTimeRange]) async throws -> AVMutableComposition {
+    static func makeComposition(asset: AVAsset, copy: AVURLAsset? = nil, ranges: [CMTimeRange],
+                                placement: CutPlacement = .frameEnd) async throws -> AVMutableComposition {
         let composition = AVMutableComposition()
         let hasCuts = hasGapsOrOverlaps(ranges)
         let tracks = try await asset.load(.tracks).filter { !hasCuts || $0.mediaType != .timecode }
@@ -181,19 +181,82 @@ enum Exporter {
             }
         }
 
+        for pair in pairs {
+            var pieces = pieces(of: ranges, within: pair.range)
+            if hasCuts, pair.source.mediaType == .video {
+                let source = try await FrameStepper.Source(pair.source, duration: asset.load(.duration))
+                pieces = try await BlockingIO.run { [pieces] _ in
+                    movingCutsWithinFrames(pieces, placement: placement, frameAt: source.frames().frameRange(at:))
+                }
+            }
+            var usesCopy = false
+            for (i, piece) in pieces.enumerated() {
+                if i > 0, pieces[i - 1].source.end != piece.source.start { usesCopy.toggle() }
+                try pair.target.insertTimeRange(piece.source, of: usesCopy ? pair.copy : pair.source, at: piece.start)
+            }
+        }
+        return composition
+    }
+
+    /// What to do about cuts within a single frame, as in the still parts of screen recordings. All look
+    /// the same, but the export may also write a later frame that the still one builds on. It can end up
+    /// where the next piece shows a still frame. None of these always avoids that; see `exportMerged`.
+    enum CutPlacement {
+        /// Joins the pieces, and moves those that lie within a frame up to its end.
+        case frameEnd
+        /// Only joins the pieces.
+        case joined
+        case unchanged
+    }
+
+    /// A part of a track, and where it starts in the composition.
+    struct Piece: Equatable {
+        var source: CMTimeRange
+        var start: CMTime
+        var end: CMTime { start + source.duration }
+    }
+
+    /// What a track that lasts for `trackRange` has in the ranges.
+    private static func pieces(of ranges: [CMTimeRange], within trackRange: CMTimeRange) -> [Piece] {
+        var pieces: [Piece] = []
         var cursor = CMTime.zero
-        var usesCopy = false
-        for (i, range) in ranges.enumerated() {
-            if i > 0, ranges[i - 1].end != range.start { usesCopy.toggle() }
-            for pair in pairs {
-                let overlap = CMTimeRangeGetIntersection(range, otherRange: pair.range)
-                guard overlap.duration > .zero else { continue }
-                try pair.target.insertTimeRange(overlap, of: usesCopy ? pair.copy : pair.source,
-                                                at: cursor + (overlap.start - range.start))
+        for range in ranges {
+            let overlap = range.intersection(trackRange)
+            if overlap.duration > .zero {
+                pieces.append(Piece(source: overlap, start: cursor + (overlap.start - range.start)))
             }
             cursor = cursor + range.duration
         }
-        return composition
+        return pieces
+    }
+
+    /// Moves cuts that leave out a part of a single frame to the end of that frame, which looks the same:
+    /// the frame just goes on for as long as both sides show it.
+    static func movingCutsWithinFrames(_ pieces: [Piece], placement: CutPlacement,
+                                       frameAt: (CMTime) -> CMTimeRange) -> [Piece] {
+        guard placement != .unchanged else { return pieces }
+        var moved: [Piece] = []
+        for piece in pieces {
+            guard let last = moved.last, last.end == piece.start, last.source.end < piece.source.start,
+                  case let frame = frameAt(piece.source.start),
+                  frame.start <= last.source.end, piece.source.start < frame.end else {
+                moved.append(piece)
+                continue
+            }
+            let shown = min(piece.source.end, frame.end) - piece.source.start
+            moved[moved.count - 1].source.duration = last.source.duration + shown
+            if piece.source.end > frame.end {
+                moved.append(Piece(source: CMTimeRange(start: frame.end, end: piece.source.end),
+                                   start: piece.start + shown))
+            }
+        }
+        guard placement == .frameEnd else { return moved }
+        return moved.map { piece in
+            let frame = frameAt(piece.source.start)
+            guard frame.start <= piece.source.start, piece.source.end < frame.end else { return piece }
+            return Piece(source: CMTimeRange(start: frame.end - piece.source.duration, end: frame.end),
+                         start: piece.start)
+        }
     }
 
     /// The same file, but another one to an export, which tells files apart by their URL.
@@ -231,28 +294,88 @@ enum Exporter {
         return parts.isEmpty ? nil : (original, parts)
     }
 
+    private typealias VideoTrackPair = (exported: AVAssetTrack, composed: AVCompositionTrack,
+                                        original: AVAssetTrack, parts: [CMTimeRange])
+
+    /// The video tracks of an exported composition of `source`, with those they were made from. Empty if
+    /// it isn't clear which belong together.
+    private static func videoTracks(of output: AVAsset, composition: AVComposition,
+                                    source: AVAsset) async throws -> [VideoTrackPair] {
+        var used: [(composed: AVCompositionTrack, original: AVAssetTrack, parts: [CMTimeRange])] = []
+        for track in composition.tracks(withMediaType: .video) {
+            guard let (original, parts) = try await shownParts(of: track, from: source) else { continue }
+            used.append((track, original, parts))
+        }
+        let exported = try await output.loadTracks(withMediaType: .video)
+        // Tracks that the format can't hold were left out, such as chapter images. Those are disabled.
+        if exported.count != used.count { used = used.filter(\.composed.isEnabled) }
+        guard exported.count == used.count else { return [] }
+        return zip(exported, used).map { ($0, $1.composed, $1.original, $1.parts) }
+    }
+
     /// Throws if the video in an exported composition of `source` has gaps that it shouldn't have. The
     /// system doesn't report these.
-    static func checkForGaps(in file: URL, composition: AVComposition, source: AVAsset) async throws {
-        var expected: [Double] = []
-        for track in composition.tracks(withMediaType: .video) {
-            guard let (_, parts) = try await shownParts(of: track, from: source) else { continue }
-            let shown = parts.map(\.duration.seconds).reduce(0, +)
-            expected.append(composition.duration.seconds - shown)
-        }
-        let tracks = try await AVURLAsset(url: file).loadTracks(withMediaType: .video)
-        // Tracks that the format can't hold were left out.
-        guard tracks.count == expected.count else { return }
-        for (track, expected) in zip(tracks, expected) {
+    static func checkForGaps(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
+        for track in try await videoTracks(of: output, composition: composition, source: source) {
+            let expected = composition.duration.seconds - track.parts.map(\.duration.seconds).reduce(0, +)
             // Not how long the track is: rounding may shorten each range a little.
-            let gaps = try await track.load(.segments).filter(\.isEmpty)
+            let gaps = try await track.exported.load(.segments).filter(\.isEmpty)
                 .map(\.timeMapping.target.duration.seconds).reduce(0, +)
-            if gaps > expected + longestIgnoredGap { throw ExportError.failed }
+            if gaps > expected + longestIgnoredGap { throw UnexpectedGap() }
         }
     }
 
     /// In seconds.
     private static let longestIgnoredGap = 0.1
+
+    /// Whether the video in an exported composition of `source` shows a later frame while the source
+    /// still shows the one before; see `CutPlacement`.
+    static func showsFrameTooEarly(in output: AVAsset, composition: AVComposition,
+                                   source: AVAsset) async throws -> Bool {
+        for track in try await videoTracks(of: output, composition: composition, source: source) {
+            let exported = try await FrameStepper.Source(track.exported, duration: output.load(.duration))
+            let original = try await FrameStepper.Source(track.original, duration: source.load(.duration))
+            var segments = track.composed.segments.filter { !$0.isEmpty }.map(\.timeMapping)
+            // Rounding may shorten each range a little, which adds up.
+            let starts = exported.segments.filter { !$0.isEmpty }.map(\.timeMapping.target.start)
+            if starts.count == segments.count {
+                for i in segments.indices { segments[i].target.start = starts[i] }
+            }
+            let isTooEarly = try await BlockingIO.run { [segments] isCancelled in
+                showsFrameTooEarly(in: exported.frames(), segments: segments, of: original.frames(),
+                                   isCancelled: isCancelled)
+            }
+            if isTooEarly { return true }
+        }
+        return false
+    }
+
+    private static func showsFrameTooEarly(in exported: FrameStepper, segments: [CMTimeMapping],
+                                           of source: FrameStepper, isCancelled: () -> Bool) -> Bool {
+        // Leaves room for rounding, and for frames that are too short to notice.
+        let margin = CMTime(value: 20, timescale: 1000)
+        // Until when a frame written for an earlier segment may appear. It keeps its distance from the end
+        // of that one. The export only writes the next few frames, as others don't build on later ones.
+        var limit = CMTime.zero
+        for segment in segments {
+            let offset = segment.target.start - segment.source.start
+            var time = segment.source.start
+            while time + offset < limit, !isCancelled() {
+                let next = min(source.time(from: time, by: 1), segment.source.end)
+                guard next > time else { break }
+                if (next - time).seconds > longestIgnoredGap {
+                    // Another frame may have come at any time until then, or even before the segment.
+                    let shown = next - margin
+                    if let age = source.age(ofFrameAt: shown),
+                       let exportedAge = exported.age(ofFrameAt: shown + offset),
+                       exportedAge < age - margin { return true }
+                }
+                time = next
+            }
+            limit = max(limit, source.time(from: segment.source.end, by: 8) + offset)
+        }
+        return false
+    }
 
     /// Exports the given ranges back to back as one file; see `export`.
     @discardableResult
@@ -263,18 +386,48 @@ enum Exporter {
                              fileType: AVFileType,
                              makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
                              progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
-        let composition = try await makeComposition(asset: asset, copy: copy, ranges: ranges)
-        // The video matters more than these, so it's exported even if they can't be read.
-        let details = (try? await trackDetails(of: asset, in: composition, for: fileType)) ?? [:]
-        // A composition has no metadata of its own.
-        do {
-            return try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata), to: url,
-                                    fileType: fileType, makeWorkFolder: makeWorkFolder, progress: progress) { file in
-                try await checkForGaps(in: file, composition: composition, source: asset)
-                try await add(details, to: file, fileType: fileType)
+        // In this order, but without those that change nothing.
+        var compositions: [AVMutableComposition] = []
+        for placement in hasGapsOrOverlaps(ranges) ? [CutPlacement.frameEnd, .joined, .unchanged] : [.unchanged] {
+            let composition = try await makeComposition(asset: asset, copy: copy, ranges: ranges, placement: placement)
+            if !compositions.contains(where: { videoRanges(of: $0) == videoRanges(of: composition) }) {
+                compositions.append(composition)
             }
-        } catch ExportError.incompleteVideo {
-            throw await whatIsIncomplete(in: asset, ranges: ranges, fileType: fileType)
+        }
+        for (i, composition) in compositions.enumerated() {
+            let isLast = i == compositions.count - 1
+            // The video matters more than these, so it's exported even if they can't be read.
+            let details = (try? await trackDetails(of: asset, in: composition, for: fileType)) ?? [:]
+            do {
+                // A composition has no metadata of its own.
+                return try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata),
+                                        to: url, fileType: fileType, makeWorkFolder: makeWorkFolder,
+                                        progress: progress) { file in
+                    let output = AVURLAsset(url: file)
+                    try await checkForGaps(in: output, composition: composition, source: asset)
+                    // The last one is kept: a frame that comes too early is better than no video.
+                    if !isLast, try await showsFrameTooEarly(in: output, composition: composition, source: asset) {
+                        throw FrameTooEarly()
+                    }
+                    try await add(details, to: file, fileType: fileType)
+                }
+            } catch is FrameTooEarly {
+                continue
+            } catch is UnexpectedGap {
+                continue
+            } catch ExportError.incompleteVideo {
+                throw await whatIsIncomplete(in: asset, ranges: ranges, fileType: fileType)
+            }
+        }
+        throw ExportError.failed
+    }
+
+    private struct FrameTooEarly: Error {}
+    struct UnexpectedGap: Error {}
+
+    private static func videoRanges(of composition: AVComposition) -> [[CMTimeRange]] {
+        composition.tracks(withMediaType: .video).map { track in
+            track.segments.flatMap { [$0.timeMapping.source, $0.timeMapping.target] }
         }
     }
 
