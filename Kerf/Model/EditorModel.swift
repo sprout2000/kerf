@@ -147,6 +147,8 @@ final class EditorModel: ObservableObject {
     lazy var confirmDiscardingSegments: (URL) async -> Bool = { [unowned self] in await askToDiscardSegments(for: $0) }
     /// Tests replace it to make the scan fail.
     var scanForKeyframes: (AVAsset, AVAssetTrack) async throws -> [CMTime] = KeyframeScanner.scan
+    /// Tests replace it to act like a disk that doesn't respond.
+    var findOriginal: (URL) throws -> URL = EditorModel.original
     /// Tests replace it to act like a folder that doesn't respond.
     var findUniqueURL: (_ folder: URL, _ baseName: String, _ suffix: String, _ ext: String) -> URL
         = Exporter.uniqueURL(in:baseName:suffix:ext:)
@@ -341,14 +343,12 @@ final class EditorModel: ObservableObject {
     }
 
     /// The file that a Finder alias stands for. Other files, and symbolic links, stay as they are.
-    private static func original(of url: URL) async throws -> URL {
-        try await BlockingIO.run { _ in
-            let values = try? url.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey])
-            guard values?.isAliasFile == true, values?.isSymbolicLink != true,
-                  // An alias that was overwritten with a video is still marked as one.
-                  (try? URL.bookmarkData(withContentsOf: url)) != nil else { return url }
-            return try URL(resolvingAliasFileAt: url)
-        }
+    private nonisolated static func original(of url: URL) throws -> URL {
+        let values = try? url.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey])
+        guard values?.isAliasFile == true, values?.isSymbolicLink != true,
+              // An alias that was overwritten with a video is still marked as one.
+              (try? URL.bookmarkData(withContentsOf: url)) != nil else { return url }
+        return try URL(resolvingAliasFileAt: url)
     }
 
     /// Returns whether the video is open now.
@@ -358,7 +358,7 @@ final class EditorModel: ObservableObject {
         let generation = loadGeneration
         loadingURL = url
         do {
-            let url = try await Self.original(of: url)
+            let url = try await BlockingIO.run { [findOriginal] _ in try findOriginal(url) }
             let earlierChanges = changedVolumes.count
             let (volume, fileVersion) = try await BlockingIO.run { _ in
                 let values = try? url.resolvingSymlinksInPath()
