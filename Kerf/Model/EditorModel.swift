@@ -76,6 +76,8 @@ final class EditorModel: ObservableObject {
     let player = AVPlayer()
     /// Nil once the disk with the video is disconnected. See `releaseVideo`.
     private(set) var asset: AVURLAsset?
+    /// For merged exports; see `Exporter.secondCopy`.
+    private var assetCopy: AVURLAsset?
     @Published private(set) var url: URL?
     @Published private(set) var duration: Double = 0
     @Published private(set) var frameRate: Double = 30
@@ -412,6 +414,9 @@ final class EditorModel: ObservableObject {
                 return (values?.volume, version)
             }
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            let assetCopy = Exporter.secondCopy(of: asset)
+            // Not waited for: if it fails, only exports that need it do.
+            Task { _ = try? await assetCopy?.load(.tracks) }
             let (isPlayable, cmDuration, tracks) = try await asset.load(.isPlayable, .duration, .tracks)
             let seconds = cmDuration.seconds
             guard isPlayable, seconds > 0, seconds <= Self.longestDuration else {
@@ -456,6 +461,7 @@ final class EditorModel: ObservableObject {
             keyframeTask?.cancel()
 
             self.asset = asset
+            self.assetCopy = assetCopy
             self.url = url
             self.volume = volume
             self.fileVersion = fileVersion
@@ -650,6 +656,7 @@ final class EditorModel: ObservableObject {
         itemObservation = nil
         failureObservation = nil
         asset = nil
+        assetCopy = nil
         player.replaceCurrentItem(with: nil)
     }
 
@@ -1194,8 +1201,9 @@ final class EditorModel: ObservableObject {
                         ? String(localized: "Exporting…")
                         : String(localized: "Merging \(selected.count) segments…")
                     let output = try await uniqueURL(suffix: "-cut")
-                    let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
-                        try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: fileType,
+                    let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder, assetCopy] in
+                        try await Exporter.exportMerged(asset: asset, copy: assetCopy, ranges: ranges,
+                                                        to: output, fileType: fileType,
                                                         makeWorkFolder: makeWorkFolder) { p in
                             Task { @MainActor in self.exportProgress = p }
                         }
