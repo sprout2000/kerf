@@ -202,6 +202,46 @@ final class EditorModelTests {
         #expect(model.errorMessage == EditorError.unsupported("late.ts").localizedDescription)
     }
 
+    /// The error must not wait for the disk.
+    @Test func aDiskThatStopsRespondingDoesNotHoldUpTheError() async throws {
+        let damaged = try TestVideo.makeDamaged()
+        defer { try? FileManager.default.removeItem(at: damaged) }
+        let volume = StuckVolume()
+        defer { volume.release() }
+        model.checkLimit = .milliseconds(100)
+        model.checkForNoContent = { _, _ in volume.block(); return true }
+
+        #expect(await !model.load(damaged))
+        #expect(volume.wasAsked && !volume.hasAnswered)
+        #expect(model.errorMessage == EditorError.unsupported(damaged.lastPathComponent).localizedDescription)
+        #expect(model.loadingURL == nil)
+    }
+
+    /// Looking again could ask to connect to its server a second time.
+    @Test func aLostOriginalIsOnlyLookedForOnce() async throws {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        model.findOriginal = { _ in
+            count.withLock { $0 += 1 }
+            throw CocoaError(.fileNoSuchFile)
+        }
+        #expect(await !model.load(source))
+        #expect(count.withLock { $0 } == 1)
+        #expect(model.errorMessage != nil)
+    }
+
+    /// The name shown is the alias's, but its original is checked.
+    @Test func anAliasOfAFileWithoutContentSaysSo() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("blank.ts")
+        try Data(count: 1880).write(to: file)
+        let alias = folder.appendingPathComponent("blank alias")
+        try URL.writeBookmarkData(file.bookmarkData(options: .suitableForBookmarkFile), to: alias)
+
+        #expect(await !model.load(alias))
+        #expect(model.errorMessage == EditorError.noContent("blank alias").localizedDescription)
+    }
+
     @Test func missingFilesAreNotCalledUnsupported() async throws {
         await model.load(URL(fileURLWithPath: "/nonexistent/missing.mp4"))
         #expect(model.errorMessage != nil)

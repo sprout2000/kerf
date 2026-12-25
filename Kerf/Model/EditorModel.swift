@@ -155,6 +155,10 @@ final class EditorModel: ObservableObject {
     var scanForKeyframes: (AVAsset, AVAssetTrack) async throws -> KeyframeScanner.Result = KeyframeScanner.scan
     /// Tests replace it to act like a disk that doesn't respond.
     var findOriginal: (URL) throws -> URL = EditorModel.original
+    /// Tests replace it to act like a disk that stops responding.
+    var checkForNoContent: (URL, _ isCancelled: () -> Bool) throws -> Bool = EditorModel.hasNoContent
+    /// How long looking for the reason of an error may hold it up.
+    var checkLimit = Duration.seconds(2)
     /// Tests replace it to act like a folder that doesn't respond.
     var findUniqueURL: (_ folder: URL, _ baseName: String, _ suffix: String, _ ext: String) -> URL
         = Exporter.uniqueURL(in:baseName:suffix:ext:)
@@ -374,14 +378,29 @@ final class EditorModel: ObservableObject {
         return true
     }
 
+    /// False as well if the file can't be read, or not in time: its disk may have stopped responding.
+    private func isKnownToHaveNoContent(_ url: URL) async -> Bool {
+        let check = Task { [checkForNoContent] in
+            try await BlockingIO.run { isCancelled in try checkForNoContent(url, isCancelled) }
+        }
+        let timeout = Task { [checkLimit] in
+            try await Task.sleep(for: checkLimit)
+            check.cancel()
+        }
+        defer { timeout.cancel() }
+        return (try? await check.value) ?? false
+    }
+
     /// Returns whether the video is open now.
     @discardableResult
     func load(_ url: URL) async -> Bool {
         loadGeneration += 1
         let generation = loadGeneration
         loadingURL = url
+        var foundURL: URL?
         do {
             let url = try await BlockingIO.run { [findOriginal] _ in try findOriginal(url) }
+            foundURL = url
             let earlierChanges = changedVolumes.count
             let (volume, fileVersion) = try await BlockingIO.run { _ in
                 let values = try? url.resolvingSymlinksInPath()
@@ -480,15 +499,17 @@ final class EditorModel: ObservableObject {
             return true
         } catch {
             guard generation == loadGeneration else { return false }
-            let hasNoContent = try? await BlockingIO.run { [findOriginal] isCancelled in
-                try Self.hasNoContent(findOriginal(url), isCancelled: isCancelled)
-            }
+            var hasNoContent = false
+            // Not looked for again: that could ask to connect to a server twice.
+            if let foundURL { hasNoContent = await isKnownToHaveNoContent(foundURL) }
             guard generation == loadGeneration else { return false }
             loadingURL = nil
+            if hasNoContent {
+                reportError(EditorError.noContent(url.lastPathComponent).localizedDescription)
+                return false
+            }
             let underlying = (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError
             switch (error as? AVError)?.code {
-            case _ where hasNoContent == true:
-                reportError(EditorError.noContent(url.lastPathComponent).localizedDescription)
             // Such as MKV, or a damaged file. The system only says "Cannot Open".
             case .fileFormatNotRecognized, .fileFailedToParse,
                  // The same for a transport stream.
