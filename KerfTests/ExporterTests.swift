@@ -659,6 +659,35 @@ final class ExporterExportTests {
         #expect(try await tracks[0].load(.metadata).first?.load(.stringValue) == "Second")
     }
 
+    /// The system would save a file of no length.
+    @Test(arguments: [AVFileType.mov, .mp4], [false, true])
+    func aPartWithoutPictureAndSoundIsNotSaved(type: AVFileType, merged: Bool) async throws {
+        let video = folder.appendingPathComponent("gap.mov")
+        try await TestVideo.combine([(source, .video)], to: video) { _, track in
+            track.insertEmptyTimeRange(range(0.5, 1.5))
+        }
+        let asset = AVURLAsset(url: video)
+        func export(_ ranges: [CMTimeRange]) async throws -> URL {
+            let output = folder.appendingPathComponent("output.\(type == .mov ? "mov" : "mp4")")
+            return merged
+                ? try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: type) { _ in }.url
+                : try await Exporter.export(asset: asset, timeRange: ranges[0], to: output, fileType: type) { _ in }
+        }
+        let before = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        let error = await #expect(throws: ExportError.self) {
+            _ = try await export([range(0.6, 0.8), range(1, 1.4)])
+        }
+        guard case .noPictureOrSound = error else {
+            Issue.record("\(String(describing: error))")
+            return
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == before)
+
+        // A gap next to a picture is part of the video.
+        let saved = try await export([range(0.6, 1.8)])
+        #expect(isApproximately(try await TestVideo.duration(of: saved), 1.2, tolerance: 0.1))
+    }
+
     @Test(arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4")])
     func aMovieHeaderCanBeRestored(type: AVFileType, ext: String) async throws {
         let file = folder.appendingPathComponent("header.\(ext)")

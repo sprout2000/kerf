@@ -5506,6 +5506,46 @@
         }
       }
     },
+    "The selected part of this video has neither picture nor sound, so there's nothing to export." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Der ausgewählte Teil dieses Videos enthält weder Bild noch Ton. Daher gibt es nichts zu exportieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La parte seleccionada de este vídeo no tiene imagen ni sonido, por lo que no hay nada que exportar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La partie sélectionnée de cette vidéo ne contient ni image ni son. Il n’y a donc rien à exporter."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "この動画の選択した部分には映像も音声もないため、書き出すものがありません。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A parte selecionada deste vídeo não tem imagem nem som, por isso não há nada para exportar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此视频的所选部分既没有画面也没有声音，因此没有可导出的内容。"
+          }
+        }
+      }
+    },
     "The streams in this video can't be written to %@ without re-encoding. Try MOV instead." : {
       "localizations" : {
         "de" : {
