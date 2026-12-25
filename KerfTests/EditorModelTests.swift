@@ -1801,6 +1801,13 @@ final class EditorModelTests {
         model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
     }
 
+    private func loadIncompleteVideo(from original: URL, in folder: URL) async throws {
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), in: folder)
+        try TestVideo.keepFrames(0.6, of: video)
+        try #require(await model.load(video))
+        try await waitForKeyframes()
+    }
+
     private func stopExport(of model: EditorModel) async throws {
         model.cancelExport()
         try await wait(for: "stop") { !model.isExporting }
@@ -1954,6 +1961,105 @@ final class EditorModelTests {
         #expect(model.errorMessage == nil)
     }
 
+    /// One segment that includes a missing part doesn't keep the others from being exported.
+    @Test func theOtherSegmentsAreExportedIfOneCannotBe() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let long = try await TestVideo.make(seconds: 4)
+        defer { try? FileManager.default.removeItem(at: long) }
+        try await loadIncompleteVideo(from: long, in: folder)
+        let missing = try #require(model.missingRanges.first?.lowerBound)
+        let output = folder.appendingPathComponent("output")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+
+        // The second one isn't enabled, but counts for the numbers in the list.
+        model.segments = [Segment(start: 0, end: missing + 0.2, colorIndex: 0),
+                          Segment(start: 0.1, end: 0.4, colorIndex: 1),
+                          Segment(start: 0.5, end: 1, colorIndex: 2),
+                          Segment(start: 1, end: 1.5, colorIndex: 3),
+                          Segment(start: missing, end: 4, colorIndex: 4)]
+        model.setEnabled(false, for: model.segments[1].id)
+        startExport(of: model, to: output, mode: .separate)
+        try await wait(for: "export") { !model.isExporting }
+
+        let files = try FileManager.default.contentsOfDirectory(atPath: output.path)
+        #expect(files.count == 2)
+        #expect(Set(model.exportedDespiteError.map(\.lastPathComponent)) == Set(files))
+        #expect(model.exportResult == nil)
+        let message = try #require(model.errorMessage)
+        let reason = try #require(ExportError.incompleteVideo.errorDescription)
+        #expect(message.components(separatedBy: reason).count == 2, "The reason is given once: \(message)")
+        #expect(message.contains("#1, #5"), "\(message)")
+        #expect(!message.contains("#2") && !message.contains("#3") && !message.contains("#4"), "\(message)")
+        model.dismissError()
+        #expect(model.errorMessage == nil)
+
+        // Only those that weren't exported would be lost.
+        model.segments.remove(atOffsets: [0, 1, 4])
+        #expect(!model.hasSegmentsToLose)
+    }
+
+    /// Cancelled before or after one that can be exported was saved.
+    @Test(arguments: [0, 1])
+    func cancellingStillTellsWhichSegmentsFailed(saved: Int) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await loadIncompleteVideo(from: source, in: folder)
+        model.segments = [Segment(start: 0, end: 2, colorIndex: 0), Segment(start: 0.1, end: 0.4, colorIndex: 1),
+                          Segment(start: 0.2, end: 0.4, colorIndex: 2)]
+        var started = 0
+        let observation = model.$exportStatus.dropFirst().sink { [model] _ in
+            started += 1
+            if started == saved + 2 { model.cancelExport() }
+        }
+        defer { observation.cancel() }
+        startExport(of: model, to: folder, mode: .separate)
+        try await wait(for: "export") { !model.isExporting }
+
+        #expect(model.exportResult == nil)
+        #expect(model.exportedDespiteError.count == saved)
+        let message = try #require(model.errorMessage)
+        #expect(message.contains("#1") && !message.contains("#2") && !message.contains("#3"), "\(message)")
+        #expect(message.contains(try #require(ExportError.incompleteVideo.errorDescription)))
+        #expect(message.hasSuffix(String(localized: "Segments exported before you cancelled: \(saved) of \(3)")))
+    }
+
+    /// If none can be exported, a list of them wouldn't add anything.
+    @Test func ifNoSegmentCanBeExportedOnlyTheReasonIsGiven() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await loadIncompleteVideo(from: source, in: folder)
+        model.segments = [Segment(start: 0, end: 2, colorIndex: 0), Segment(start: 0.5, end: 2, colorIndex: 1)]
+        startExport(of: model, to: folder, mode: .separate)
+        try await wait(for: "export") { !model.isExporting }
+        #expect(model.errorMessage == ExportError.incompleteVideo.errorDescription)
+        #expect(model.exportedDespiteError.isEmpty)
+        #expect(model.hasSegmentsToLose)
+    }
+
+    @Test func eachReasonIsGivenOnceWithItsSegments() {
+        var failures = ExportFailures()
+        #expect(failures.isEmpty)
+        for number in 1...12 { failures.add("A", segment: number) }
+        failures.add("B", segment: 13)
+        failures.add("A", segment: nil)
+        let parts = failures.message(exported: 1, of: 20).components(separatedBy: "\n\n")
+        #expect(parts.count == 4)
+        #expect(parts[0].contains("#1, #2,") && parts[0].hasSuffix("#10, …\nA"))
+        #expect(parts[1].hasSuffix("#13\nB"))
+        #expect(parts[2] == "A")
+        #expect(parts[3].contains("1") && parts[3].contains("20"))
+    }
+
+    @Test(arguments: [(ExportError.incompleteVideo, true), (ExportError.failed, true),
+                      (ExportError.folderNotFound("a"), false), (ExportError.unreadableVideo("a"), false),
+                      (ExportError.unsupportedFileType(.mp4), false),
+                      (AVError(.unknown), true), (AVError(.diskFull), false),
+                      (CocoaError(.fileWriteOutOfSpace), false)] as [(any Error, Bool)])
+    func anExportOnlyGoesOnIfOtherSegmentsMayWork(error: any Error, goesOn: Bool) {
+        #expect(Exporter.mayOnlyAffectOneRange(error) == goesOn)
+    }
+
     @Test func aFailedExportOffersTheFilesSavedBeforeIt() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         func setPermissions(_ mode: Int) {
@@ -1969,7 +2075,7 @@ final class EditorModelTests {
         #expect(model.exportResult == nil)
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         #expect(files.count == 1)
-        #expect(model.exportedBeforeError.map(\.lastPathComponent) == files)
+        #expect(model.exportedDespiteError.map(\.lastPathComponent) == files)
 
         // Another error waits until this one is dismissed: an open alert doesn't change.
         let failure = try #require(model.errorMessage)
@@ -1979,17 +2085,17 @@ final class EditorModelTests {
         // The same again isn't repeated.
         await model.load(damaged)
         #expect(model.errorMessage == failure)
-        #expect(model.exportedBeforeError.map(\.lastPathComponent) == files)
+        #expect(model.exportedDespiteError.map(\.lastPathComponent) == files)
 
         model.dismissError()
         #expect(model.errorMessage?.contains(damaged.lastPathComponent) == true)
-        #expect(model.exportedBeforeError.isEmpty)
+        #expect(model.exportedDespiteError.isEmpty)
         // Its alert would get in the way.
         model.presentExportSheet()
         #expect(!model.isExportSheetPresented)
         model.dismissError()
         #expect(model.errorMessage == nil)
-        #expect(model.exportedBeforeError.isEmpty)
+        #expect(model.exportedDespiteError.isEmpty)
     }
 
     /// Such as one on a network volume that lost its connection.

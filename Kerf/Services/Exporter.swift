@@ -67,6 +67,15 @@ enum ExportError: LocalizedError {
 
 /// Lossless (stream-copy) export built on AVAssetExportSession's passthrough preset.
 enum Exporter {
+    /// Whether other ranges of the same video may still be exported to the same folder after this error.
+    static func mayOnlyAffectOneRange(_ error: Error) -> Bool {
+        switch error {
+        case ExportError.incompleteVideo, ExportError.failed: return true
+        case let error as AVError: return error.code != .diskFull
+        default: return false
+        }
+    }
+
     static func fileType(for container: ContainerFormat, source: URL) -> (AVFileType, String) {
         switch container {
         case .mov: return (.mov, "mov")
