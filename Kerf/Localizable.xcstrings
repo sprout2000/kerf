@@ -4578,7 +4578,6 @@
         }
       }
     },
-
     "Segments with no keyframe before them will start exactly where marked, as in a precise cut." : {
       "localizations" : {
         "de" : {
