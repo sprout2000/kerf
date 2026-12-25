@@ -139,6 +139,33 @@ final class EditorModelTests {
         #expect(!fresh.hasVideo)
     }
 
+    /// In a damaged file, the duration can be anything. Times that don't fit into an integer crash:
+    /// the first is too long for the frame times, the second also for showing it.
+    @Test(arguments: [1 << 53, Int64.max])
+    func aVideoWithAnImpossibleDurationIsRefused(seconds: Int64) async throws {
+        try TestVideo.claimDuration(seconds, of: source)
+        #expect(try await TestVideo.duration(of: source) == Double(seconds))
+
+        let fresh = EditorModel()
+        #expect(await !fresh.load(source))
+        #expect(fresh.errorMessage == EditorError.unsupported(source.lastPathComponent).localizedDescription)
+        #expect(!fresh.hasVideo)
+    }
+
+    @Test func theLongestDurationCanBeUsed() async throws {
+        let longest = Int64(EditorModel.longestDuration)
+        try TestVideo.claimDuration(longest, of: source)
+
+        let fresh = EditorModel()
+        #expect(await fresh.load(source))
+        fresh.seek(to: fresh.duration)
+        fresh.splitSelectedSegment()
+        #expect(fresh.currentTime == Double(longest))
+        #expect(TimeFormat.string(fresh.duration) == "277777:46:40.000")
+        // The track's timescale can be anything, too.
+        #expect(Int64(exactly: Double(longest) * Double(CMTimeScale.max)) != nil)
+    }
+
     /// The system's own message for these is only "Cannot Open".
     @Test(arguments: ["mkv", "mp4"])
     func filesInOtherFormatsNameTheSupportedOnes(pathExtension: String) async throws {
