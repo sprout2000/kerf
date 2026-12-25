@@ -257,11 +257,53 @@ final class KeyframeScannerTests {
         #expect(isApproximately(try #require(missing.first).start.seconds, 1.8, tolerance: 0.04), "\(missing)")
     }
 
+    /// The first keyframe is only shown from its middle on.
+    @Test(arguments: [0.51, 0.53])
+    func aPartlyShownKeyframeIsKept(start: Double) async throws {
+        let long = try await TestVideo.make(seconds: 5)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let composition = try await Exporter.makeComposition(asset: AVURLAsset(url: long), ranges: [range(start, 5)])
+        let video = try await TestVideo.exportWithHeaderFirst(composition, in: folder)
+        let keyframes = try await scan(video)
+        #expect(keyframes.first == 0)
+        try TestVideo.keepFrames(0.6, of: video)
+        expectKeyframes(of: try await incompleteVideo(video), among: keyframes)
+    }
+
+    /// Compressed sound needs what comes right before it, too.
+    @Test func soundCanBeExportedFromTheEndOfAMissingPart() async throws {
+        let long = try await TestVideo.make(seconds: 8)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let sound = folder.appendingPathComponent("sound.m4a")
+        try TestVideo.writeSilence(seconds: 8, compressed: true, to: sound)
+        let original = folder.appendingPathComponent("with-sound.mov")
+        try await TestVideo.combine([(long, .video), (sound, .audio)], to: original) { _, _ in }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), in: folder)
+        try moveFramesPastTheEnd(of: video) { _ in 0 }
+        try moveFramesPastTheEnd(of: video, track: 1) { $0 / 2 }
+
+        let missing = try await missingRanges(of: video)
+        #expect(missing.count == 2, "\(missing)")
+        let end = try #require(missing.last).end
+        #expect(end.seconds < 7.5)
+        for milliseconds in [0, 5, 10, 20] as [Int64] {
+            let start = end + CMTime(value: milliseconds, timescale: 1000)
+            try await Exporter.export(asset: AVURLAsset(url: video),
+                                      timeRange: CMTimeRange(start: start, end: CMTime(value: 78, timescale: 10)),
+                                      to: folder.appendingPathComponent("rest-\(milliseconds).mov"),
+                                      fileType: .mov) { _ in }
+        }
+    }
+
     /// Makes the file end before the group of frames that `pick` returns for the number of groups.
-    private func moveFramesPastTheEnd(of video: URL, pick: (Int) -> Int) throws {
+    private func moveFramesPastTheEnd(of video: URL, track: Int = 0, pick: (Int) -> Int) throws {
         var data = try Data(contentsOf: video)
         // The locations of the groups of frames, after the version and count.
-        let table = try #require(data.range(of: Data("stco".utf8))).upperBound + 4
+        var table = 0
+        for _ in 0...track {
+            table = try #require(data.range(of: Data("stco".utf8), in: table..<data.count)).upperBound
+        }
+        table += 4
         let count = data[table..<table + 4].reduce(0) { $0 << 8 | Int($1) }
         try #require(count >= 3)
         let entry = table + 4 + pick(count) * 4
