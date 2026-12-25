@@ -600,9 +600,10 @@ enum Exporter {
         return detailsByType
     }
 
-    private static func chapterTrackIDs(of asset: AVAsset) async throws -> Set<CMPersistentTrackID> {
+    static func chapterTrackIDs(of asset: AVAsset) async throws -> Set<CMPersistentTrackID> {
         var ids: Set<CMPersistentTrackID> = []
-        for track in try await asset.load(.tracks) {
+        for track in try await asset.load(.tracks)
+        where try await track.load(.availableTrackAssociationTypes).contains(.chapterList) {
             ids.formUnion(try await track.loadAssociatedTracks(ofType: .chapterList).map(\.trackID))
         }
         return ids
@@ -610,10 +611,9 @@ enum Exporter {
 
     /// Pairs the tracks of an exported file with what is known about those they were made from. Nil if it
     /// isn't clear which belong together.
-    private static func pairs<Track, Details>(_ tracks: [Track], _ details: [Details],
-                                              isChapters: (Details) -> Bool) -> [(Track, Details)]? {
+    private static func pairs<Track>(_ tracks: [Track], _ details: [TrackDetails]) -> [(Track, TrackDetails)]? {
         // Some formats leave out chapters, but keep subtitles of the same type.
-        let details = tracks.count == details.count ? details : details.filter { !isChapters($0) }
+        let details = tracks.count == details.count ? details : details.filter { !$0.isChapters }
         // The export numbers tracks anew but keeps their order.
         return tracks.count == details.count ? Array(zip(tracks, details)) : nil
     }
@@ -625,8 +625,7 @@ enum Exporter {
         try await changeHeader(of: file, fileType: fileType) { movie in
             for (type, details) in detailsByType {
                 // Types that the format can't hold were left out.
-                guard let pairs = try await pairs(movie.loadTracks(withMediaType: type), details,
-                                                  isChapters: \.isChapters) else { continue }
+                guard let pairs = try await pairs(movie.loadTracks(withMediaType: type), details) else { continue }
                 for (track, detail) in pairs {
                     track.alternateGroupID = detail.group
                     track.metadata = detail.metadata
@@ -639,7 +638,7 @@ enum Exporter {
     /// system carries over everything else itself.
     private static func addPlainNames(of source: AVAsset, in range: CMTimeRange,
                                       to file: URL, fileType: AVFileType) async throws {
-        var namesByType: [AVMediaType: [(name: AVMetadataItem?, isChapters: Bool)]] = [:]
+        var namesByType: [AVMediaType: [TrackDetails]] = [:]
         // The video matters more than these, so it's exported even if they can't be read.
         guard let chapterIDs = try? await chapterTrackIDs(of: source),
               let tracks = try? await source.load(.tracks) else { return }
@@ -651,17 +650,18 @@ enum Exporter {
             }) else { continue }
             let name = hasName(metadata, among: nameIdentifiers) ? nil
                 : try? await plainName(in: metadata, for: fileType)
-            namesByType[track.mediaType, default: []].append((name, chapterIDs.contains(track.trackID)))
+            namesByType[track.mediaType, default: []].append(
+                (group: 0, metadata: name.map { [$0] } ?? [], isChapters: chapterIDs.contains(track.trackID)))
         }
-        namesByType = namesByType.filter { $0.value.contains { $0.name != nil } }
+        namesByType = namesByType.filter { $0.value.contains { !$0.metadata.isEmpty } }
 
         var missing: [CMPersistentTrackID: AVMetadataItem] = [:]
         let output = AVURLAsset(url: file)
         for (type, names) in namesByType {
             guard let exported = try? await output.loadTracks(withMediaType: type),
-                  let pairs = pairs(exported, names, isChapters: \.isChapters) else { continue }
-            for (track, (name, _)) in pairs {
-                guard let name, let metadata = try? await track.load(.metadata),
+                  let pairs = pairs(exported, names) else { continue }
+            for (track, details) in pairs {
+                guard let name = details.metadata.first, let metadata = try? await track.load(.metadata),
                       !hasName(metadata, among: nameIdentifiers.union(plainNameIdentifiers)) else { continue }
                 missing[track.trackID] = name
             }

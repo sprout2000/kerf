@@ -27,9 +27,9 @@ struct FrameStepper {
         self.typicalFrame = CMTime(seconds: 1 / frameRate, preferredTimescale: timescale)
         self.tolerance = tolerance
         for edit in edits {
-            guard let start = cursor(at: edit.target.start, in: edit)?.presentationTimeStamp,
-                  Self.shows(start, in: edit) else { continue }
-            firstFrame = timelineTime(start, in: edit)
+            guard let cursor = cursor(at: edit.target.start, in: edit),
+                  let start = shownStart(of: cursor, in: edit) else { continue }
+            firstFrame = start
             break
         }
     }
@@ -113,8 +113,7 @@ struct FrameStepper {
         let earlier = edits.filter { $0.target.end <= time }
         if earlier.isEmpty { return edits.first?.target.start ?? time }
         return earlier.reversed().lazy.compactMap { edit in
-            lastFrame(of: edit).flatMap { Self.shows($0.presentationTimeStamp, in: edit)
-                ? timelineTime($0.presentationTimeStamp, in: edit) : nil }
+            lastFrame(of: edit).flatMap { shownStart(of: $0, in: edit) }
         }.first ?? time
     }
 
@@ -190,8 +189,7 @@ struct FrameStepper {
                cursor.presentationTimeStamp > edit.source.start {
                 _ = cursor.stepInPresentationOrder(byCount: -1)
             }
-            let start = Self.shows(cursor.presentationTimeStamp, in: edit)
-                ? timelineTime(cursor.presentationTimeStamp, in: edit) : edit.target.start
+            let start = shownStart(of: cursor, in: edit) ?? edit.target.start
             if start < latest { return start }
             // Too short to stop there.
             time = edit.target.start
@@ -204,9 +202,12 @@ struct FrameStepper {
         track.makeSampleCursor(presentationTimeStamp: max(edit.source.end - tolerance, edit.source.start))
     }
 
-    /// Whether a frame found for an edit is in it, rather than the first one of a track that starts later.
-    private static func shows(_ frameStart: CMTime, in edit: CMTimeMapping) -> Bool {
-        frameStart < edit.source.end || frameStart <= edit.source.start
+    /// When the edit starts to show the frame found for it. Nil if it doesn't: that's the first one of a
+    /// track that starts later.
+    private func shownStart(of cursor: AVSampleCursor, in edit: CMTimeMapping) -> CMTime? {
+        let start = cursor.presentationTimeStamp
+        guard start < edit.source.end || start <= edit.source.start else { return nil }
+        return timelineTime(start, in: edit)
     }
 
     /// A cursor on the sample shown at `time`, or on the first one if there's none yet.

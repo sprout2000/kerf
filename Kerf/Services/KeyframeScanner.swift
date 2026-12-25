@@ -38,26 +38,21 @@ enum KeyframeScanner {
         try Task.checkCancellation()
         // Timecode and chapters are left out of some exports, such as to MP4. If only those are missing,
         // everything can still be exported that way.
-        var optional = others.isEmpty ? [] : (try? await timecodeAndChapters(of: asset)) ?? []
+        let optional = others.isEmpty ? [] : (try? await timecodeAndChapters(of: asset)) ?? []
         let fitsMP4 = others.isEmpty ? true : await Exporter.fitsMP4(asset)
         // Otherwise only merges with gaps leave out timecode, and nothing leaves out chapters.
-        if !fitsMP4 { optional.removeAll { $0.mediaType != .timecode } }
-        let optionalIDs = optional.map(\.trackID)
-        var missing = found.missing + others.filter { !optionalIDs.contains($0.track) }.flatMap(\.parts)
-        guard !missing.isEmpty else { return found.result }
-        // Single segments can't be exported without the timecode then.
-        if !fitsMP4 { missing = found.missing + others.flatMap(\.parts) }
+        let optionalIDs = optional.filter { fitsMP4 || $0.mediaType == .timecode }.map(\.trackID)
+        let needed = others.filter { !optionalIDs.contains($0.track) }
+        guard !found.missing.isEmpty || !needed.isEmpty else { return found.result }
+        // Single segments can't be exported without the timecode if the video doesn't fit MP4.
+        let missing = found.missing + (fitsMP4 ? needed : others).flatMap(\.parts)
         throw IncompleteVideo(missing: merged(missing), found: found.result)
     }
 
     /// Timecode tracks, and those with chapters. Other text tracks, such as subtitles, aren't left out of MP4 files.
     private static func timecodeAndChapters(of asset: AVAsset) async throws -> [AVAssetTrack] {
-        let tracks = try await asset.load(.tracks)
-        var chapters: Set<CMPersistentTrackID> = []
-        for track in tracks where try await track.load(.availableTrackAssociationTypes).contains(.chapterList) {
-            chapters.formUnion(try await track.loadAssociatedTracks(ofType: .chapterList).map(\.trackID))
-        }
-        return tracks.filter {
+        let chapters = try await Exporter.chapterTrackIDs(of: asset)
+        return try await asset.load(.tracks).filter {
             $0.mediaType == .timecode || $0.mediaType == .text && chapters.contains($0.trackID)
         }
     }
@@ -215,7 +210,7 @@ enum KeyframeScanner {
         repeat {
             if isCancelled() { throw CancellationError() }
             let shown = CMTimeRange(start: frame.presentationTimeStamp, duration: frame.currentSampleDuration)
-            if try files.isMissing(frame.currentSampleStorageRange, of: frame) {
+            if try files.isMissing(frame) {
                 add(dependent?.union(shown) ?? shown, to: &missing)
                 dependent = nil
             } else if frame.currentSampleSyncInfo.sampleIsFullSync.boolValue {
@@ -255,14 +250,17 @@ enum KeyframeScanner {
                     _ = sample.stepInDecodeOrder(byCount: newIndex - index)
                     index = newIndex
                 }
-                if try files.isMissing(sample.currentSampleStorageRange, of: sample) {
+                if try files.isMissing(sample) {
                     let duration = sample.currentSampleDuration
                     var end = sample.presentationTimeStamp + duration
                     var first: Int64 = 0, last = index
+                    // Often the whole chunk is missing.
+                    move(to: 0)
+                    if try files.isMissing(sample) { last = 0 } else { first = min(1, last) }
                     while first < last {
                         let middle = (first + last) / 2
                         move(to: middle)
-                        if try files.isMissing(sample.currentSampleStorageRange, of: sample) {
+                        if try files.isMissing(sample) {
                             last = middle
                         } else {
                             first = middle + 1
@@ -291,48 +289,24 @@ enum KeyframeScanner {
         private let url: URL?
         /// Where the file is now, as far as that's known.
         private let location: URL?
-        private let openFile: OpenFile?
+        private let openFile: FollowedItem?
+        /// Used if the disk was disconnected.
+        private let firstSize: UInt64?
 
         /// Can block if it `staysOpen`.
         init(of asset: AVAsset, at source: URL? = nil, staysOpen: Bool = false) {
             url = (asset as? AVURLAsset)?.url
             location = source ?? url
-            openFile = staysOpen ? location.flatMap(OpenFile.init) : nil
+            openFile = staysOpen ? location.map(FollowedItem.init) : nil
+            firstSize = openFile?.size
         }
 
         /// The size of the file with these samples, which can be another one.
         func size(of storage: URL?) throws -> UInt64? {
             if let storage, storage.path != url?.path { return try KeyframeScanner.size(of: storage) }
-            if let openFile { return openFile.size }
+            // It can grow, as during a download.
+            if let size = openFile?.size ?? firstSize { return size }
             return try location.map(KeyframeScanner.size)
-        }
-    }
-
-    /// A file kept open in a way that doesn't stop its disk from being ejected.
-    private final class OpenFile: Sendable {
-        private let descriptor: Int32
-        private let firstSize: UInt64
-
-        init?(_ url: URL) {
-            descriptor = open(url.path, O_EVTONLY | O_CLOEXEC)
-            guard descriptor >= 0, let size = Self.size(of: descriptor) else {
-                if descriptor >= 0 { close(descriptor) }
-                return nil
-            }
-            firstSize = size
-        }
-
-        deinit {
-            // It can block if the disk doesn't respond.
-            DispatchQueue(label: "KeyframeScanner", qos: .utility).async { [descriptor] in close(descriptor) }
-        }
-
-        /// It can grow, as during a download. The first size is used if the disk was disconnected.
-        var size: UInt64 { Self.size(of: descriptor) ?? firstSize }
-
-        private static func size(of descriptor: Int32) -> UInt64? {
-            var file = stat()
-            return fstat(descriptor, &file) == 0 ? UInt64(max(0, file.st_size)) : nil
         }
     }
 
@@ -340,21 +314,24 @@ enum KeyframeScanner {
     private struct FileSizes {
         let file: SourceFile
         private var sizes: [URL?: UInt64?] = [:]
+        /// Samples in a row are usually in the same file.
+        private var last: (storage: URL?, size: UInt64?)?
 
         init(of file: SourceFile) { self.file = file }
 
-        /// Whether the file ends before a part of it that `sample` needs.
-        mutating func isMissing(_ location: AVSampleCursorStorageRange, of sample: AVSampleCursor) throws -> Bool {
+        /// Whether the file ends before the end of the sample.
+        mutating func isMissing(_ sample: AVSampleCursor) throws -> Bool {
             guard let size = try size(for: sample) else { return false }
-            return KeyframeScanner.isMissing(location, fileSize: size)
+            return KeyframeScanner.isMissing(sample.currentSampleStorageRange, fileSize: size)
         }
 
         /// Nil if it isn't known.
         mutating func size(for sample: AVSampleCursor) throws -> UInt64? {
             let storage = sample.currentChunkStorageURL
-            if let known = sizes[storage] { return known }
-            let size = try file.size(of: storage)
+            if let last, last.storage == storage { return last.size }
+            let size = try sizes[storage] ?? file.size(of: storage)
             sizes.updateValue(size, forKey: storage)
+            last = (storage, size)
             return size
         }
     }
