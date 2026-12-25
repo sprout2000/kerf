@@ -861,6 +861,25 @@ final class ExporterExportTests {
         #expect(!FileManager.default.fileExists(atPath: missing.path))
     }
 
+    /// Some disks have no other place for the unfinished video than the export folder.
+    @Test func theUnfinishedVideoIsRemovedFromAFolderMovedDuringTheExport() async throws {
+        let (before, after) = (folder.appendingPathComponent("Before"), folder.appendingPathComponent("After"))
+        try FileManager.default.createDirectory(at: before, withIntermediateDirectories: false)
+        await #expect(throws: ExportError.self) {
+            try await Exporter.export(
+                asset: AVURLAsset(url: self.source), timeRange: nil,
+                to: before.appendingPathComponent("holiday.mov"), fileType: .mov,
+                makeWorkFolder: { _ in
+                    let workFolder = before.appendingPathComponent(".work", isDirectory: true)
+                    try FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: false)
+                    return workFolder
+                },
+                progress: { _ in },
+                finish: { _ in try FileManager.default.moveItem(at: before, to: after) })
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: after.path).isEmpty)
+    }
+
     @Test func aFolderMovedDuringTheExportIsNamed() async throws {
         let destination = folder.appendingPathComponent("Before")
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)

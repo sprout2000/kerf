@@ -304,6 +304,36 @@ final class WorkFoldersTests {
         #expect(exists(left.appendingPathComponent(".kerf-export")))
     }
 
+    /// An earlier version stored another ID for network drives, and the address can change too.
+    @Test func aFolderIsRecognizedEvenIfItsDiskHasAnotherID() throws {
+        let left = try folders.make(for: folder.appendingPathComponent("a.mov"))
+        let key = "exportFolder " + left.path
+        var entry = try #require(folders.defaults.dictionary(forKey: key))
+        entry["volume"] = "/Volumes/share"
+        folders.defaults.set(entry, forKey: key)
+        removeLeftovers()
+        #expect(!exists(left))
+        #expect(next.leftovers().isEmpty)
+    }
+
+    /// As in a shared folder that files can only be added to.
+    @Test func aFolderThatCannotBeReplacedIsUsed() throws {
+        let volume = folder.appendingPathComponent("volume")
+        try hdiutil("attach", makeDisk("disk").path, "-nobrowse", "-owners", "on", "-mountpoint", volume.path)
+        defer { try? hdiutil("detach", volume.path, "-force") }
+        let place = volume.appendingPathComponent(".TemporaryItems")
+        try? FileManager.default.removeItem(at: place)
+        try Data().write(to: place)
+        let exports = volume.appendingPathComponent("Exports")
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
+        try run("/bin/chmod", ["+a", "everyone deny delete_child", exports.path])
+        try run("/bin/chmod", ["+a", "everyone deny delete,directory_inherit,only_inherit", exports.path])
+
+        let made = try folders.make(for: exports.appendingPathComponent("a.mov"))
+        #expect(exists(made.appendingPathComponent(".kerf-export")))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: exports.path) == [made.lastPathComponent])
+    }
+
     /// As on a shared disk, which another Mac exports to.
     @Test func aFolderOfAnotherExportInTheSamePlaceIsKept() throws {
         let left = try folders.make(for: folder.appendingPathComponent("a.mov"))

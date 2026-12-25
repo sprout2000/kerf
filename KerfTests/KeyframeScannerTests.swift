@@ -603,6 +603,33 @@ final class KeyframeScannerTests {
         #expect(KeyframeScanner.isMissing(location, fileSize: 100) == isMissing)
     }
 
+    /// What is missing in the others is still found.
+    @Test func framesInAFileThatIsGoneAreMissing() async throws {
+        let movie = AVMutableMovie()
+        movie.timescale = 600
+        var target: AVMutableMovieTrack?
+        var parts: [(url: URL, asset: AVURLAsset)] = []
+        for (i, name) in ["first", "second"].enumerated() {
+            let subfolder = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: false)
+            let part = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), as: .mov, in: subfolder)
+            let asset = AVURLAsset(url: part)
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            target = target ?? movie.addMutableTrack(withMediaType: .video, copySettingsFrom: track)
+            try target?.insertTimeRange(range(0, 2), of: track, at: CMTime(value: Int64(i) * 2, timescale: 1),
+                                        copySampleData: false)
+            parts.append((part, asset))
+        }
+        let reference = folder.appendingPathComponent("reference.mov")
+        try movie.writeHeader(to: reference, fileType: .mov, options: .truncateDestinationToMovieHeaderOnly)
+        try FileManager.default.removeItem(at: parts[0].url)
+        try TestVideo.keepFrames(0.6, of: parts[1].url)
+        let missing = try await missingRanges(of: reference)
+        #expect(missing.count == 2, "\(missing)")
+        #expect(missing.first.map { isApproximately($0.start.seconds, 0, tolerance: 0.05) } == true, "\(missing)")
+        #expect(missing.last.map { isApproximately($0.end.seconds, 4, tolerance: 0.05) } == true, "\(missing)")
+    }
+
     /// The asset goes on with the file that it opened.
     @Test func aFileThatIsReplacedDuringTheScanKeepsItsSize() throws {
         let video = try copyOfSource()
