@@ -76,20 +76,26 @@ struct SegmentListView: View {
         }
     }
 
+    private func notice(_ text: Text) -> some View {
+        Label {
+            text.fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+        }
+        .font(.callout)
+    }
+
     private var footer: some View {
         let enabled = model.enabledSegments
         let total = enabled.reduce(0) { $0 + $1.duration }
         return VStack(alignment: .leading, spacing: 10) {
             if model.isVideoIncomplete {
-                Label {
-                    Text("Part of this video is missing from its file. The file may be damaged, or its download may have stopped early. Only segments that leave out the missing part can be exported.")
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .accessibilityHidden(true)
-                }
-                .font(.callout)
+                notice(Text("Part of this video is missing from its file. The file may be damaged, or its download may have stopped early. Only segments that leave out the missing part can be exported."))
+            }
+            if !model.damagedRanges.isEmpty {
+                notice(Text("Part of this video is damaged and may not play properly. It can be exported, but stays damaged."))
             }
             VStack(alignment: .leading, spacing: 3) {
                 if !model.mediaSummary.isEmpty {
