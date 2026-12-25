@@ -427,11 +427,8 @@ final class EditorModel: ObservableObject {
             guard let videoTrack = try await Self.displayedVideoTrack(of: asset) else {
                 throw EditorError.unsupported(url.lastPathComponent)
             }
-            var timescale: CMTimeScale = 90_000
             let (trackScale, segments) = try await videoTrack.load(.naturalTimeScale, .segments)
-            if trackScale > 0 {
-                timescale = trackScale * max(1, 90_000 / trackScale)
-            }
+            let timescale = FrameStepper.timescale(for: trackScale)
             let fps = try await Self.frameRate(of: videoTrack) ?? 30
             let frameStepper = FrameStepper(track: videoTrack, segments: segments,
                                             duration: cmDuration, frameRate: fps, timescale: timescale)

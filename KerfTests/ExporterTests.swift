@@ -154,6 +154,84 @@ final class ExporterExportTests {
         }
     }
 
+    /// The export also writes a frame after the still part if the still one builds on it. It must not
+    /// appear before its time. The place of a frame among the reordered ones decides what it builds on.
+    @Test(arguments: 17...20)
+    func severalCutsWithinAFrameDoNotShowALaterOne(framesBeforeCuts: Int64) async throws {
+        let still = try await makeReorderedStillVideo(framesBeforeCuts: framesBeforeCuts)
+        defer { try? FileManager.default.removeItem(at: still) }
+        let output = folder.appendingPathComponent("several.mov")
+        try await Exporter.exportMerged(asset: AVURLAsset(url: still),
+                                        ranges: [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)],
+                                        to: output, fileType: .mov) { _ in }
+        for (time, original) in [(0.31, 0.31), (1, 1), (1.6, 1.9), (2.5, 2.9), (4, 4.4), (4.61, 5.01)] {
+            try await expectSameFrame(in: output, at: time, as: still, at: original)
+        }
+        #expect(isApproximately(try await TestVideo.duration(of: output), 4.9, tolerance: 0.01))
+    }
+
+    /// The last frame before the cuts lasts for four seconds, from about 0.6 s.
+    private func makeReorderedStillVideo(framesBeforeCuts: Int64) async throws -> URL {
+        let next = (framesBeforeCuts - 1) * 20 + 2400
+        let times = (0..<framesBeforeCuts).map { $0 * 20 } + (0..<20).map { next + $0 * 20 }
+        return try await TestVideo.make(seconds: 5.3, frameTimes: times, codec: .hevc)
+    }
+
+    /// The export is only made again if this finds something.
+    @Test func aLaterFrameShownTooEarlyIsNoticed() async throws {
+        var noticed: [Exporter.CutPlacement: Int] = [:]
+        for framesBeforeCuts in Int64(17)...20 {
+            let still = try await makeReorderedStillVideo(framesBeforeCuts: framesBeforeCuts)
+            defer { try? FileManager.default.removeItem(at: still) }
+            let asset = AVURLAsset(url: still)
+            for placement in [Exporter.CutPlacement.unchanged, .frameEnd] {
+                let output = folder.appendingPathComponent("\(framesBeforeCuts) \(placement).mov")
+                let composition = try await Exporter.makeComposition(
+                    asset: asset, ranges: [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)], placement: placement)
+                _ = try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov,
+                                              progress: { _ in })
+                if try await Exporter.showsFrameTooEarly(in: output, composition: composition, source: asset) {
+                    noticed[placement, default: 0] += 1
+                }
+            }
+        }
+        // Which of the videos show it is up to the encoder.
+        #expect(noticed[.unchanged, default: 0] > 0)
+        #expect(noticed[.frameEnd] == nil)
+    }
+
+    /// There are frames from 0 to 1, 1 to 5 and 5 to 6 seconds.
+    @Test func cutsWithinAFrameAreMovedToItsEnd() {
+        func moved(_ ranges: [(Double, Double)],
+                   placement: Exporter.CutPlacement = .frameEnd) -> [Exporter.Piece] {
+            var start = CMTime.zero
+            let pieces = ranges.map { from, to in
+                defer { start = start + range(from, to).duration }
+                return Exporter.Piece(source: range(from, to), start: start)
+            }
+            return Exporter.movingCutsWithinFrames(pieces, placement: placement) { time in
+                time < range(0, 1).end ? range(0, 1) : time < range(0, 5).end ? range(1, 5) : range(5, 6)
+            }
+        }
+        func piece(_ from: Double, _ to: Double, at start: Double) -> Exporter.Piece {
+            Exporter.Piece(source: range(from, to), start: range(start, start).start)
+        }
+        // The frame goes on for the second that both sides show, and the next one follows.
+        #expect(moved([(0, 1.5), (4.5, 6)]) == [piece(0, 2, at: 0), piece(5, 6, at: 2)])
+        // Several cuts in the same frame.
+        #expect(moved([(0, 1.5), (2, 2.5), (3, 3.5), (4.5, 6)]) == [piece(0, 3, at: 0), piece(5, 6, at: 3)])
+        // Only a part of the frame. It ends with the frame.
+        #expect(moved([(2, 3)]) == [piece(4, 5, at: 0)])
+        #expect(moved([(2, 3)], placement: .joined) == [piece(2, 3, at: 0)])
+        #expect(moved([(0, 1.5), (4.5, 6)], placement: .unchanged).map(\.source) == [range(0, 1.5), range(4.5, 6)])
+        // The frame starts only after the cut.
+        #expect(moved([(0, 1), (3, 6)]) == [piece(0, 3, at: 0), piece(5, 6, at: 3)])
+        // Cuts between frames and overlaps stay.
+        for ranges: [(Double, Double)] in [[(0, 1), (5, 6)], [(0, 2), (1.5, 6)]] {
+            #expect(moved(ranges).map(\.source) == ranges.map { range($0.0, $0.1) })
+        }
+    }
+
     /// The frames on both sides build on the same others, which are stored in another order.
     @Test func cutsOfAFewReorderedFramesLeaveNoGaps() async throws {
         let video = try await TestVideo.make(seconds: 2, keyframeInterval: 12,

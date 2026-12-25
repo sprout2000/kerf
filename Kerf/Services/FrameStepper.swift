@@ -31,6 +31,11 @@ struct FrameStepper {
         }
     }
 
+    /// A multiple of a track's timescale, so frame times convert without rounding.
+    static func timescale(for trackScale: CMTimeScale) -> CMTimeScale {
+        trackScale > 0 ? trackScale * max(1, 90_000 / trackScale) : 90_000
+    }
+
     /// The video may end a little before its track does.
     private static func trimmed(_ edit: CMTimeMapping, to duration: CMTime) -> CMTimeMapping {
         guard edit.target.end > duration else { return edit }
@@ -71,9 +76,22 @@ struct FrameStepper {
     }
 
     /// How long the frame shown at `time` lasts.
-    func frameDuration(at time: CMTime) -> CMTime {
+    func frameDuration(at time: CMTime) -> CMTime { frameRange(at: time).duration }
+
+    /// When the frame shown at `time` starts and ends.
+    func frameRange(at time: CMTime) -> CMTimeRange {
         let next = self.time(from: time, by: 1)
-        return next - self.time(from: next, by: -1)
+        return CMTimeRange(start: self.time(from: next, by: -1), end: next)
+    }
+
+    /// How long before `time` the frame shown then starts, even if that is before the edit it's in.
+    /// Nil if there's no frame.
+    func age(ofFrameAt time: CMTime) -> CMTime? {
+        guard let edit = edits.last(where: { $0.target.containsTime(time) }), edit.source.duration > .zero,
+              let cursor = cursor(at: time, in: edit) else { return nil }
+        let age = mediaTime(time, in: edit) - cursor.presentationTimeStamp
+        // At the speed of the edit.
+        return CMTimeMultiplyByFloat64(age, multiplier: edit.target.duration.seconds / edit.source.duration.seconds)
     }
 
     /// The start of the frame `count` frames after the one shown at `time`, or before it if
