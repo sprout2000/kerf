@@ -214,6 +214,32 @@ final class ExporterExportTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), merged ? 0.6 : 0.3, tolerance: 0.05))
     }
 
+    /// The system gives the same error as for missing frames.
+    @Test(arguments: [false, true])
+    func aDisconnectedDiskIsNotCalledAnIncompleteVideo(merged: Bool) async throws {
+        let volume = folder.appendingPathComponent("volume")
+        defer {
+            if FileManager.default.fileExists(atPath: volume.path) { try? hdiutil("detach", volume.path, "-force") }
+        }
+        // Not on the main thread, which other tests need.
+        try await BlockingIO.runToEnd { [folder] in
+            let disk = try makeDisk("disk", in: folder)
+            try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        }
+        let video = volume.appendingPathComponent("holiday.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        let asset = AVURLAsset(url: video)
+        // Reads what an export needs to know about the tracks, as if the disk went away during it.
+        _ = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 1)])
+        try await BlockingIO.runToEnd { try hdiutil("detach", volume.path, "-force") }
+        do {
+            try await export(asset, range(0.5, 1.5), merged: merged, to: "out.mov")
+            Issue.record("Exported without the disk")
+        } catch ExportError.unreadableVideo(let name) {
+            #expect(name == "holiday.mov")
+        }
+    }
+
     /// Timecode would be wrong after a gap, so it's only kept without one.
     @Test(arguments: [(1.0, true), (1.2, false)])
     func mergedExportKeepsTimecodeOnlyWithoutGaps(secondStart: Double, keepsTimecode: Bool) async throws {
