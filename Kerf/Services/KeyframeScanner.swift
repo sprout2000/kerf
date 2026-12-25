@@ -29,9 +29,12 @@ enum KeyframeScanner {
     /// Runs off the main actor. Cancelling it doesn't wait for a volume that doesn't respond.
     static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> Result {
         let edits = try await edits(of: track)
+        // Right away: if the disk is renamed during the scan, the file isn't at its URL anymore.
+        var file = SourceFile(of: asset)
+        file.earlierSize = try? await BlockingIO.run { [file] _ in try file.size(of: nil) }
         // These are exported too, and may be incomplete even if all frames are there.
-        async let missingInOthers = missingParts(of: asset, except: track)
-        let found = try await scan(asset: asset, track: track, edits: edits)
+        async let missingInOthers = missingParts(of: asset, except: track, file: file)
+        let found = try await scan(asset: asset, track: track, edits: edits, file: file)
         let others = await missingInOthers
         try Task.checkCancellation()
         // Timecode and chapters are left out of some exports, such as to MP4. If only those are missing,
@@ -58,10 +61,12 @@ enum KeyframeScanner {
 
     /// Whether the file ends before timecode or chapters in these ranges, but has all their frames,
     /// sound and other data. Missing timecode doesn't count unless the export `includesTimecode`.
-    static func missesOnlyTimecodeOrChapters(_ asset: AVAsset, in ranges: [CMTimeRange],
+    /// `source` is where the file is now, if that may have changed since the asset was loaded.
+    static func missesOnlyTimecodeOrChapters(_ asset: AVAsset, source: URL? = nil, in ranges: [CMTimeRange],
                                              includesTimecode: Bool) async throws -> Bool {
+        let file = SourceFile(of: asset, at: source)
         func isIncomplete(_ track: AVAssetTrack) async throws -> Bool {
-            try await missingParts(of: track).contains { part in
+            try await missingParts(of: track, file: file).contains { part in
                 ranges.contains { !$0.intersection(part).isEmpty }
             }
         }
@@ -80,18 +85,18 @@ enum KeyframeScanner {
     }
 
     /// What the file ends before in each of the other tracks that miss something, as far as they can be read.
-    private static func missingParts(of asset: AVAsset, except track: AVAssetTrack)
+    private static func missingParts(of asset: AVAsset, except track: AVAssetTrack, file: SourceFile)
         async -> [(track: CMPersistentTrackID, parts: [CMTimeRange])] {
         var missing: [(track: CMPersistentTrackID, parts: [CMTimeRange])] = []
         for other in (try? await asset.load(.tracks)) ?? [] where other.trackID != track.trackID {
-            guard let parts = try? await missingParts(of: other), !parts.isEmpty else { continue }
+            guard let parts = try? await missingParts(of: other, file: file), !parts.isEmpty else { continue }
             missing.append((other.trackID, parts))
         }
         return missing
     }
 
     /// What was found in the frames that are there, and the parts that need missing ones.
-    private static func scan(asset: AVAsset, track: AVAssetTrack, edits: [CMTimeMapping])
+    private static func scan(asset: AVAsset, track: AVAssetTrack, edits: [CMTimeMapping], file: SourceFile)
         async throws -> (result: Result, missing: [CMTimeRange]) {
         try await BlockingIO.run { isCancelled in
             let reader = try AVAssetReader(asset: asset)
@@ -135,7 +140,8 @@ enum KeyframeScanner {
             let damaged = shown(damage.parts, edits: edits)
             if reader.status == .failed || !isComplete {
                 let (isAtEnd, missing, keyframes) = try missingFrames(
-                    of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, isCancelled: isCancelled)
+                    of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, file: file,
+                    isCancelled: isCancelled)
                 if !missing.isEmpty {
                     // Not those read above: there can be more after the missing frames.
                     return (Result(keyframes: keyframes.flatMap { shown($0, edits: edits) }.sorted(),
@@ -185,15 +191,14 @@ enum KeyframeScanner {
     /// If any are missing, `keyframes` are all that are there.
     /// There may be none: the reader may also have stopped because the file couldn't be read for a
     /// moment, or at all, as when its disk was disconnected.
-    private static func missingFrames(of track: AVAssetTrack, after lastRead: CMTime,
+    private static func missingFrames(of track: AVAssetTrack, after lastRead: CMTime, file: SourceFile,
                                       isCancelled: () -> Bool)
         throws -> (isAtEnd: Bool, missing: [CMTimeRange], keyframes: [CMTimeRange]) {
         guard let frame = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return (false, [], []) }
         let end = frame.decodeTimeStamp
         // The frames of a MOV file can be in another file.
         let storage = frame.currentChunkStorageURL
-        guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return (false, [], []) }
-        let fileSize = try size(of: url)
+        guard let fileSize = try file.size(of: storage) else { return (false, [], []) }
         var missing: [CMTimeRange] = []
         var keyframes: [CMTimeRange] = []
         // The frames that are there, back from the next keyframe, or from the end.
@@ -219,19 +224,19 @@ enum KeyframeScanner {
     }
 
     /// The parts of a track that the file ends before, on the asset's timeline.
-    private static func missingParts(of track: AVAssetTrack) async throws -> [CMTimeRange] {
+    private static func missingParts(of track: AVAssetTrack, file: SourceFile) async throws -> [CMTimeRange] {
         let edits = try await edits(of: track)
         return try await BlockingIO.run { isCancelled in
             guard let sample = track.makeSampleCursorAtLastSampleInDecodeOrder(),
                   // Some formats don't tell; see `isMissing`. Going through all samples would take seconds.
                   sample.currentChunkStorageRange.offset >= 0 else { return [] }
             if track.mediaType == .video {
-                let frames = try missingFrames(of: track, after: .negativeInfinity, isCancelled: isCancelled)
+                let frames = try missingFrames(of: track, after: .negativeInfinity, file: file,
+                                               isCancelled: isCancelled)
                 return shown(frames.missing, edits: edits)
             }
             let storage = sample.currentChunkStorageURL
-            guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return [] }
-            let fileSize = try size(of: url)
+            guard let fileSize = try file.size(of: storage) else { return [] }
             var missing: [CMTimeRange] = []
             repeat {
                 if isCancelled() { throw CancellationError() }
@@ -253,6 +258,33 @@ enum KeyframeScanner {
                 }
             } while sample.stepInDecodeOrder(byCount: -1) == -1
             return shown(missing, edits: edits)
+        }
+    }
+
+    /// The asset's own file. It may not stay at its URL: the asset doesn't notice if the disk is renamed.
+    private struct SourceFile {
+        /// As the asset and its samples have it.
+        private let url: URL?
+        /// Where the file is now, as far as that's known.
+        private let location: URL?
+        /// Used if the file isn't there anymore. Otherwise it may be out of date, as during a download.
+        var earlierSize: UInt64?
+
+        init(of asset: AVAsset, at source: URL? = nil) {
+            url = (asset as? AVURLAsset)?.url
+            location = source ?? url
+        }
+
+        /// The size of the file with these samples, which can be another one.
+        func size(of storage: URL?) throws -> UInt64? {
+            if let storage, storage.path != url?.path { return try KeyframeScanner.size(of: storage) }
+            guard let location else { return nil }
+            do {
+                return try KeyframeScanner.size(of: location)
+            } catch {
+                guard let earlierSize else { throw error }
+                return earlierSize
+            }
         }
     }
 
