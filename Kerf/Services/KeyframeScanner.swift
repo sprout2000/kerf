@@ -28,35 +28,55 @@ enum KeyframeScanner {
         try Task.checkCancellation()
         // Timecode and chapters are left out of some exports, such as to MP4. If only those are missing,
         // everything can still be exported that way.
-        guard !found.missing.isEmpty || others.contains(where: { !timecodeAndChapters.contains($0.type) }) else {
+        let optional = others.isEmpty ? [] : ((try? await timecodeAndChapters(of: asset)) ?? []).map(\.trackID)
+        guard !found.missing.isEmpty || others.contains(where: { !optional.contains($0.track) }) else {
             return found.keyframes
         }
         throw IncompleteVideo(missing: merged(found.missing + others.flatMap(\.parts)), keyframes: found.keyframes)
     }
 
-    private static let timecodeAndChapters: Set<AVMediaType> = [.timecode, .text]
+    /// Timecode tracks, and those with chapters. Other text tracks, such as subtitles, aren't left out of MP4 files.
+    private static func timecodeAndChapters(of asset: AVAsset) async throws -> [AVAssetTrack] {
+        let tracks = try await asset.load(.tracks)
+        var chapters: Set<CMPersistentTrackID> = []
+        for track in tracks where try await track.load(.availableTrackAssociationTypes).contains(.chapterList) {
+            chapters.formUnion(try await track.loadAssociatedTracks(ofType: .chapterList).map(\.trackID))
+        }
+        return tracks.filter {
+            $0.mediaType == .timecode || $0.mediaType == .text && chapters.contains($0.trackID)
+        }
+    }
 
-    /// Whether the file ends before timecode or chapters in these ranges, but has all their frames and sound.
-    static func missesOnlyTimecodeOrChapters(_ asset: AVAsset, in ranges: [CMTimeRange]) async throws -> Bool {
-        var missesAny = false
-        for track in try await asset.load(.tracks) {
-            let isIncomplete = try await missingParts(of: track).contains { part in
+    /// Whether the file ends before timecode or chapters in these ranges, but has all their frames,
+    /// sound and other data. Missing timecode doesn't count unless the export `includesTimecode`.
+    static func missesOnlyTimecodeOrChapters(_ asset: AVAsset, in ranges: [CMTimeRange],
+                                             includesTimecode: Bool) async throws -> Bool {
+        func isIncomplete(_ track: AVAssetTrack) async throws -> Bool {
+            try await missingParts(of: track).contains { part in
                 ranges.contains { !$0.intersection(part).isEmpty }
             }
-            guard isIncomplete else { continue }
-            guard timecodeAndChapters.contains(track.mediaType) else { return false }
-            missesAny = true
         }
-        return missesAny
+        let timecodeAndChapters = try await timecodeAndChapters(of: asset)
+        // These first: they have few samples, while going through all frames can take a while.
+        var missesAny = false
+        for track in timecodeAndChapters where !missesAny && (includesTimecode || track.mediaType != .timecode) {
+            missesAny = try await isIncomplete(track)
+        }
+        guard missesAny else { return false }
+        let ids = timecodeAndChapters.map(\.trackID)
+        for track in try await asset.load(.tracks) where !ids.contains(track.trackID) {
+            if try await isIncomplete(track) { return false }
+        }
+        return true
     }
 
     /// What the file ends before in each of the other tracks that miss something, as far as they can be read.
     private static func missingParts(of asset: AVAsset, except track: AVAssetTrack)
-        async -> [(type: AVMediaType, parts: [CMTimeRange])] {
-        var missing: [(type: AVMediaType, parts: [CMTimeRange])] = []
+        async -> [(track: CMPersistentTrackID, parts: [CMTimeRange])] {
+        var missing: [(track: CMPersistentTrackID, parts: [CMTimeRange])] = []
         for other in (try? await asset.load(.tracks)) ?? [] where other.trackID != track.trackID {
             guard let parts = try? await missingParts(of: other), !parts.isEmpty else { continue }
-            missing.append((other.mediaType, parts))
+            missing.append((other.trackID, parts))
         }
         return missing
     }

@@ -201,8 +201,10 @@ enum Exporter {
     /// The error for an export of these ranges that failed as something is missing from the file.
     private static func whatIsIncomplete(in asset: AVAsset, ranges: [CMTimeRange],
                                          fileType: AVFileType) async -> ExportError {
-        guard fileType != .mp4,
-              (try? await KeyframeScanner.missesOnlyTimecodeOrChapters(asset, in: ranges)) == true,
+        let includesTimecode = timecodeLoss(merging: ranges, fileType: fileType) == nil
+        guard keepsChapters(in: fileType),
+              (try? await KeyframeScanner.missesOnlyTimecodeOrChapters(
+                asset, in: ranges, includesTimecode: includesTimecode)) == true,
               await AVAssetExportSession.compatibility(ofExportPreset: AVAssetExportPresetPassthrough,
                                                        with: asset, outputFileType: .mp4)
         else { return .incompleteVideo }
