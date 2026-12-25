@@ -225,6 +225,95 @@ final class WorkFoldersTests {
         #expect(next.leftovers().isEmpty)
     }
 
+    /// It has the same UUID there, but the folder is on the disk that is mounted somewhere else.
+    @Test func aCopyInTheOldPlaceOfTheDiskIsNotMistakenForIt() throws {
+        let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
+        let (disk, copy) = (try makeDisk("disk"), folder.appendingPathComponent("copy.dmg"))
+        try FileManager.default.copyItem(at: disk, to: copy)
+        defer { for url in [volume, moved] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        let root = try #require(try left.resourceValues(forKeys: [.volumeURLKey]).volume).path
+        let path = String(left.path.dropFirst(root.count + 1))
+        try hdiutil("detach", volume.path, "-force")
+
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", moved.path)
+        try hdiutil("attach", copy.path, "-nobrowse", "-mountpoint", volume.path)
+        try #require(exists(moved.appendingPathComponent(path)))
+        removeLeftovers()
+        #expect(!exists(moved.appendingPathComponent(path)))
+        #expect(next.leftovers().isEmpty)
+    }
+
+    /// The system then makes a visible folder next to the video.
+    @Test func theFolderIsHiddenEvenIfTheDiskHasNoPlaceForIt() throws {
+        let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
+        let disk = try makeDisk("disk")
+        defer { for url in [volume, moved] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        let place = volume.appendingPathComponent(".TemporaryItems")
+        try? FileManager.default.removeItem(at: place)
+        try Data().write(to: place)
+        let exports = volume.appendingPathComponent("Exports")
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
+
+        let left = try folders.make(for: exports.appendingPathComponent("a.mov"))
+        #expect(exists(left))
+        let shown = try FileManager.default.contentsOfDirectory(at: exports, includingPropertiesForKeys: nil,
+                                                                options: .skipsHiddenFiles)
+        #expect(shown.isEmpty, "\(shown)")
+        let name = left.lastPathComponent
+        try hdiutil("detach", volume.path, "-force")
+
+        // It's still found if the disk is somewhere else after a crash.
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", moved.path)
+        let movedFolder = moved.appendingPathComponent("Exports").appendingPathComponent(name)
+        try #require(exists(movedFolder))
+        removeLeftovers()
+        #expect(!exists(movedFolder))
+        #expect(next.leftovers().isEmpty)
+    }
+
+    /// As when its disk was disconnected during the export, and is connected again.
+    @Test func aFolderThatCouldNotBeRemovedIsRemovedInTheSameLaunch() throws {
+        let left = try folders.make(for: folder.appendingPathComponent("a.mov"))
+        let video = left.appendingPathComponent("a.mov")
+        try Data([1]).write(to: video)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: video.path)
+        #expect(folders.leftovers().isEmpty)
+        folders.remove(left, at: left)
+        #expect(folders.leftovers().map(\.path) == [left.path])
+
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: video.path)
+        folders.leftovers().forEach(folders.removeLeftover)
+        #expect(!exists(left))
+        #expect(folders.leftovers().isEmpty)
+    }
+
+    @Test func aFileThatCannotBeRemovedDoesNotKeepTheOthers() throws {
+        let left = try folders.make(for: folder.appendingPathComponent("a.mov"))
+        let files = (0..<8).map { left.appendingPathComponent("\($0).mov") }
+        for file in files { try Data([1]).write(to: file) }
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: files[3].path)
+        defer {
+            try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: files[3].path)
+            try? FileManager.default.removeItem(at: left)
+        }
+        folders.remove(left, at: left)
+        #expect(files.filter(exists) == [files[3]])
+        #expect(exists(left.appendingPathComponent(".kerf-export")))
+    }
+
+    /// As on a shared disk, which another Mac exports to.
+    @Test func aFolderOfAnotherExportInTheSamePlaceIsKept() throws {
+        let left = try folders.make(for: folder.appendingPathComponent("a.mov"))
+        defer { try? FileManager.default.removeItem(at: left) }
+        try Data("another".utf8).write(to: left.appendingPathComponent(".kerf-export"))
+        removeLeftovers()
+        #expect(exists(left))
+        #expect(next.leftovers().isEmpty)
+    }
+
     /// The system may give a new folder the same name as an earlier one.
     @Test func aNewerFolderInTheSamePlaceOnARenamedDiskIsKept() throws {
         let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
