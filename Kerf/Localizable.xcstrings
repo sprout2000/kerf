@@ -23,7 +23,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "“%@”を再生できなくなりました。ディスクの接続が解除されたか、ファイルが壊れている可能性があります。"
           }
         },
@@ -110,7 +110,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "%1$@から%2$@まで"
           }
         },
@@ -157,7 +157,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "%1$@から%2$@まで、書き出しから除外"
           }
         },
@@ -449,7 +449,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "%#@segments@ %1$lld 個のセグメント"
           },
           "substitutions" : {
@@ -460,7 +460,7 @@
                 "plural" : {
                   "other" : {
                     "stringUnit" : {
-                      "state" : "machine_translated",
+                      "state" : "translated",
                       "value" : "%arg 個中"
                     }
                   }
@@ -543,7 +543,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "キーフレームカットでは、セグメントの間を完全には取り除けません。合計で%@が残り、そのまま再生されます。正確なカットなら再生されません。"
           }
         },
@@ -743,7 +743,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "キャンセル中…"
           }
         },
@@ -943,7 +943,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "カット方法"
           }
         },
@@ -1024,7 +1024,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "壊れた部分"
           }
         },
@@ -1224,7 +1224,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "破棄して開く"
           }
         },
@@ -1264,7 +1264,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "破棄して終了"
           }
         },
@@ -1304,7 +1304,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "セグメントを破棄して“%@”を開きますか？"
           }
         },
@@ -1344,7 +1344,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "セグメントを破棄して終了しますか？"
           }
         },
@@ -1464,7 +1464,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "各セグメントは、指定した位置ちょうどから始まります。それより前のフレームもファイルに残りますが、エディットリストという設定で非表示になります。この設定を無視するプレーヤーや編集ソフトもあります。"
           }
         },
@@ -1624,7 +1624,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "書き出しをキャンセルしました"
           }
         },
@@ -2264,7 +2264,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "書き出しに含める／除外"
           }
         },
@@ -2384,7 +2384,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "書き出しに含める    E"
           }
         },
@@ -2507,7 +2507,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "キーフレームを解析中です。解析が終わるまでは、セグメントは指定した位置ちょうどから始まります。"
           }
         },
@@ -2588,7 +2588,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "指定範囲の合計 %@"
           }
         },
@@ -2909,7 +2909,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "次のフレーム"
           }
         },
@@ -3029,7 +3029,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "次のキーフレーム"
           }
         },
@@ -3229,7 +3229,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "一度に開ける動画は1本だけです。ほかの動画は開きませんでした。"
           }
         },
@@ -3349,7 +3349,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "“%@”を開いています…"
           }
         },
@@ -3429,7 +3429,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "この動画は一部が壊れていて、正しく再生できない可能性があります。壊れた部分も書き出せますが、壊れたままになります。"
           }
         },
@@ -3709,7 +3709,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "再生位置"
           }
         },
@@ -3789,7 +3789,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "N キーを押すと、再生位置にセグメントを追加できます。"
           }
         },
@@ -3909,7 +3909,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "前のフレーム"
           }
         },
@@ -4029,7 +4029,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "前のキーフレーム"
           }
         },
@@ -4189,7 +4189,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "元のファイルと同じ（.%@）"
           }
         },
@@ -4469,7 +4469,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "セグメント %lld"
           }
         },
@@ -4555,7 +4555,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "キャンセル前に書き出したセグメント：%2$lld 個中 %1$lld 個"
           }
         },
@@ -4601,7 +4601,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "書き出したセグメント：%2$lld 個中 %1$lld 個"
           }
         },
@@ -4641,7 +4641,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "書き出せなかったセグメント：%@"
           }
         },
@@ -4681,7 +4681,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "前にキーフレームがないセグメントは正確なカットと同じように、指定した位置ちょうどから始まります。"
           }
         },
@@ -4721,7 +4721,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "セグメント：%lld · 再エンコードせずにコピーします"
           }
         },
@@ -5041,7 +5041,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "同じフレームの繰り返しを防ぐため、一部のセグメントは正確なカットと同じように、指定した位置ちょうどから始まります。"
           }
         },
@@ -5361,7 +5361,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "フォルダ“%@”が見つかりません。移動されたか、名前が変更された可能性があります。保存先を選び直してください。"
           }
         },
@@ -5401,7 +5401,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "この動画のキーフレームを読み取れなかったため、セグメントは正確なカットと同じように、指定した位置ちょうどから始まります。"
           }
         },
@@ -5441,7 +5441,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "この動画には、再エンコードせずに %@ へ書き出せないデータが含まれています。MOV を試してください。"
           }
         },
@@ -5481,7 +5481,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "この動画は、タイムコードまたはチャプターのデータがファイルから欠けているため、この形式では書き出せません。MP4 を試してください。MP4 には、どちらも含まれません。"
           }
         },
@@ -5521,7 +5521,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "書き出し対象のセグメントがありません。"
           }
         },
@@ -5561,7 +5561,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "時間がかかっています。ファイルが大きいか、ディスクが応答していない可能性があります。待っている間に、別の動画を開くこともできます。"
           }
         },
@@ -5601,7 +5601,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "この動画は、再エンコードなしでは書き出せません。"
           }
         },
@@ -5641,7 +5641,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "この動画のチャプターは書き出されません。QuickTime（.mov）なら残ります。"
           }
         },
@@ -5681,7 +5681,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "この動画のタイムコードは書き出されません。結合するセグメントの間が空いているか、重なっているためです。"
           }
         },
@@ -5721,7 +5721,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "この動画のタイムコードは書き出されません。タイムコードが残るのは QuickTime（.mov）だけです。"
           }
         },
@@ -5761,7 +5761,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "タイムライン"
           }
         },
@@ -5801,7 +5801,7 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "machine_translated",
+            "state" : "translated",
             "value" : "“%@”で作ったセグメントは失われます。"
           }
         },
