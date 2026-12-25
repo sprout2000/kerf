@@ -76,7 +76,7 @@ final class EditorModel: ObservableObject {
     /// The video can't be played from then on, even once its disk is back.
     private var isDisconnected = false
     /// All since the launch, for a video that is still being opened. See `volumeChanged`.
-    private var volumeChanges: [(old: URL, new: URL?)] = []
+    private var changedVolumes: [String] = []
 
     // MARK: Segments
     @Published var segments: [Segment] = []
@@ -308,8 +308,8 @@ final class EditorModel: ObservableObject {
         loadingURL = url
         do {
             let url = try await Self.original(of: url)
-            let earlierChanges = volumeChanges.count
-            var volume = try await BlockingIO.run { _ in
+            let earlierChanges = changedVolumes.count
+            let volume = try await BlockingIO.run { _ in
                 try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeURLKey]).volume
             }
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -345,12 +345,10 @@ final class EditorModel: ObservableObject {
                 defer { isConfirmingDiscard = false }
                 guard await confirmDiscardingSegments(url), generation == loadGeneration else { return false }
             }
-            for change in volumeChanges[earlierChanges...] where change.old.path == volume?.path {
-                volume = change.new
-                if volume == nil {
-                    reportUnplayable(url)
-                    return false
-                }
+            // Even if its disk was only renamed, the video isn't at this URL anymore.
+            if let volume, changedVolumes[earlierChanges...].contains(volume.path) {
+                reportUnplayable(url)
+                return false
             }
 
             keyframeTask?.cancel()
@@ -489,7 +487,7 @@ final class EditorModel: ObservableObject {
 
     /// A disk was renamed, which changes where it's mounted, or disconnected: then `new` is nil.
     func volumeChanged(from old: URL, to new: URL?) {
-        volumeChanges.append((old, new))
+        changedVolumes.append(old.path)
         guard old.path == volume?.path else { return }
         volume = new
         guard new == nil else { return }

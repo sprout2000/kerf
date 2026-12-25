@@ -1518,8 +1518,9 @@ final class EditorModelTests {
         #expect(model.player.timeControlStatus != .paused)
     }
 
-    /// Its segments would be lost for a video that can't be played.
-    @Test func theOpenVideoStaysIfTheDiskOfTheNextOneIsDisconnected() async throws {
+    /// Its segments would be lost for a video that can't be played, or isn't there anymore.
+    @Test(arguments: [false, true])
+    func theOpenVideoStaysIfTheDiskOfTheNextOneIsGone(isRenamed: Bool) async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         let volume = folder.appendingPathComponent("volume")
         defer {
@@ -1539,7 +1540,12 @@ final class EditorModelTests {
             .compactMap { ($0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)?.path }
             .sink { unmount.yield($0) }
         defer { observation.cancel() }
-        model.confirmDiscardingSegments = { _ in
+        let mounted = try #require(try next.resourceValues(forKeys: [.volumeURLKey]).volume)
+        model.confirmDiscardingSegments = { [model] _ in
+            if isRenamed {
+                model.volumeChanged(from: mounted, to: URL(fileURLWithPath: "/Volumes/Renamed"))
+                return true
+            }
             try? await BlockingIO.runToEnd { try hdiutil("detach", volume.path, "-force") }
             _ = await unmounts.first { $0.hasSuffix(folder.lastPathComponent + "/volume") }
             return true
@@ -1553,22 +1559,11 @@ final class EditorModelTests {
     }
 
     /// Its place then changes, and another disk can take the old one.
-    @Test(arguments: [false, true])
-    func renamingTheDiskOfTheVideoIsNoticed(isStillOpening: Bool) async throws {
+    @Test func renamingTheDiskOfTheVideoIsNoticed() async throws {
         let volume = try #require(try source.resourceValues(forKeys: [.volumeURLKey]).volume)
         let renamed = URL(fileURLWithPath: "/Volumes/Renamed-\(UUID().uuidString)", isDirectory: true)
         // Only for this model: others in the tests have their videos on the same disk.
-        if isStillOpening {
-            model.seek(to: 1)
-            model.splitSelectedSegment()
-            model.confirmDiscardingSegments = { [model] _ in
-                model.volumeChanged(from: volume, to: renamed)
-                return true
-            }
-            try #require(await model.load(source))
-        } else {
-            model.volumeChanged(from: volume, to: renamed)
-        }
+        model.volumeChanged(from: volume, to: renamed)
         model.volumeChanged(from: volume, to: nil)
         #expect(model.errorMessage == nil)
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didUnmountNotification, object: nil,
