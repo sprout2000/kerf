@@ -632,12 +632,25 @@ final class EditorModel: ObservableObject {
         // Such as the startup disk, which stays where it is.
         guard new?.path != old.path else { return }
         changedVolumes.append(old.path)
-        guard old.path == volume?.path else { return }
+        if let new { chosenExportFolder = chosenExportFolder.map { Self.moved($0, from: old, to: new) } }
+        guard old.path == volume?.path, let url else { return }
         volume = new
-        guard new == nil, let url else { return }
+        if let new {
+            // The player goes on with the file, but exports are saved next to this URL.
+            self.url = Self.moved(url, from: old, to: new)
+            return
+        }
         // The player itself doesn't notice: its time goes on without a picture.
         releaseVideo()
         reportUnplayable(url)
+    }
+
+    /// Where a file or folder is after its disk was renamed. Others stay where they are.
+    static func moved(_ url: URL, from old: URL, to new: URL) -> URL {
+        let (path, oldPath) = (url.pathComponents, old.pathComponents)
+        guard path.starts(with: oldPath) else { return url }
+        let newPath = new.pathComponents + path.dropFirst(oldPath.count)
+        return URL(fileURLWithPath: NSString.path(withComponents: newPath), isDirectory: url.hasDirectoryPath)
     }
 
     /// Lets go of everything that uses the file, which can't be read anymore even once its disk is
