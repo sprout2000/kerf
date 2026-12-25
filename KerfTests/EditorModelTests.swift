@@ -1519,7 +1519,9 @@ final class EditorModelTests {
     }
 
     /// The system refuses to open it while anything of the old one is still in use.
-    @Test func aVideoCanBeOpenedAgainOnceItsDiskIsBack() async throws {
+    /// The segments may not fit anymore if the file was changed meanwhile.
+    @Test(arguments: [false, true])
+    func aVideoCanBeOpenedAgainOnceItsDiskIsBack(isChanged: Bool) async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         let volume = folder.appendingPathComponent("volume")
         defer {
@@ -1537,9 +1539,15 @@ final class EditorModelTests {
         let (window, _) = makeWindow(showing: PlayerView().environmentObject(model), width: 300, height: 200)
         window.orderFront(nil)
         defer { window.close() }
+        // As if the disk had been disconnected before the scan was done.
+        model.scanForKeyframes = { asset, track in
+            try await Array(KeyframeScanner.scan(asset: asset, track: track).prefix(1))
+        }
         try #require(await model.load(video))
         try await waitForPlayer()
         try await waitForKeyframes()
+        #expect(model.keyframeTimes.count == 1)
+        model.scanForKeyframes = KeyframeScanner.scan
         model.seek(to: 1)
         model.splitSelectedSegment()
         model.isExportSheetPresented = true
@@ -1568,12 +1576,50 @@ final class EditorModelTests {
         try await BlockingIO.runToEnd {
             try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
         }
+        if isChanged {
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -1000)],
+                                                  ofItemAtPath: video.path)
+        }
+        let folderForExports = URL(fileURLWithPath: "/exports")
+        model.chosenExportFolder = folderForExports
+        let (segments, selection) = (model.segments, model.selectedSegmentID)
+        var questionCount = 0
+        model.confirmDiscardingSegments = { _ in
+            questionCount += 1
+            return true
+        }
         #expect(await model.load(video))
         #expect(model.errorMessage == nil)
+        if isChanged {
+            #expect(questionCount == 1)
+            #expect(model.segments.count == 1)
+            #expect(!model.hasSegmentsToLose)
+            #expect(model.chosenExportFolder == nil)
+        } else {
+            #expect(questionCount == 0)
+            #expect(model.segments == segments)
+            #expect(model.selectedSegmentID == selection)
+            // They weren't exported, so they can still be lost.
+            #expect(model.hasSegmentsToLose)
+            #expect(model.chosenExportFolder == folderForExports)
+        }
+        try await waitForKeyframes()
+        #expect(model.keyframeTimes.count > 1)
+        let time = isChanged ? 0 : 0.5
         try await waitForPlayer()
+        try await wait(for: "the frame") { model.player.currentTime().seconds == time }
+        #expect(model.currentTime == time)
+
         model.togglePlay()
         #expect(model.player.timeControlStatus != .paused)
-        try await wait(for: "playback") { model.currentTime > 0.1 }
+        try await wait(for: "playback") { model.currentTime > time + 0.1 }
+
+        // The question is only skipped after a disconnection.
+        if !isChanged {
+            #expect(await model.load(video))
+            #expect(questionCount == 1)
+            #expect(model.segments.count == 1)
+        }
     }
 
     /// Its segments would be lost for a video that can't be played, or isn't there anymore.
