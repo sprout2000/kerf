@@ -1801,6 +1801,13 @@ final class EditorModelTests {
         model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
     }
 
+    private func loadIncompleteVideo(from original: URL, in folder: URL) async throws {
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), in: folder)
+        try TestVideo.keepFrames(0.6, of: video)
+        try #require(await model.load(video))
+        try await waitForKeyframes()
+    }
+
     private func stopExport(of model: EditorModel) async throws {
         model.cancelExport()
         try await wait(for: "stop") { !model.isExporting }
@@ -1960,10 +1967,7 @@ final class EditorModelTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let long = try await TestVideo.make(seconds: 4)
         defer { try? FileManager.default.removeItem(at: long) }
-        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
-        try TestVideo.keepFrames(0.6, of: video)
-        try #require(await model.load(video))
-        try await waitForKeyframes()
+        try await loadIncompleteVideo(from: long, in: folder)
         let missing = try #require(model.missingRanges.first?.lowerBound)
         let output = folder.appendingPathComponent("output")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
@@ -1999,10 +2003,7 @@ final class EditorModelTests {
     @Test func ifNoSegmentCanBeExportedOnlyTheReasonIsGiven() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), in: folder)
-        try TestVideo.keepFrames(0.6, of: video)
-        try #require(await model.load(video))
-        try await waitForKeyframes()
+        try await loadIncompleteVideo(from: source, in: folder)
         model.segments = [Segment(start: 0, end: 2, colorIndex: 0), Segment(start: 0.5, end: 2, colorIndex: 1)]
         startExport(of: model, to: folder, mode: .separate)
         try await wait(for: "export") { !model.isExporting }

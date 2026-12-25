@@ -33,9 +33,9 @@ struct ExportFailures {
 
     var isEmpty: Bool { reasons.isEmpty }
 
-    /// `segment` is its number in the list, or nil if the reason isn't about a single one.
+    /// `segment` is its number in the list, or nil for the reason that ended the export.
     mutating func add(_ reason: String, segment: Int?) {
-        if let segment, let i = reasons.firstIndex(where: { $0.text == reason && !$0.segments.isEmpty }) {
+        if let segment, let i = reasons.firstIndex(where: { $0.text == reason }) {
             reasons[i].segments.append(segment)
         } else {
             reasons.append((reason, segment.map { [$0] } ?? []))
@@ -44,7 +44,7 @@ struct ExportFailures {
 
     /// Each reason once, with its segments unless it's the only one and nothing was exported.
     func message(exported: Int, of count: Int) -> String {
-        if exported == 0, reasons.count == 1, [0, count].contains(reasons[0].segments.count) { return reasons[0].text }
+        if exported == 0, reasons.count == 1 { return reasons[0].text }
         var parts = reasons.map { reason in
             guard !reason.segments.isEmpty else { return reason.text }
             // An alert can't be scrolled.
@@ -1081,7 +1081,7 @@ final class EditorModel: ObservableObject {
         let (fileType, ext) = Exporter.fileType(for: options.container, source: url)
         let baseName = url.deletingPathExtension().lastPathComponent
         // As in the list.
-        let numbers = segments.indices.filter { segments[$0].isEnabled }.map { $0 + 1 }
+        let numbers = selected.map { segment in (segments.firstIndex { $0.id == segment.id } ?? 0) + 1 }
         let ranges = options.mode == .merge
             ? merge(selected, cutMode: options.cutMode).ranges
             : selected.map { exportRange(for: $0, cutMode: options.cutMode) }
@@ -1138,17 +1138,17 @@ final class EditorModel: ObservableObject {
                     outputs.append(saved)
                     settledSegments += selected
                 }
-                if failures.isEmpty {
-                    exportResult = .finished(outputs)
-                } else {
-                    reportError(failures.message(exported: outputs.count, of: ranges.count), savedFiles: outputs)
-                }
             } catch where error is CancellationError || Task.isCancelled {
                 // A cancelled step may throw its own error rather than CancellationError.
                 if !outputs.isEmpty { exportResult = .cancelled(outputs, segmentCount: ranges.count) }
+                return
             } catch {
                 // The remaining segments weren't tried.
                 failures.add(error.localizedDescription, segment: nil)
+            }
+            if failures.isEmpty {
+                exportResult = .finished(outputs)
+            } else {
                 reportError(failures.message(exported: outputs.count, of: ranges.count), savedFiles: outputs)
             }
         }
