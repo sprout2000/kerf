@@ -27,24 +27,30 @@ struct ContentViewTests {
         await present(first)
         try await wait(for: "\(first)") { window.attachedSheet != nil }
         let others = [Presentation.error, .exportResult].filter { $0 != first }
+        let open = window.attachedSheet
         for other in others { await present(other) }
+        // The window has to notice them before the first one is closed.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(window.attachedSheet === open)
         let error = try #require(model.errorMessage)
+        func text(of alert: Presentation) -> String { alert == .error ? error : source.lastPathComponent }
 
         if first == .exportOptions {
             model.isExportSheetPresented = false
         } else {
-            try close(window.attachedSheet, showing: first == .error ? error : source.lastPathComponent)
+            try close(window.attachedSheet, showing: text(of: first))
         }
         // Which of them comes first is up to the system.
-        var remaining = Set(others.map { $0 == .error ? error : source.lastPathComponent })
+        var remaining = Set(others.map(text))
         while !remaining.isEmpty {
             var shown: String?
             try await wait(for: "\(remaining)") {
                 shown = remaining.first { texts(in: window.attachedSheet).contains($0) }
                 return shown != nil
             }
-            try close(window.attachedSheet, showing: #require(shown))
-            remaining.remove(try #require(shown))
+            let text = try #require(shown)
+            try close(window.attachedSheet, showing: text)
+            remaining.remove(text)
         }
         try await wait(for: "the end") { window.attachedSheet == nil }
         #expect(model.errorMessage == nil)
