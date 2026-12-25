@@ -1539,15 +1539,15 @@ final class EditorModelTests {
         let (window, _) = makeWindow(showing: PlayerView().environmentObject(model), width: 300, height: 200)
         window.orderFront(nil)
         defer { window.close() }
-        var scanCount = 0
+        // As if the disk had been disconnected before the scan was done.
         model.scanForKeyframes = { asset, track in
-            scanCount += 1
-            return try await KeyframeScanner.scan(asset: asset, track: track)
+            try await Array(KeyframeScanner.scan(asset: asset, track: track).prefix(1))
         }
         try #require(await model.load(video))
         try await waitForPlayer()
         try await waitForKeyframes()
-        let keyframes = model.keyframeTimes
+        #expect(model.keyframeTimes.count == 1)
+        model.scanForKeyframes = KeyframeScanner.scan
         model.seek(to: 1)
         model.splitSelectedSegment()
         model.isExportSheetPresented = true
@@ -1604,8 +1604,7 @@ final class EditorModelTests {
             #expect(model.chosenExportFolder == folderForExports)
         }
         try await waitForKeyframes()
-        #expect(model.keyframeTimes == keyframes)
-        #expect(scanCount == (isChanged ? 2 : 1))
+        #expect(model.keyframeTimes.count > 1)
         let time = isChanged ? 0 : 0.5
         try await waitForPlayer()
         try await wait(for: "the frame") { model.player.currentTime().seconds == time }
