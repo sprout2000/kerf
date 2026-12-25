@@ -59,6 +59,16 @@ func makeDisk(_ name: String, in folder: URL) throws -> URL {
 
 /// Creates small H.264 test videos on disk.
 enum TestVideo {
+    /// A screen recording where nothing changes for four seconds. Cuts there have the
+    /// same frame on both sides.
+    static func makeStill(framesBeforeCut: Int64 = 20, codec: AVVideoCodecType = .h264,
+                          keepsFrameOrder: Bool = true) async throws -> URL {
+        let next = (framesBeforeCut - 1) * 20 + 2400
+        let times = (0..<framesBeforeCut).map { $0 * 20 } + (0..<20).map { next + $0 * 20 }
+        return try await make(seconds: 5.3, frameTimes: times, keepsFrameOrder: keepsFrameOrder,
+                              codec: codec)
+    }
+
     /// Writes a 64×64 QuickTime movie, H.264 by default, with a keyframe at least every
     /// `keyframeInterval` frames and returns its URL in the temporary directory.
     /// `frameTimes` gives each frame its own start, in units of 1/600 s, instead of a fixed rate. Such

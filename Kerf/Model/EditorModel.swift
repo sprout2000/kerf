@@ -20,14 +20,16 @@ enum EditorError: LocalizedError {
 
 /// How an export ended, with the files it saved.
 enum ExportResult {
-    /// A later frame may appear too early in a merged file, at a time in seconds.
-    case finished([URL], earlyFrame: Double? = nil)
+    case finished([URL])
+    /// A later frame may appear too early in the merged file, at a time in seconds.
+    case finishedWithEarlyFrame(URL, at: Double)
     /// Cancelled after saving some of the segments.
     case cancelled([URL], segmentCount: Int)
 
     var files: [URL] {
         switch self {
-        case .finished(let files, _), .cancelled(let files, _): files
+        case .finished(let files), .cancelled(let files, _): files
+        case .finishedWithEarlyFrame(let file, _): [file]
         }
     }
 
@@ -35,13 +37,13 @@ enum ExportResult {
         switch self {
         case .cancelled(let files, let segmentCount):
             return String(localized: "Segments exported before you cancelled: \(files.count) of \(segmentCount)")
-        case .finished(let files, let earlyFrame?):
-            let (name, time) = (files[0].lastPathComponent, TimeFormat.string(earlyFrame))
+        case .finishedWithEarlyFrame(let file, let seconds):
+            let (name, time) = (file.lastPathComponent, TimeFormat.string(seconds))
             return String(localized: "“\(name)” was saved, but a later picture may appear too early around \(time). If it does, export it again with “Separate file for each segment”.",
                           comment: "After merging segments: a file name and a time such as 00:01:02.345.")
-        case .finished(let files, nil) where files.count == 1:
+        case .finished(let files) where files.count == 1:
             return files[0].lastPathComponent
-        case .finished(let files, nil):
+        case .finished(let files):
             return String(localized: "\(files.count) files were created.")
         }
     }
@@ -182,9 +184,9 @@ final class EditorModel: ObservableObject {
         = Exporter.uniqueURL(in:baseName:suffix:ext:)
     /// Tests replace these for the same reason.
     var makeWorkFolder: (URL) throws -> URL = WorkFolders().make(for:)
+    var writeSnapshot: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
     /// Tests replace it to get a merged file with a frame that appears too early.
     var cutPlacements = Exporter.CutPlacement.all
-    var writeSnapshot: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
 
     // MARK: UI state
     @Published var isExportSheetPresented = false
@@ -1170,7 +1172,7 @@ final class EditorModel: ObservableObject {
                 isCancellingExport = false
             }
             var outputs: [URL] = []
-            var earlyFrame: Double?
+            var earlyFrame: CMTime?
             var failures = ExportFailures()
             var isCancelled = false
             do {
@@ -1209,7 +1211,7 @@ final class EditorModel: ObservableObject {
                         }
                     }
                     outputs.append(saved.url)
-                    earlyFrame = saved.earlyFrame?.seconds
+                    earlyFrame = saved.earlyFrame
                     settledSegments += selected
                 }
             } catch where error is CancellationError || Task.isCancelled {
@@ -1223,7 +1225,11 @@ final class EditorModel: ObservableObject {
                 reportError(failures.message(exported: outputs.count, of: ranges.count, isCancelled: isCancelled),
                             savedFiles: outputs)
             } else if !isCancelled {
-                exportResult = .finished(outputs, earlyFrame: earlyFrame)
+                exportResult = if let earlyFrame {
+                    .finishedWithEarlyFrame(outputs[0], at: earlyFrame.seconds)
+                } else {
+                    .finished(outputs)
+                }
             } else if !outputs.isEmpty {
                 exportResult = .cancelled(outputs, segmentCount: ranges.count)
             }

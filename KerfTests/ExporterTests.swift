@@ -132,20 +132,13 @@ final class ExporterExportTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), 1.0, tolerance: 0.1))
     }
 
-    /// A screen recording where nothing changes for four seconds. The cut leaves out one of them, so
-    /// the same frame is on both sides of it.
-    private func makeStillVideo(framesBeforeCut: Int64 = 20, codec: AVVideoCodecType = .h264,
-                                keepsFrameOrder: Bool = true) async throws -> URL {
-        let next = (framesBeforeCut - 1) * 20 + 2400
-        let times = (0..<framesBeforeCut).map { $0 * 20 } + (0..<20).map { next + $0 * 20 }
-        return try await TestVideo.make(seconds: 5.3, frameTimes: times, keepsFrameOrder: keepsFrameOrder,
-                                        codec: codec)
-    }
+    /// In the still part of `TestVideo.makeStill`.
+    private let cutsWithinAFrame = [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)]
 
     /// Without the frame, the picture would be black until the next one.
     @Test(arguments: [AVFileType.mov, .mp4])
     func aCutWithinAFrameLeavesNoGap(fileType: AVFileType) async throws {
-        let still = try await makeStillVideo()
+        let still = try await TestVideo.makeStill()
         defer { try? FileManager.default.removeItem(at: still) }
         let output = folder.appendingPathComponent("still.\(fileType == .mov ? "mov" : "mp4")")
         try await Exporter.exportMerged(asset: AVURLAsset(url: still), ranges: [range(0, 2), range(3, 5.3)],
@@ -161,12 +154,12 @@ final class ExporterExportTests {
     /// appear before its time. The place of a frame among the reordered ones decides what it builds on.
     @Test(arguments: 17...20)
     func severalCutsWithinAFrameDoNotShowALaterOne(framesBeforeCuts: Int64) async throws {
-        let still = try await makeStillVideo(framesBeforeCut: framesBeforeCuts, codec: .hevc,
+        let still = try await TestVideo.makeStill(framesBeforeCut: framesBeforeCuts, codec: .hevc,
                                              keepsFrameOrder: false)
         defer { try? FileManager.default.removeItem(at: still) }
         let output = folder.appendingPathComponent("several.mov")
         try await Exporter.exportMerged(asset: AVURLAsset(url: still),
-                                        ranges: [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)],
+                                        ranges: cutsWithinAFrame,
                                         to: output, fileType: .mov) { _ in }
         for (time, original) in [(0.31, 0.31), (1, 1), (1.6, 1.9), (2.5, 2.9), (4, 4.4), (4.61, 5.01)] {
             try await expectSameFrame(in: output, at: time, as: still, at: original)
@@ -178,14 +171,14 @@ final class ExporterExportTests {
     @Test func aLaterFrameShownTooEarlyIsNoticed() async throws {
         var noticed: [Exporter.CutPlacement: Int] = [:]
         for framesBeforeCuts in Int64(17)...20 {
-            let still = try await makeStillVideo(framesBeforeCut: framesBeforeCuts, codec: .hevc,
+            let still = try await TestVideo.makeStill(framesBeforeCut: framesBeforeCuts, codec: .hevc,
                                                  keepsFrameOrder: false)
             defer { try? FileManager.default.removeItem(at: still) }
             let asset = AVURLAsset(url: still)
             for placement in [Exporter.CutPlacement.unchanged, .frameEnd] {
                 let output = folder.appendingPathComponent("\(framesBeforeCuts) \(placement).mov")
                 let composition = try await Exporter.makeComposition(
-                    asset: asset, ranges: [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)], placement: placement)
+                    asset: asset, ranges: cutsWithinAFrame, placement: placement)
                 _ = try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov,
                                               progress: { _ in })
                 if try await Exporter.earlyFrame(in: AVURLAsset(url: output), composition: composition,
@@ -204,13 +197,13 @@ final class ExporterExportTests {
     @Test func onlyAnExportWithAnEarlyFrameIsMadeAgain() async throws {
         var early = 0
         for framesBeforeCuts in Int64(17)...20 {
-            let still = try await makeStillVideo(framesBeforeCut: framesBeforeCuts, codec: .hevc,
+            let still = try await TestVideo.makeStill(framesBeforeCut: framesBeforeCuts, codec: .hevc,
                                                  keepsFrameOrder: false)
             defer { try? FileManager.default.removeItem(at: still) }
             func export(_ placements: [Exporter.CutPlacement]) async throws -> (Exporter.MergedExport, count: Int) {
                 let count = OSAllocatedUnfairLock(initialState: 0)
                 let merged = try await Exporter.exportMerged(
-                    asset: AVURLAsset(url: still), ranges: [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)],
+                    asset: AVURLAsset(url: still), ranges: cutsWithinAFrame,
                     to: folder.appendingPathComponent("\(framesBeforeCuts) \(placements.count).mov"),
                     fileType: .mov, placements: placements,
                     makeWorkFolder: { url in
@@ -305,7 +298,7 @@ final class ExporterExportTests {
 
     /// Exports both ranges from the same asset, which leaves the gap.
     @Test func aGapThatShouldNotBeThereIsNoticed() async throws {
-        let still = try await makeStillVideo()
+        let still = try await TestVideo.makeStill()
         defer { try? FileManager.default.removeItem(at: still) }
         let asset = AVURLAsset(url: still)
         let track = try await asset.loadTracks(withMediaType: .video)[0]
