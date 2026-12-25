@@ -233,13 +233,13 @@ Edits can't be undone and aren't saved, so Kerf asks before they are lost.
 | --- | --- |
 | The video's disk is disconnected | A message says so. The segments and playhead are kept |
 | The disk is connected again and the same video is opened | Editing continues where it stopped. If the file has changed, it's treated as another video |
-| A disk is renamed | Editing and exporting continue with the new location |
+| A disk is renamed | Editing and exporting continue with the new location, even if an export is running |
 | A disk doesn't respond | The app stays usable. Kerf stops waiting for a cancelled export after 5 seconds |
 | The destination folder is missing | A message says so before anything is exported |
 
 ### Known limitations
 
-- Renaming the disk during an export or a keyframe scan can make it fail.
+- Renaming the disk during a keyframe scan can make it fail.
 - If a chosen folder is on a separate disk that is disconnected, connected again, and then renamed, the folder has to be chosen again.
 
 ## 9. Code structure
@@ -255,6 +255,7 @@ Edits can't be undone and aren't saved, so Kerf asks before they are lost.
 | `Kerf/Services/FrameStepper.swift` | Exact frame times |
 | `Kerf/Services/KeyboardLayout.swift` | Makes shortcuts work with different keyboard layouts |
 | `Kerf/Services/WorkFolders.swift` | Temporary folders for exports |
+| `Kerf/Services/FollowedItem.swift` | Finds files and folders again after their disk was renamed |
 | `Kerf/Services/BlockingIO.swift` | Keeps the app responsive when a disk isn't |
 | `Kerf/Views/` | User interface |
 | `Kerf/Localizable.xcstrings` | Texts in seven languages |
