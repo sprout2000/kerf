@@ -138,6 +138,27 @@ struct CutTimelineTests {
         }
     }
 
+    @MainActor @Test func theDamagedPartIsHatched() async throws {
+        let video = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: video) }
+        try await TestVideo.damage(video, 0.5..<1)
+        let model = EditorModel()
+        try #require(await model.load(video))
+        try await wait(for: "keyframe scan") { !model.isScanningKeyframes }
+        try #require(model.damagedRanges.count == 1)
+
+        let image = try render(model)
+        func colors(_ range: ClosedRange<Int>) throws -> Set<NSColor> {
+            Set(try range.map { try #require(image.colorAt(x: $0, y: 25)) })
+        }
+        // It goes from 205 to 400.
+        #expect(try colors(30...200).count == 1)
+        for x in stride(from: 210, to: 390, by: 10) {
+            #expect(try colors(x...x + 10).count > 1, "No line at \(x)")
+        }
+        #expect(try colors(405...760).count == 1)
+    }
+
     private func clicked(_ x: CGFloat, _ spans: [(id: String, startX: CGFloat, endX: CGFloat)],
                          y: CGFloat = 40, selected: String? = nil, onHandle: Bool = false) -> String? {
         CutTimeline.clickedSegment(at: CGPoint(x: x, y: y), in: spans, selected: selected, onHandle: onHandle)

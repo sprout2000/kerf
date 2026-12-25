@@ -17,10 +17,32 @@ final class KeyframeScannerTests {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    private func scan(_ url: URL? = nil) async throws -> [Double] {
-        let asset = AVURLAsset(url: url ?? source)
+    private func result(_ url: URL) async throws -> KeyframeScanner.Result {
+        let asset = AVURLAsset(url: url)
         let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
-        return try await KeyframeScanner.scan(asset: asset, track: track).map(\.seconds)
+        return try await KeyframeScanner.scan(asset: asset, track: track)
+    }
+
+    private func scan(_ url: URL? = nil) async throws -> [Double] {
+        try await result(url ?? source).keyframes.map(\.seconds)
+    }
+
+    private func makeVideo(codec: AVVideoCodecType) async throws -> URL {
+        guard codec != .h264 else { return try copyOfSource() }
+        let video = folder.appendingPathComponent("hevc.mov")
+        let session = try #require(AVAssetExportSession(asset: AVURLAsset(url: source),
+                                                        presetName: AVAssetExportPresetHEVCHighestQuality))
+        session.outputURL = video
+        session.outputFileType = .mov
+        await session.export()
+        try #require(session.status == .completed)
+        return video
+    }
+
+    private func copyOfSource() throws -> URL {
+        let video = folder.appendingPathComponent("copy.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        return video
     }
 
     private func expect(_ keyframes: [Double], toMatch expected: [Double]) {
@@ -87,7 +109,7 @@ final class KeyframeScannerTests {
             !incomplete.missing.contains { $0.start.seconds - 0.001 < time && time < $0.end.seconds - 0.001 }
         }
         #expect(left.count > 0 && left.count < all.count)
-        expect(incomplete.keyframes.map(\.seconds), toMatch: left)
+        expect(incomplete.found.keyframes.map(\.seconds), toMatch: left)
     }
 
     private func expectExportToFail(of video: URL, in timeRange: CMTimeRange) async {
@@ -135,7 +157,7 @@ final class KeyframeScannerTests {
         } else {
             // Other tracks can end before the picture does.
             let readable = keyframes.filter { $0 < start.seconds - 0.001 }
-            expect(Array(incomplete.keyframes.map(\.seconds).prefix(readable.count)), toMatch: readable)
+            expect(Array(incomplete.found.keyframes.map(\.seconds).prefix(readable.count)), toMatch: readable)
         }
         #expect(start.seconds > 0.2 && start.seconds < 3.9)
         #expect(isApproximately(try #require(missing.last).end.seconds, 4, tolerance: 0.1))
@@ -231,6 +253,7 @@ final class KeyframeScannerTests {
         let all = try await scan()
         let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
         #expect(try await scan(stream).count == all.count)
+        #expect(try await result(stream).damaged.isEmpty)
         #expect(try await AVURLAsset(url: stream).loadTracks(withMediaType: .audio).count == 1)
     }
 
@@ -251,23 +274,13 @@ final class KeyframeScannerTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), left, tolerance: 0.05))
     }
 
-    /// As after a download with a gap in it. Only decoding would show this, so the damage is copied, but
-    /// it may not spread to the rest.
+    /// The damage is copied, but may not spread to the rest.
     @Test func damageInTheMiddleDoesNotAffectOtherFrames() async throws {
         func frames(of url: URL) async throws -> [Data] {
             try await TestVideo.samples(of: url, .video).map { try #require($0.dataBuffer).dataBytes() }
         }
-        let track = try #require(try await AVURLAsset(url: source).loadTracks(withMediaType: .video).first)
-        func offset(at seconds: Double) throws -> Int {
-            let time = CMTime(seconds: seconds, preferredTimescale: 600)
-            let frame = try #require(track.makeSampleCursor(presentationTimeStamp: time))
-            return Int(frame.currentSampleStorageRange.offset)
-        }
-        let gap = try offset(at: 0.5)..<offset(at: 1)
-        var data = try Data(contentsOf: source)
-        data.replaceSubrange(gap, with: Data(count: gap.count))
-        let damaged = folder.appendingPathComponent("damaged.mov")
-        try data.write(to: damaged)
+        let damaged = try copyOfSource()
+        try await TestVideo.damage(damaged, 0.5..<1)
         let intact = try await frames(of: source), all = try await frames(of: damaged)
         try #require(zip(intact, all).filter { $0 != $1 }.count == 15)
 
@@ -280,6 +293,69 @@ final class KeyframeScannerTests {
         try await Exporter.export(asset: AVURLAsset(url: damaged), timeRange: range(1, 2),
                                   to: rest, fileType: .mov) { _ in }
         #expect(try await frames(of: rest) == Array(intact.suffix(30)))
+    }
+
+    /// Either a gap or other data. The frames up to the next keyframe build on the damaged ones.
+    @Test(arguments: [(0.5..<1, 0), (0.5..<1, 0xA5), (0.7..<0.8, 0), (0.7..<0.8, 0xA5)] as [(Range<Double>, UInt8)],
+          [AVVideoCodecType.h264, .hevc])
+    func damagedPartsAreFound(_ damage: (times: Range<Double>, byte: UInt8), codec: AVVideoCodecType) async throws {
+        let video = try await makeVideo(codec: codec)
+        #expect(try await result(video).damaged.isEmpty)
+        try await TestVideo.damage(video, damage.times, with: damage.byte)
+        let result = try await result(video)
+        let next = try #require(try await scan(video).first { $0 >= damage.times.upperBound - 0.001 })
+        #expect(result.damaged.count == 1)
+        let damaged = try #require(result.damaged.first)
+        // HEVC frames shown a little earlier can build on the damaged ones too.
+        let tolerance = codec == .hevc ? 0.15 : 0.01
+        #expect(isApproximately(damaged.start.seconds, damage.times.lowerBound, tolerance: tolerance))
+        #expect(isApproximately(damaged.end.seconds, next))
+    }
+
+    @Test func damageGoesOnToTheEndWithoutAnotherKeyframe() async throws {
+        let video = try copyOfSource()
+        try await TestVideo.damage(video, 1.7..<1.8)
+        let damaged = try #require(try await result(video).damaged.first)
+        #expect(isApproximately(damaged.start.seconds, 1.7))
+        #expect(isApproximately(damaged.end.seconds, 2))
+    }
+
+    /// Frames that are stored in another order than they're shown in.
+    @Test func damageIsFoundInReorderedFrames() async throws {
+        let video = try await TestVideo.make(seconds: 2, frameTimes: (0..<60).map { $0 * 20 })
+        defer { try? FileManager.default.removeItem(at: video) }
+        #expect(try await result(video).damaged.isEmpty)
+        let keyframes = try await scan(video)
+        try #require(keyframes.count > 2)
+        try await TestVideo.damage(video, keyframes[1]..<keyframes[2])
+        let damaged = try await result(video).damaged
+        #expect(damaged.count == 1)
+        #expect(isApproximately(try #require(damaged.first).start.seconds, keyframes[1], tolerance: 0.1))
+        #expect(isApproximately(try #require(damaged.first).end.seconds, keyframes[2], tolerance: 0.1))
+    }
+
+    @Test func damageIsShownWhereTheEditsShowIt() async throws {
+        let video = try copyOfSource()
+        try await TestVideo.damage(video, 1..<1.5)
+        let cut = folder.appendingPathComponent("cut.mov")
+        try await Exporter.export(asset: AVURLAsset(url: video), timeRange: range(0.7, 1.9),
+                                  to: cut, fileType: .mov) { _ in }
+        let damaged = try #require(try await result(cut).damaged.first)
+        #expect(isApproximately(damaged.start.seconds, 0.3))
+        #expect(isApproximately(damaged.end.seconds, 0.8))
+    }
+
+    @Test func damageIsAlsoFoundInAnIncompleteVideo() async throws {
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), in: folder)
+        try await TestVideo.damage(video, 0.2..<0.3)
+        try TestVideo.keepFrames(0.7, of: video)
+        do {
+            _ = try await result(video)
+            Issue.record("Scanned without the last frames")
+        } catch let error as KeyframeScanner.IncompleteVideo {
+            #expect(!error.missing.isEmpty)
+            #expect(isApproximately(try #require(error.found.damaged.first).start.seconds, 0.2))
+        }
     }
 
     /// Edits can show the end of the video first. Having read the last frame doesn't mean then that
@@ -332,7 +408,7 @@ final class KeyframeScannerTests {
         try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 / 2 }
 
         let incomplete = try await incompleteVideo(video)
-        expect(incomplete.keyframes.map(\.seconds), toMatch: keyframes)
+        expect(incomplete.found.keyframes.map(\.seconds), toMatch: keyframes)
         #expect(incomplete.missing.count == 1, "\(incomplete.missing)")
         let part = try #require(incomplete.missing.first)
         #expect(part.start.seconds > 0.5 && part.end.seconds < 7.5, "\(part)")
@@ -367,7 +443,7 @@ final class KeyframeScannerTests {
         let keyframes = try await scan(video)
         try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
         let incomplete = try await incompleteVideo(video)
-        #expect(incomplete.keyframes.map(\.seconds) == keyframes)
+        #expect(incomplete.found.keyframes.map(\.seconds) == keyframes)
         #expect(!incomplete.missing.isEmpty)
     }
 

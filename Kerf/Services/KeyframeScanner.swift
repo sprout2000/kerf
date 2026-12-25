@@ -9,17 +9,24 @@ import AVFoundation
 /// Times are on the asset's timeline, with edit lists applied, and are kept as `CMTime`:
 /// rounding one to just before its keyframe would pull the previous GOP into an export.
 enum KeyframeScanner {
+    struct Result {
+        var keyframes: [CMTime]
+        /// The parts that are in the file, but need frames that are clearly damaged, in order, on the
+        /// asset's timeline. They can be exported, but can't be played properly.
+        var damaged: [CMTimeRange] = []
+    }
+
     /// The file ends before some of its frames or sound.
     struct IncompleteVideo: Error {
         /// The parts that can't be exported, as frames, sound or other data are missing, in order, on
         /// the asset's timeline.
         let missing: [CMTimeRange]
-        /// The keyframes that are there, as `scan` returns them.
-        let keyframes: [CMTime]
+        /// What was found in the rest, as `scan` returns it.
+        let found: Result
     }
 
     /// Runs off the main actor. Cancelling it doesn't wait for a volume that doesn't respond.
-    static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> [CMTime] {
+    static func scan(asset: AVAsset, track: AVAssetTrack) async throws -> Result {
         let edits = try await edits(of: track)
         // These are exported too, and may be incomplete even if all frames are there.
         async let missingInOthers = missingParts(of: asset, except: track)
@@ -30,9 +37,9 @@ enum KeyframeScanner {
         // everything can still be exported that way.
         let optional = others.isEmpty ? [] : ((try? await timecodeAndChapters(of: asset)) ?? []).map(\.trackID)
         guard !found.missing.isEmpty || others.contains(where: { !optional.contains($0.track) }) else {
-            return found.keyframes
+            return found.result
         }
-        throw IncompleteVideo(missing: merged(found.missing + others.flatMap(\.parts)), keyframes: found.keyframes)
+        throw IncompleteVideo(missing: merged(found.missing + others.flatMap(\.parts)), found: found.result)
     }
 
     /// Timecode tracks, and those with chapters. Other text tracks, such as subtitles, aren't left out of MP4 files.
@@ -81,9 +88,9 @@ enum KeyframeScanner {
         return missing
     }
 
-    /// The keyframes that are there, and the parts that need missing frames.
+    /// What was found in the frames that are there, and the parts that need missing ones.
     private static func scan(asset: AVAsset, track: AVAssetTrack, edits: [CMTimeMapping])
-        async throws -> (keyframes: [CMTime], missing: [CMTimeRange]) {
+        async throws -> (result: Result, missing: [CMTimeRange]) {
         try await BlockingIO.run { isCancelled in
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
@@ -95,6 +102,7 @@ enum KeyframeScanner {
             }
 
             var times: [CMTime] = []
+            var damage = Damage()
             var hasKeyframes = false
             // The reader often stops at missing frames without an error, but only marks the real end with
             // `permanentEmptyMedia`, and never in some formats, such as AVI. With several edits, the times
@@ -114,6 +122,7 @@ enum KeyframeScanner {
                 let attachments = sample.sampleAttachments.first
                 let isSync = !(attachments?[.notSync] as? Bool ?? false)
                 if isSync { hasKeyframes = true }
+                damage.add(sample, isSync: isSync)
                 // Only decoded to reach later frames; an edit list hides it.
                 let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
                 if isSync, !isHidden {
@@ -126,12 +135,36 @@ enum KeyframeScanner {
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, isCancelled: isCancelled)
                 if !missing.isEmpty {
                     // Not those read above: there can be more after the missing frames.
-                    return (keyframes.flatMap { shown($0, edits: edits) }.sorted(), shown(missing, edits: edits))
+                    return (Result(keyframes: keyframes.flatMap { shown($0, edits: edits) }.sorted(),
+                                   damaged: shown(damage.parts, edits: edits)),
+                            shown(missing, edits: edits))
                 }
                 if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
             }
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
-            return (times.sorted(), [])
+            return (Result(keyframes: times.sorted(), damaged: shown(damage.parts, edits: edits)), [])
+        }
+    }
+
+    /// Collects the parts of a track that need damaged frames, from its frames in decoding order.
+    private struct Damage {
+        private(set) var parts: [CMTimeRange] = []
+        /// A frame since the last keyframe is damaged. The later ones build on it.
+        private var isOngoing = false
+        /// The start of the keyframe that ended the damage. Frames shown before it can still build on
+        /// the damaged ones.
+        private var end: CMTime?
+
+        mutating func add(_ sample: CMSampleBuffer, isSync: Bool) {
+            let start = sample.presentationTimeStamp
+            if FrameChecker.isDamaged(sample) {
+                isOngoing = true
+            } else if isSync {
+                end = isOngoing ? start : nil
+                isOngoing = false
+            }
+            guard isOngoing || end.map({ start < $0 }) == true else { return }
+            KeyframeScanner.add(CMTimeRange(start: start, duration: sample.duration), to: &parts)
         }
     }
 
