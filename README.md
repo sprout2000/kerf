@@ -82,8 +82,7 @@ DEVELOPMENT_TEAM = YOUR_TEAM_ID
 CODE_SIGN_IDENTITY = Apple Development
 ```
 
-If you distribute your own version of Kerf, also give it your own identifier
-there:
+To distribute your own version of Kerf, also set its identifier in that file:
 
 ```
 KERF_BUNDLE_IDENTIFIER = com.example.Kerf
