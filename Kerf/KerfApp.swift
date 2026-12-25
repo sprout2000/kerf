@@ -101,7 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if model.isExporting {
+        // A cancelled export that is still cleaning up can't be continued.
+        if model.isExporting, !model.isCancellingExport {
             guard confirmQuitWhileExporting() else { return .terminateCancel }
         } else if model.hasSegmentsToLose {
             guard confirmQuitLosingSegments() else {
@@ -184,7 +185,8 @@ final class MenuState: ObservableObject {
         @MainActor
         init(_ model: EditorModel) {
             canOpen = model.canOpen
-            canEdit = model.canEdit
+            // Like the keys, not behind a message: it may name segments by their numbers.
+            canEdit = model.canEdit && model.errorMessage == nil && model.exportResult == nil
             canExport = model.canExport
             canSaveSnapshot = model.canSaveSnapshot
             isSelectedSegmentEnabled = model.selectedSegment?.isEnabled ?? false

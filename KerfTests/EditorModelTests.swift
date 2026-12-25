@@ -524,6 +524,21 @@ final class EditorModelTests {
         #expect(updates == 1)
     }
 
+    /// Keys don't either. The message may name segments by their numbers.
+    @Test func theMenusDoNotEditBehindAMessage() async throws {
+        let menus = MenuState(model: model)
+        model.exportResult = .finished([source])
+        try await wait(for: "disabled menus") { !menus.values.canEdit }
+        model.exportResult = nil
+        try await wait(for: "enabled menus") { menus.values.canEdit }
+
+        #expect(await !model.load(URL(fileURLWithPath: "/missing.mov")))
+        try #require(model.errorMessage != nil)
+        try await wait(for: "disabled menus") { !menus.values.canEdit }
+        model.dismissError()
+        try await wait(for: "enabled menus") { menus.values.canEdit }
+    }
+
     @Test func spacePressesOnlyAFocusedControl() {
         func isFocused(_ responder: NSResponder, keyboardNavigation: Bool = true) -> Bool {
             AppDelegate.isControlFocused(responder, keyboardNavigation: keyboardNavigation)
@@ -2748,6 +2763,33 @@ final class EditorModelTests {
         // Now they are all exported.
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
         #expect(asked == 2)
+    }
+
+    /// It can't be continued anymore. The segments are still lost.
+    @Test func quittingDoesNotAskAboutACancelledExport() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let delegate = AppDelegate()
+        let model = delegate.model
+        delegate.confirmQuitWhileExporting = { Issue.record("Asked about the export"); return false }
+        var asked = 0
+        var answer = false
+        delegate.confirmQuitLosingSegments = { asked += 1; return answer }
+        var hasQuit = false
+        delegate.quit = { hasQuit = true }
+        await model.load(source)
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        startExport(of: model, to: folder)
+        model.cancelExport()
+        try #require(model.isExporting && model.isCancellingExport)
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateCancel)
+        #expect(asked == 1)
+        answer = true
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateLater)
+        #expect(asked == 2)
+        try await wait(for: "quit") { hasQuit }
+        #expect(!model.isExporting)
     }
 
     /// Also with the Close command, which is `performClose`.
