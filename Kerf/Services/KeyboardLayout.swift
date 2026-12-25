@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 enum KeyboardLayout {
-    private static let us = layout(named: "US")
+    static let us = layout(named: "US")
 
     /// The layout macOS uses for shortcuts while a non-Latin one, such as Russian or Japanese kana,
     /// is selected. If the selected layout is Latin, it's that one.
@@ -12,25 +12,26 @@ enum KeyboardLayout {
 
     /// The characters to compare with a shortcut. Non-Latin layouts may not have the letters and
     /// brackets used there, so for those it's what the key types in a Latin one.
-    static func shortcutCharacters(for event: NSEvent, latin: TISInputSource? = latin) -> String? {
+    static func shortcutCharacters(for event: NSEvent, latin: @autoclosure () -> TISInputSource? = latin) -> String? {
         guard let typed = event.charactersIgnoringModifiers else { return nil }
         // Arrows and the like are the same in every layout.
         if isLetterOrBracket(typed) || event.specialKey != nil { return typed }
+        let latin = latin()
         let shift = event.modifierFlags.intersection(.shift)
         // Only letters and brackets. Others, such as the plus sign on the German key beside Ü,
         // would come as a surprise.
         if let character = characters(in: latin, keyCode: event.keyCode, modifiers: shift),
            isLetterOrBracket(character) { return character }
         // If the Latin layout types the same, it's the selected one, and the key means what it says.
+        // Caps Lock is tried either way, as the event may or may not reflect it.
         let isLatin = [shift, shift.union(.capsLock)].contains {
-            typed == characters(in: latin, keyCode: event.keyCode, modifiers: $0, deadKeysTypeNothing: true) ?? ""
+            typed == characters(in: latin, keyCode: event.keyCode, modifiers: $0, deadKeysTypeNothing: true)
         }
         if isLatin { return typed }
         // Many Latin layouts, such as the German one, have no keys for brackets alone.
-        guard let bracket = characters(in: us, keyCode: event.keyCode, modifiers: shift),
-              ["[", "]"].contains(bracket)
-        else { return typed }
-        return bracket
+        if let bracket = characters(in: us, keyCode: event.keyCode, modifiers: shift),
+           ["[", "]"].contains(bracket) { return bracket }
+        return typed
     }
 
     private static func isLetterOrBracket(_ characters: String) -> Bool {
@@ -44,7 +45,8 @@ enum KeyboardLayout {
     }
 
     /// What a key types in a layout on this Mac's kind of keyboard, with Shift and Caps Lock as in
-    /// `modifiers`. Dead keys, such as the French one for accents, type the accent or nothing.
+    /// `modifiers`. Dead keys, such as the French one for accents, type the accent, or nothing if
+    /// `deadKeysTypeNothing`.
     static func characters(in layout: TISInputSource?, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [],
                            deadKeysTypeNothing: Bool = false) -> String? {
         guard let layout, let property = TISGetInputSourceProperty(layout, kTISPropertyUnicodeKeyLayoutData)
@@ -61,7 +63,7 @@ enum KeyboardLayout {
                                         deadKeysTypeNothing ? 0 : OptionBits(kUCKeyTranslateNoDeadKeysMask),
                                         &deadKeys,
                                         characters.count, &length, &characters)
-            guard status == noErr, length > 0 else { return nil }
+            guard status == noErr else { return nil }
             return String(utf16CodeUnits: characters, count: length)
         }
     }

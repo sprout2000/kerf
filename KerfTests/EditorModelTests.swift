@@ -2280,15 +2280,14 @@ final class EditorModelTests {
     @Test(arguments: [("х", "ъ"), ("「", "」")])
     func bracketsWorkInNonLatinLayouts(left: String, right: String) throws {
         // The Latin layout of this Mac may have no keys for brackets alone.
-        let us = KeyboardLayout.layout(named: "US")
         model.seek(to: 1)
-        #expect(model.handleKey(try #require(keyEvent(right, keyCode: try keyCode(for: "]", in: us)))))
+        #expect(model.handleKey(try #require(keyEvent(right, keyCode: try keyCode(for: "]", in: KeyboardLayout.us)))))
         #expect(model.currentTime == model.duration)
-        #expect(model.handleKey(try #require(keyEvent(left, keyCode: try keyCode(for: "[", in: us)))))
+        #expect(model.handleKey(try #require(keyEvent(left, keyCode: try keyCode(for: "[", in: KeyboardLayout.us)))))
         #expect(model.currentTime == 0)
     }
 
-    /// The key for "+" on a German keyboard would add a segment. Here it's the one for "]".
+    /// The key for "+" on a German keyboard would add a segment. In the US layout, it's one for a bracket.
     @Test func onlyLettersAndBracketsAreLookedUpInTheLatinLayout() throws {
         let german = try #require(KeyboardLayout.layout(named: "German"))
         let plus = try #require(keyEvent("ъ", keyCode: try keyCode(for: "+", in: german)))
@@ -2304,11 +2303,10 @@ final class EditorModelTests {
     @Test(arguments: [("Bulgarian", "US"), ("Sinhala", "US"), ("3SetHangul", "US"), ("GreekPolytonic", "US"),
                       ("Russian", "US"), ("Russian", "German"), ("GreekPolytonic", "German"), ("Bulgarian", "French")])
     func bracketsAreFoundInAnyPairOfLayouts(selected: String, latin: String) throws {
-        let us = KeyboardLayout.layout(named: "US")
         let selectedLayout = try #require(KeyboardLayout.layout(named: selected))
         let latinLayout = try #require(KeyboardLayout.layout(named: latin))
         for bracket in ["[", "]"] {
-            let event = try #require(try keyEvent(in: selectedLayout, keyCode: keyCode(for: bracket, in: us)))
+            let event = try #require(try keyEvent(in: selectedLayout, keyCode: keyCode(for: bracket, in: KeyboardLayout.us)))
             #expect(KeyboardLayout.shortcutCharacters(for: event, latin: latinLayout) == bracket)
         }
     }
