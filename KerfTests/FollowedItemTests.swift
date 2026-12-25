@@ -4,7 +4,8 @@ import Testing
 
 struct FollowedItemTests {
     /// Another disk could be at the old place by then.
-    @Test(arguments: ["", "exports"])
+    /// The last name starts with a character that is combined with the slash before it.
+    @Test(arguments: ["", "exports", "\u{301}exports"])
     func aDisconnectedDiskStaysWhereItWasLast(folder: String) async throws {
         let disk = try await BlockingIO.runToEnd { try RenamableDisk() }
         defer { disk.remove() }
@@ -20,6 +21,20 @@ struct FollowedItemTests {
         // Not with force: following it must not keep the disk from being ejected.
         try await BlockingIO.runToEnd { try hdiutil("detach", disk.new.path) }
         #expect(item.url.path == new.path)
+    }
+
+    /// The folder itself stays where it is.
+    @Test func aLinkToTheStartupDiskIsFollowedAfterItsDiskIsRenamed() async throws {
+        let target = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: target) }
+        let disk = try await BlockingIO.runToEnd { try RenamableDisk() }
+        defer { disk.remove() }
+        let link = disk.old.appendingPathComponent("exports")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let item = FollowedItem(link)
+        #expect(item.url == link)
+        try await BlockingIO.runToEnd { disk.rename() }
+        #expect(item.url.resolvingSymlinksInPath().path == target.resolvingSymlinksInPath().path)
     }
 
     @Test func aMovedFolderIsNotFollowed() throws {
