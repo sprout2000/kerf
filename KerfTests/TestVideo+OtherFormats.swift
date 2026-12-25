@@ -83,9 +83,11 @@ extension TestVideo {
         return packets
     }
 
-    /// Puts the H.264 frames of `video` and the AAC packets of `sound` into an MPEG transport stream, as
+    /// Puts the H.264 frames of `video` and two seconds of AAC silence into an MPEG transport stream, as
     /// TV recordings and camcorders do.
-    static func makeTransportStream(from video: URL, sound: URL, in folder: URL) async throws -> URL {
+    static func makeTransportStream(from video: URL, in folder: URL) async throws -> URL {
+        let sound = folder.appendingPathComponent("sound.m4a")
+        try writeSilence(seconds: 2, compressed: true, to: sound)
         var packets = try await streamPackets(of: sound)[...]
         let frames = try await samples(of: video, .video)
         let format = try #require(frames.first?.formatDescription)
