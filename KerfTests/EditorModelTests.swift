@@ -165,7 +165,7 @@ final class EditorModelTests {
     }
 
     /// The system's own message for these is only "Cannot Open".
-    @Test(arguments: ["mkv", "mp4"])
+    @Test(arguments: ["mkv", "mp4", "ts"])
     func filesInOtherFormatsNameTheSupportedOnes(pathExtension: String) async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -175,6 +175,31 @@ final class EditorModelTests {
         await model.load(file)
         #expect(model.errorMessage == EditorError.unsupported("other.\(pathExtension)").localizedDescription)
         #expect(model.url == source)
+    }
+
+    /// Such as after a failed recording or copy.
+    @Test(arguments: ["ts", "mov", "mp4"], [0, 1880, 6_000_000])
+    func filesWithoutContentSaySo(pathExtension: String, size: Int) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("blank.\(pathExtension)")
+        try Data(count: size).write(to: file)
+
+        #expect(await !model.load(file))
+        #expect(model.errorMessage == EditorError.noContent("blank.\(pathExtension)").localizedDescription)
+        #expect(model.loadingURL == nil)
+        #expect(model.url == source)
+    }
+
+    @Test(arguments: [100_000, 6_000_000])
+    func filesThatOnlyStartWithZerosHaveContent(zeros: Int) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("late.ts")
+        try (Data(count: zeros) + Data([7])).write(to: file)
+
+        #expect(await !model.load(file))
+        #expect(model.errorMessage == EditorError.unsupported("late.ts").localizedDescription)
     }
 
     @Test func missingFilesAreNotCalledUnsupported() async throws {
