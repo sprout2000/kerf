@@ -61,11 +61,13 @@ func makeDisk(_ name: String, in folder: URL) throws -> URL {
 enum TestVideo {
     /// Writes a 64×64 QuickTime movie, H.264 by default, with a keyframe at least every
     /// `keyframeInterval` frames and returns its URL in the temporary directory.
-    /// `frameTimes` gives each frame its own start, in units of 1/600 s, instead of a fixed rate.
+    /// `frameTimes` gives each frame its own start, in units of 1/600 s, instead of a fixed rate. Such
+    /// frames may be stored in another order unless `keepsFrameOrder`.
     static func make(seconds: Double = 2,
                      keyframeInterval: Int = 15,
                      frameDuration: CMTime = CMTime(value: 1, timescale: 30),
                      frameTimes: [Int64]? = nil,
+                     keepsFrameOrder: Bool = false,
                      withTimecode: Bool = false,
                      withChapters: Bool = false,
                      withSubtitles: Bool = false,
@@ -82,11 +84,11 @@ enum TestVideo {
             AVVideoCompressionPropertiesKey: [
                 AVVideoMaxKeyFrameIntervalKey: keyframeInterval,
                 AVVideoExpectedSourceFrameRateKey: Int((1 / frameDuration.seconds).rounded()),
-                AVVideoAllowFrameReorderingKey: frameTimes != nil,
+                AVVideoAllowFrameReorderingKey: frameTimes != nil && !keepsFrameOrder,
             ] as [String: Any],
         ]
         // ProRes has only keyframes and refuses these settings.
-        if codec != .h264 { settings[AVVideoCompressionPropertiesKey] = nil }
+        if ![.h264, .hevc].contains(codec) { settings[AVVideoCompressionPropertiesKey] = nil }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
         input.mediaTimeScale = frameTimes == nil ? frameDuration.timescale : 600

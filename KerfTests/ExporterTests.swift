@@ -132,6 +132,74 @@ final class ExporterExportTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), 1.0, tolerance: 0.1))
     }
 
+    /// A screen recording where nothing changes for four seconds. The cut leaves out one of them, so
+    /// the same frame is on both sides of it.
+    private func makeStillVideo() async throws -> URL {
+        let times = (0..<20).map { Int64($0) * 20 } + (0..<20).map { 2780 + Int64($0) * 20 }
+        return try await TestVideo.make(seconds: 5.3, frameTimes: times, keepsFrameOrder: true)
+    }
+
+    /// Without the frame, the picture would be black until the next one.
+    @Test(arguments: [AVFileType.mov, .mp4])
+    func aCutWithinAFrameLeavesNoGap(fileType: AVFileType) async throws {
+        let still = try await makeStillVideo()
+        defer { try? FileManager.default.removeItem(at: still) }
+        let output = folder.appendingPathComponent("still.\(fileType == .mov ? "mov" : "mp4")")
+        try await Exporter.exportMerged(asset: AVURLAsset(url: still), ranges: [range(0, 2), range(3, 5.3)],
+                                        to: output, fileType: fileType) { _ in }
+        let segments = try await AVURLAsset(url: output).loadTracks(withMediaType: .video)[0].load(.segments)
+        #expect(segments.filter(\.isEmpty).isEmpty)
+        for (time, original) in [(1.9, 1.9), (2.5, 3.5), (3.5, 4.5), (4, 5)] {
+            let shown = try await TestVideo.grayLevel(of: output, at: CMTime(seconds: time, preferredTimescale: 600))
+            let marked = try await TestVideo.grayLevel(of: still,
+                                                       at: CMTime(seconds: original, preferredTimescale: 600))
+            #expect(abs(shown - marked) <= 1, "\(time)")
+        }
+    }
+
+    /// The frames on both sides build on the same others, which are stored in another order.
+    @Test func cutsOfAFewReorderedFramesLeaveNoGaps() async throws {
+        let video = try await TestVideo.make(seconds: 2, keyframeInterval: 12,
+                                             frameTimes: (0..<60).map { Int64($0) * 20 }, codec: .hevc)
+        defer { try? FileManager.default.removeItem(at: video) }
+        func time(_ frame: Int, _ part: Double = 0) -> CMTime {
+            CMTime(seconds: (Double(frame) + part) / 30, preferredTimescale: 600)
+        }
+        for end in 13..<21 {
+            let start = end + 1 + end % 3
+            let output = folder.appendingPathComponent("reordered-\(end).mov")
+            let ranges = [CMTimeRange(start: time(2), end: time(end)),
+                          CMTimeRange(start: time(start), end: time(start + 15))]
+            try await Exporter.exportMerged(asset: AVURLAsset(url: video), ranges: ranges,
+                                            to: output, fileType: .mov) { _ in }
+            let track = try await AVURLAsset(url: output).loadTracks(withMediaType: .video)[0]
+            #expect(try await track.load(.segments).filter(\.isEmpty).isEmpty, "\(end)–\(start)")
+            for frame in 0..<3 {
+                let shown = try await TestVideo.grayLevel(of: output, at: time(end - 2 + frame, 0.5))
+                let marked = try await TestVideo.grayLevel(of: video, at: time(start + frame, 0.5))
+                #expect(abs(shown - marked) <= 1, "\(end)–\(start), frame \(frame)")
+            }
+        }
+    }
+
+    /// Exports both ranges from the same asset, which leaves the gap.
+    @Test func aGapThatShouldNotBeThereIsNoticed() async throws {
+        let still = try await makeStillVideo()
+        defer { try? FileManager.default.removeItem(at: still) }
+        let asset = AVURLAsset(url: still)
+        let track = try await asset.loadTracks(withMediaType: .video)[0]
+        let composition = AVMutableComposition()
+        let target = try #require(composition.addMutableTrack(withMediaType: .video,
+                                                              preferredTrackID: kCMPersistentTrackID_Invalid))
+        try target.insertTimeRange(range(0, 2), of: track, at: .zero)
+        try target.insertTimeRange(range(3, 5.3), of: track, at: CMTime(value: 2, timescale: 1))
+        let output = folder.appendingPathComponent("gap.mov")
+        try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
+        await #expect(throws: ExportError.self) {
+            try await Exporter.checkForGaps(in: output, composition: composition, source: asset)
+        }
+    }
+
     @Test func mergedExportKeepsEveryTrackAndTheMetadata() async throws {
         let rich = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: rich) }

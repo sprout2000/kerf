@@ -133,12 +133,21 @@ enum Exporter {
     ///
     /// Timecode is left out when the ranges have gaps or overlap. It's usually one sample for the
     /// whole video, so the export would just count on there and show wrong times after it.
+    ///
+    /// Ranges on both sides of a cut are read from two copies of the asset. If both need the same frames,
+    /// the export would otherwise write them only once, and show nothing after the cut until the next ones.
     static func makeComposition(asset: AVAsset, ranges: [CMTimeRange]) async throws -> AVMutableComposition {
         let composition = AVMutableComposition()
-        let dropsTimecode = hasGapsOrOverlaps(ranges)
-        let tracks = try await asset.load(.tracks).filter { !dropsTimecode || $0.mediaType != .timecode }
+        let hasCuts = hasGapsOrOverlaps(ranges)
+        let tracks = try await asset.load(.tracks).filter { !hasCuts || $0.mediaType != .timecode }
 
-        var pairs: [(source: AVAssetTrack, target: AVMutableCompositionTrack, range: CMTimeRange)] = []
+        // Without a cut, the same frames can go on.
+        let copy = hasCuts ? try await secondCopy(of: asset) : nil
+        // Tracks don't keep their asset alive.
+        defer { withExtendedLifetime(copy) {} }
+
+        var pairs: [(source: AVAssetTrack, copy: AVAssetTrack, target: AVMutableCompositionTrack,
+                     range: CMTimeRange)] = []
         for track in tracks {
             let (transform, volume, trackRange, isEnabled) = try await track.load(
                 .preferredTransform, .preferredVolume, .timeRange, .isEnabled)
@@ -151,7 +160,12 @@ enum Exporter {
             target.isEnabled = isEnabled
             if let language { target.languageCode = language }
             if let languageTag { target.extendedLanguageTag = languageTag }
-            pairs.append((track, target, trackRange))
+            var trackCopy = track
+            if let copy {
+                guard let found = try await copy.loadTrack(withTrackID: track.trackID) else { throw ExportError.failed }
+                trackCopy = found
+            }
+            pairs.append((track, trackCopy, target, trackRange))
         }
         // Associations tie a timecode or subtitle track to the track it belongs to.
         for pair in pairs {
@@ -165,16 +179,67 @@ enum Exporter {
         }
 
         var cursor = CMTime.zero
-        for range in ranges {
+        var usesCopy = false
+        for (i, range) in ranges.enumerated() {
+            if i > 0, ranges[i - 1].end != range.start { usesCopy.toggle() }
             for pair in pairs {
                 let overlap = CMTimeRangeGetIntersection(range, otherRange: pair.range)
                 guard overlap.duration > .zero else { continue }
-                try pair.target.insertTimeRange(overlap, of: pair.source, at: cursor + (overlap.start - range.start))
+                try pair.target.insertTimeRange(overlap, of: usesCopy ? pair.copy : pair.source,
+                                                at: cursor + (overlap.start - range.start))
             }
             cursor = cursor + range.duration
         }
         return composition
     }
+
+    /// The same file, but another one to an export, which tells files apart by their URL.
+    private static func secondCopy(of asset: AVAsset) async throws -> AVURLAsset? {
+        guard let url = (asset as? AVURLAsset)?.url,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
+        components.fragment = "2"
+        guard let copyURL = components.url else { return nil }
+        let copy = AVURLAsset(url: copyURL, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        do {
+            _ = try await copy.load(.tracks)
+        } catch {
+            // Such as when its disk was disconnected. The first copy doesn't notice.
+            guard try await BlockingIO.run({ _ in canRead(url) }) else {
+                throw ExportError.unreadableVideo(url.lastPathComponent)
+            }
+            throw error
+        }
+        return copy
+    }
+
+    /// Throws if the video in an exported composition of `source` has gaps that it shouldn't have. The
+    /// system doesn't report these.
+    static func checkForGaps(in file: URL, composition: AVComposition, source: AVAsset) async throws {
+        var expected: [Double] = []
+        for track in composition.tracks(withMediaType: .video) {
+            let used = track.segments.filter { !$0.isEmpty }
+            guard let id = used.first?.sourceTrackID,
+                  let original = try await source.loadTrack(withTrackID: id) else { continue }
+            // The source may have gaps of its own.
+            let filled = try await original.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
+            let shown = used.flatMap { segment in
+                filled.map { $0.intersection(segment.timeMapping.source).duration.seconds }
+            }.reduce(0, +)
+            // Tracks without any frames won't be in the file.
+            if shown > 0 { expected.append(shown) }
+        }
+        let tracks = try await AVURLAsset(url: file).loadTracks(withMediaType: .video)
+        // Tracks that the format can't hold were left out.
+        guard tracks.count == expected.count else { return }
+        for (track, expected) in zip(tracks, expected) {
+            let shown = try await track.load(.segments).filter { !$0.isEmpty }
+                .map(\.timeMapping.target.duration.seconds).reduce(0, +)
+            if shown < expected - longestIgnoredGap { throw ExportError.failed }
+        }
+    }
+
+    /// In seconds. Rounding to the time grid of a track can shorten it by up to a frame.
+    private static let longestIgnoredGap = 0.1
 
     /// Exports the given ranges back to back as one file; see `export`.
     @discardableResult
@@ -191,6 +256,7 @@ enum Exporter {
         do {
             return try await export(asset: composition, timeRange: nil, metadata: asset.load(.metadata), to: url,
                                     fileType: fileType, makeWorkFolder: makeWorkFolder, progress: progress) { file in
+                try await checkForGaps(in: file, composition: composition, source: asset)
                 try await add(details, to: file, fileType: fileType)
             }
         } catch ExportError.incompleteVideo {
