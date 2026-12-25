@@ -154,6 +154,12 @@ enum Exporter {
         // Tracks don't keep their asset alive.
         defer { withExtendedLifetime(copy) {} }
 
+        // The exported file rounds the cuts of a track to its time scale. The default, often 600, doesn't fit
+        // the frames of a video with 144 fps, for example. With many cuts, the rounding adds up, and subtitles
+        // would drift away from the video if only one of them was rounded.
+        let videoScale = try await tracks.first { $0.mediaType == .video }?.load(.naturalTimeScale)
+        let timescale = FrameStepper.timescale(for: videoScale ?? 0)
+
         var pairs: [(source: AVAssetTrack, copy: AVAssetTrack, target: AVMutableCompositionTrack,
                      range: CMTimeRange)] = []
         for track in tracks {
@@ -163,11 +169,8 @@ enum Exporter {
             guard let target = composition.addMutableTrack(withMediaType: track.mediaType,
                                                            preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw ExportError.failed }
-            if track.mediaType == .video {
-                // The exported file rounds its cuts to this time scale. The default, often 600, doesn't fit the
-                // frames of a video with 144 fps, for example. With many cuts, the rounding adds up.
-                target.naturalTimeScale = FrameStepper.timescale(for: try await track.load(.naturalTimeScale))
-            }
+            // Sound has a fine one of its own, and timecode counts frames in its own.
+            if ![.audio, .timecode].contains(track.mediaType) { target.naturalTimeScale = timescale }
             target.preferredTransform = transform
             target.preferredVolume = volume
             target.isEnabled = isEnabled
