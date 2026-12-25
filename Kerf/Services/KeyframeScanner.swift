@@ -99,7 +99,7 @@ enum KeyframeScanner {
     /// moment, or at all, as when its disk was disconnected.
     private static func missingFrames(of track: AVAssetTrack, after lastRead: CMTime,
                                       isCancelled: () -> Bool)
-        throws -> (isAtEnd: Bool, missing: [CMTimeRange], keyframes: [CMTime]) {
+        throws -> (isAtEnd: Bool, missing: [CMTimeRange], keyframes: [CMTimeRange]) {
         guard let frame = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return (false, [], []) }
         let end = frame.decodeTimeStamp
         // The frames of a MOV file can be in another file.
@@ -107,7 +107,7 @@ enum KeyframeScanner {
         guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return (false, [], []) }
         let fileSize = try size(of: url)
         var missing: [CMTimeRange] = []
-        var keyframes: [CMTime] = []
+        var keyframes: [CMTimeRange] = []
         // The frames that are there, back from the next keyframe, or from the end.
         var dependent: CMTimeRange?
         // Usually the missing ones are the last ones, but frames can be stored in another order.
@@ -118,7 +118,7 @@ enum KeyframeScanner {
                 add(dependent?.union(shown) ?? shown, to: &missing)
                 dependent = nil
             } else if frame.currentSampleSyncInfo.sampleIsFullSync.boolValue {
-                keyframes.append(shown.start)
+                keyframes.append(shown)
                 // Only frames shown before the keyframe can build on those before it.
                 dependent = dependent.flatMap {
                     $0.start < shown.start ? CMTimeRange(start: $0.start, end: shown.start) : nil
@@ -150,7 +150,9 @@ enum KeyframeScanner {
                 // the chunk that the file ends in.
                 let chunk = sample.currentChunkStorageRange
                 let before = max(0, sample.currentSampleIndexInChunk)
-                let end = sample.presentationTimeStamp + sample.currentSampleDuration
+                var end = sample.presentationTimeStamp + sample.currentSampleDuration
+                // Compressed sound also needs the packet before it.
+                if track.mediaType == .audio { end = end + sample.currentSampleDuration }
                 if !isMissing(chunk, fileSize: fileSize) {
                     _ = sample.stepInDecodeOrder(byCount: -before)
                 } else if chunk.offset >= fileSize {
@@ -179,11 +181,9 @@ enum KeyframeScanner {
         }
     }
 
-    /// When the edits show the frame that starts at `time` in the track.
-    private static func shown(_ time: CMTime, edits: [CMTimeMapping]) -> [CMTime] {
-        edits.filter { $0.source.containsTime(time) }.map {
-            CMTimeMapTimeFromRangeToRange(time, fromRange: $0.source, toRange: $0.target)
-        }
+    /// When the edits start to show a frame of a track. They may show only the end of it.
+    private static func shown(_ frame: CMTimeRange, edits: [CMTimeMapping]) -> [CMTime] {
+        shown([frame], edits: edits).map(\.start)
     }
 
     /// Where the edits show these parts of a track.
