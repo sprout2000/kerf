@@ -27,6 +27,36 @@ enum ExportResult {
     }
 }
 
+/// Why segments couldn't be exported.
+struct ExportFailures {
+    private var reasons: [(text: String, segments: [Int])] = []
+
+    var isEmpty: Bool { reasons.isEmpty }
+
+    /// `segment` is its number in the list, or nil if the reason isn't about a single one.
+    mutating func add(_ reason: String, segment: Int?) {
+        if let segment, let i = reasons.firstIndex(where: { $0.text == reason && !$0.segments.isEmpty }) {
+            reasons[i].segments.append(segment)
+        } else {
+            reasons.append((reason, segment.map { [$0] } ?? []))
+        }
+    }
+
+    /// Each reason once, with its segments unless it's the only one and nothing was exported.
+    func message(exported: Int, of count: Int) -> String {
+        if exported == 0, reasons.count == 1, [0, count].contains(reasons[0].segments.count) { return reasons[0].text }
+        var parts = reasons.map { reason in
+            guard !reason.segments.isEmpty else { return reason.text }
+            // An alert can't be scrolled.
+            let shown = reason.segments.prefix(10).map { "#\($0)" }.joined(separator: ", ")
+            let list = reason.segments.count > 10 ? shown + ", …" : shown
+            return String(localized: "Segments not exported: \(list)") + "\n" + reason.text
+        }
+        parts.append(String(localized: "Segments exported: \(exported) of \(count)"))
+        return parts.joined(separator: "\n\n")
+    }
+}
+
 /// The time shown. It changes 30 times a second during playback, so only the views that show it
 /// observe it.
 @MainActor
@@ -129,13 +159,13 @@ final class EditorModel: ObservableObject {
     var exportFolder: URL? { chosenExportFolder ?? url?.deletingLastPathComponent() }
     private struct ErrorReport: Equatable {
         let message: String
-        /// Files saved before an export failed, offered along with the message.
+        /// Files saved although an export failed, offered along with the message.
         let savedFiles: [URL]
     }
     /// The first one is on screen until it's dismissed. An open alert wouldn't show any changes.
     @Published private var errors: [ErrorReport] = []
     var errorMessage: String? { errors.first?.message }
-    var exportedBeforeError: [URL] { errors.first?.savedFiles ?? [] }
+    var exportedDespiteError: [URL] { errors.first?.savedFiles ?? [] }
     /// The file being opened. The previous video can still be used meanwhile.
     @Published private(set) var loadingURL: URL?
     @Published private(set) var isExporting = false
@@ -1050,6 +1080,8 @@ final class EditorModel: ObservableObject {
 
         let (fileType, ext) = Exporter.fileType(for: options.container, source: url)
         let baseName = url.deletingPathExtension().lastPathComponent
+        // As in the list.
+        let numbers = segments.indices.filter { segments[$0].isEnabled }.map { $0 + 1 }
         let ranges = options.mode == .merge
             ? merge(selected, cutMode: options.cutMode).ranges
             : selected.map { exportRange(for: $0, cutMode: options.cutMode) }
@@ -1069,21 +1101,28 @@ final class EditorModel: ObservableObject {
                 isCancellingExport = false
             }
             var outputs: [URL] = []
+            var failures = ExportFailures()
             do {
                 switch options.mode {
                 case .separate:
                     for (i, range) in ranges.enumerated() {
                         exportStatus = String(localized: "Exporting segment \(i + 1) of \(ranges.count)…")
-                        let stamp = "-\(TimeFormat.fileStamp(selected[i].start))-\(TimeFormat.fileStamp(selected[i].end))"
+                        let (start, end) = (selected[i].start, selected[i].end)
+                        let stamp = "-\(TimeFormat.fileStamp(start))-\(TimeFormat.fileStamp(end))"
                         let output = try await uniqueURL(suffix: stamp)
                         let count = Double(ranges.count)
-                        let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
-                            try await Exporter.export(asset: asset, timeRange: range, to: output, fileType: fileType,
-                                                      makeWorkFolder: makeWorkFolder) { p in
-                                Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
+                        do {
+                            let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
+                                try await Exporter.export(asset: asset, timeRange: range, to: output,
+                                                          fileType: fileType, makeWorkFolder: makeWorkFolder) { p in
+                                    Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
+                                }
                             }
+                            outputs.append(saved)
+                            settledSegments.append(selected[i])
+                        } catch where !Task.isCancelled && Exporter.mayOnlyAffectOneRange(error) {
+                            failures.add(error.localizedDescription, segment: numbers[i])
                         }
-                        outputs.append(saved)
                     }
                 case .merge:
                     exportStatus = selected.count == 1
@@ -1097,18 +1136,20 @@ final class EditorModel: ObservableObject {
                         }
                     }
                     outputs.append(saved)
+                    settledSegments += selected
                 }
-                settledSegments += selected
-                exportResult = .finished(outputs)
+                if failures.isEmpty {
+                    exportResult = .finished(outputs)
+                } else {
+                    reportError(failures.message(exported: outputs.count, of: ranges.count), savedFiles: outputs)
+                }
             } catch where error is CancellationError || Task.isCancelled {
                 // A cancelled step may throw its own error rather than CancellationError.
                 if !outputs.isEmpty { exportResult = .cancelled(outputs, segmentCount: ranges.count) }
             } catch {
-                var message = error.localizedDescription
-                if !outputs.isEmpty {
-                    message += "\n\n" + String(localized: "Segments exported before the error: \(outputs.count) of \(ranges.count)")
-                }
-                reportError(message, savedFiles: outputs)
+                // The remaining segments weren't tried.
+                failures.add(error.localizedDescription, segment: nil)
+                reportError(failures.message(exported: outputs.count, of: ranges.count), savedFiles: outputs)
             }
         }
     }
