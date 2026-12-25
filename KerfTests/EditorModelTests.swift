@@ -1682,7 +1682,7 @@ final class EditorModelTests {
         // As if the disk had been disconnected before the scan was done.
         model.scanForKeyframes = { asset, track in
             var result = try await KeyframeScanner.scan(asset: asset, track: track)
-            result.keyframes.removeLast(result.keyframes.count - 1)
+            result.keyframes = Array(result.keyframes.prefix(1))
             return result
         }
         try #require(await model.load(video))

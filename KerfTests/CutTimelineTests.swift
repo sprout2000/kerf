@@ -111,6 +111,11 @@ struct CutTimelineTests {
         #expect(try (398...402).contains { try color(at: $0) != inside })
     }
 
+    /// The colors near the top of the segments, between these positions.
+    private func colors(_ range: ClosedRange<Int>, in image: NSBitmapImageRep) throws -> Set<NSColor> {
+        Set(try range.map { try #require(image.colorAt(x: $0, y: 25)) })
+    }
+
     /// Also over a segment, whether it's selected or not.
     @MainActor @Test(arguments: [false, true])
     func theMissingPartIsHatched(isSelected: Bool) async throws {
@@ -127,14 +132,11 @@ struct CutTimelineTests {
         if !isSelected { model.selectedSegmentID = nil }
 
         let image = try render(model)
-        func colors(_ range: ClosedRange<Int>) throws -> Set<NSColor> {
-            Set(try range.map { try #require(image.colorAt(x: $0, y: 25)) })
-        }
         let start = 10 + Int(missing.lowerBound / model.duration * 780)
         // Beside the playhead, the edges and the handles.
-        #expect(try colors(30...start - 4).count == 1)
+        #expect(try colors(30...start - 4, in: image).count == 1)
         for x in stride(from: start + 4, to: 770, by: 10) {
-            #expect(try colors(x...x + 10).count > 1, "No line at \(x)")
+            #expect(try colors(x...x + 10, in: image).count > 1, "No line at \(x)")
         }
     }
 
@@ -148,15 +150,12 @@ struct CutTimelineTests {
         try #require(model.damagedRanges.count == 1)
 
         let image = try render(model)
-        func colors(_ range: ClosedRange<Int>) throws -> Set<NSColor> {
-            Set(try range.map { try #require(image.colorAt(x: $0, y: 25)) })
-        }
         // It goes from 205 to 400.
-        #expect(try colors(30...200).count == 1)
+        #expect(try colors(30...200, in: image).count == 1)
         for x in stride(from: 210, to: 390, by: 10) {
-            #expect(try colors(x...x + 10).count > 1, "No line at \(x)")
+            #expect(try colors(x...x + 10, in: image).count > 1, "No line at \(x)")
         }
-        #expect(try colors(405...760).count == 1)
+        #expect(try colors(405...760, in: image).count == 1)
     }
 
     private func clicked(_ x: CGFloat, _ spans: [(id: String, startX: CGFloat, endX: CGFloat)],

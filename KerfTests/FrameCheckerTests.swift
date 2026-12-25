@@ -19,7 +19,7 @@ struct FrameCheckerTests {
         // 2 is also type 1 in HEVC, where the type starts one bit further left.
         let header: UInt8 = isHEVC ? 2 : 1
         #expect(!isDamaged(unit(picture, header: header), isHEVC: isHEVC))
-        #expect(!isDamaged(unit([9]) + unit(picture, header: header), isHEVC: isHEVC))
+        #expect(!isDamaged(unit([0xF0], header: 9) + unit(picture, header: header), isHEVC: isHEVC))
         #expect(!isDamaged([]))
         #expect(!isDamaged([2, 1, 0x55], lengthSize: 1))
     }
@@ -37,8 +37,15 @@ struct FrameCheckerTests {
         #expect(isDamaged(unit(picture + zeros + picture, header: header), isHEVC: isHEVC))
     }
 
-    /// Some files have these.
-    @Test func zerosAtTheEndAreNotDamage() {
+    @Test func gapsThatGoOnToTheEndAreDamage() {
+        let gap = [UInt8](repeating: 0, count: 100)
+        #expect(isDamaged(unit(picture + gap)))
+        #expect(isDamaged(unit(picture) + gap))
+        #expect(isDamaged(unit(picture + gap) + unit(picture)))
+        #expect(isDamaged(unit([0xF0], header: 9) + zeros), "No picture")
+    }
+
+    @Test func aFewZerosAtTheEndAreNotDamage() {
         #expect(!isDamaged(unit(picture) + zeros))
         #expect(!isDamaged(unit(picture + zeros)))
     }

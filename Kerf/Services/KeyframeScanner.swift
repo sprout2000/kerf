@@ -12,7 +12,8 @@ enum KeyframeScanner {
     struct Result {
         var keyframes: [CMTime]
         /// The parts that are in the file, but need frames that are clearly damaged, in order, on the
-        /// asset's timeline. They can be exported, but can't be played properly.
+        /// asset's timeline. They can be exported, but can't be played properly. In an incomplete video,
+        /// only those before the first missing frame.
         var damaged: [CMTimeRange] = []
     }
 
@@ -122,7 +123,7 @@ enum KeyframeScanner {
                 let attachments = sample.sampleAttachments.first
                 let isSync = !(attachments?[.notSync] as? Bool ?? false)
                 if isSync { hasKeyframes = true }
-                damage.add(sample, isSync: isSync)
+                damage.add(sample)
                 // Only decoded to reach later frames; an edit list hides it.
                 let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
                 if isSync, !isHidden {
@@ -130,34 +131,40 @@ enum KeyframeScanner {
                     if t.isNumeric { times.append(t) }
                 }
             }
+            let damaged = shown(damage.parts, edits: edits)
             if reader.status == .failed || !isComplete {
                 let (isAtEnd, missing, keyframes) = try missingFrames(
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, isCancelled: isCancelled)
                 if !missing.isEmpty {
                     // Not those read above: there can be more after the missing frames.
                     return (Result(keyframes: keyframes.flatMap { shown($0, edits: edits) }.sorted(),
-                                   damaged: shown(damage.parts, edits: edits)),
+                                   damaged: damaged),
                             shown(missing, edits: edits))
                 }
                 if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
             }
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
-            return (Result(keyframes: times.sorted(), damaged: shown(damage.parts, edits: edits)), [])
+            return (Result(keyframes: times.sorted(), damaged: damaged), [])
         }
     }
 
     /// Collects the parts of a track that need damaged frames, from its frames in decoding order.
-    private struct Damage {
+    struct Damage {
         private(set) var parts: [CMTimeRange] = []
         /// A frame since the last keyframe is damaged. The later ones build on it.
         private var isOngoing = false
-        /// The start of the keyframe that ended the damage. Frames shown before it can still build on
-        /// the damaged ones.
+        /// The start of the frame that ended the damage. Frames shown before it can still build on the
+        /// damaged ones.
         private var end: CMTime?
 
-        mutating func add(_ sample: CMSampleBuffer, isSync: Bool) {
+        mutating func add(_ sample: CMSampleBuffer) {
             let start = sample.presentationTimeStamp
-            if FrameChecker.isDamaged(sample) {
+            let attachments = sample.sampleAttachments.first
+            // Decoding can also start at a partial sync frame, but not show all frames after it.
+            let isSync = !(attachments?[.notSync] as? Bool ?? false)
+                || attachments?[.partialSync] as? Bool ?? false
+            // Until the next keyframe, it makes no difference whether more are damaged.
+            if isSync || !isOngoing, FrameChecker.isDamaged(sample) {
                 isOngoing = true
             } else if isSync {
                 end = isOngoing ? start : nil
