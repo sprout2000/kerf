@@ -1,4 +1,4 @@
-// Code signing for local builds of Kerf.
+// Code signing and the app's identifier.
 //
 // By default, Kerf is signed to run locally, so you can build and run it
 // without an Apple Developer account.
@@ -8,8 +8,13 @@
 //
 //   DEVELOPMENT_TEAM = YOUR_TEAM_ID
 //   CODE_SIGN_IDENTITY = Apple Development
+//
+// To distribute your own version of Kerf, also set its identifier in that file:
+//
+//   KERF_BUNDLE_IDENTIFIER = com.example.Kerf
 
 CODE_SIGN_IDENTITY = -
 DEVELOPMENT_TEAM =
+KERF_BUNDLE_IDENTIFIER = jp.sprout2000.Kerf
 
 #include? "Local.xcconfig"
