@@ -41,6 +41,46 @@
         }
       }
     },
+    "“%@” can't be opened because it has no content. Recording or copying it may have failed." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "„%@“ kann nicht geöffnet werden, da die Datei keinen Inhalt hat. Möglicherweise ist die Aufnahme oder das Kopieren fehlgeschlagen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se puede abrir “%@” porque no tiene contenido. Puede que la grabación o la copia haya fallado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Impossible d’ouvrir « %@ », car le fichier n’a pas de contenu. L’enregistrement ou la copie a peut-être échoué."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@”には中身がないため、開けません。録画またはコピーに失敗した可能性があります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não é possível abrir “%@” porque o arquivo não tem conteúdo. A gravação ou a cópia pode ter falhado."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "无法打开“%@”，因为文件没有内容。录制或拷贝可能已失败。"
+          }
+        }
+      }
+    },
     "“%@” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V)." : {
       "localizations" : {
         "de" : {

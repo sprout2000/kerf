@@ -5,11 +5,15 @@ import UniformTypeIdentifiers
 
 enum EditorError: LocalizedError {
     case unsupported(String)
+    /// The file is empty, or only has zeros.
+    case noContent(String)
 
     var errorDescription: String? {
         switch self {
         case .unsupported(let name):
             return String(localized: "“\(name)” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V).")
+        case .noContent(let name):
+            return String(localized: "“\(name)” can't be opened because it has no content. Recording or copying it may have failed.")
         }
     }
 }
@@ -151,6 +155,10 @@ final class EditorModel: ObservableObject {
     var scanForKeyframes: (AVAsset, AVAssetTrack) async throws -> KeyframeScanner.Result = KeyframeScanner.scan
     /// Tests replace it to act like a disk that doesn't respond.
     var findOriginal: (URL) throws -> URL = EditorModel.original
+    /// Tests replace it to act like a disk that stops responding.
+    var checkForNoContent: (URL, _ isCancelled: () -> Bool) throws -> Bool = EditorModel.hasNoContent
+    /// How long looking for the reason of an error may hold it up.
+    var checkLimit = Duration.seconds(2)
     /// Tests replace it to act like a folder that doesn't respond.
     var findUniqueURL: (_ folder: URL, _ baseName: String, _ suffix: String, _ ext: String) -> URL
         = Exporter.uniqueURL(in:baseName:suffix:ext:)
@@ -353,14 +361,46 @@ final class EditorModel: ObservableObject {
         return try URL(resolvingAliasFileAt: url)
     }
 
+    /// Whether the file is empty or only has zeros, as after a failed recording or copy.
+    /// Of a large file, only reads parts from all over it.
+    private nonisolated static func hasNoContent(_ url: URL, isCancelled: () -> Bool) throws -> Bool {
+        let partSize = 65_536, partCount = 64
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let lastStart = max(0, Int(try file.seekToEnd()) - partSize)
+        // Small files are read as a whole.
+        let step = max(partSize, lastStart / (partCount - 1))
+        for start in Array(stride(from: 0, to: lastStart, by: step)) + [lastStart] {
+            if isCancelled() { throw CancellationError() }
+            try file.seek(toOffset: UInt64(start))
+            if let part = try file.read(upToCount: partSize), part.contains(where: { $0 != 0 }) { return false }
+        }
+        return true
+    }
+
+    /// False as well if the file can't be read, or not in time: its disk may have stopped responding.
+    private func isKnownToHaveNoContent(_ url: URL) async -> Bool {
+        let check = Task { [checkForNoContent] in
+            try await BlockingIO.run { isCancelled in try checkForNoContent(url, isCancelled) }
+        }
+        let timeout = Task { [checkLimit] in
+            try await Task.sleep(for: checkLimit)
+            check.cancel()
+        }
+        defer { timeout.cancel() }
+        return (try? await check.value) ?? false
+    }
+
     /// Returns whether the video is open now.
     @discardableResult
     func load(_ url: URL) async -> Bool {
         loadGeneration += 1
         let generation = loadGeneration
         loadingURL = url
+        var foundURL: URL?
         do {
             let url = try await BlockingIO.run { [findOriginal] _ in try findOriginal(url) }
+            foundURL = url
             let earlierChanges = changedVolumes.count
             let (volume, fileVersion) = try await BlockingIO.run { _ in
                 let values = try? url.resolvingSymlinksInPath()
@@ -459,10 +499,21 @@ final class EditorModel: ObservableObject {
             return true
         } catch {
             guard generation == loadGeneration else { return false }
+            var hasNoContent = false
+            // Not looked for again: that could ask to connect to a server twice.
+            if let foundURL { hasNoContent = await isKnownToHaveNoContent(foundURL) }
+            guard generation == loadGeneration else { return false }
             loadingURL = nil
+            if hasNoContent {
+                reportError(EditorError.noContent(url.lastPathComponent).localizedDescription)
+                return false
+            }
+            let underlying = (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError
             switch (error as? AVError)?.code {
             // Such as MKV, or a damaged file. The system only says "Cannot Open".
-            case .fileFormatNotRecognized, .fileFailedToParse:
+            case .fileFormatNotRecognized, .fileFailedToParse,
+                 // The same for a transport stream.
+                 .unknown where underlying?.code == Int(kAudioFileInvalidFileError):
                 reportError(EditorError.unsupported(url.lastPathComponent).localizedDescription)
             default:
                 reportError(error.localizedDescription)
