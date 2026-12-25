@@ -485,8 +485,10 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Playback
 
-    /// A disk was renamed, which changes where it's mounted, or disconnected: then `new` is nil.
+    /// A disk was renamed, which usually changes where it's mounted, or disconnected: then `new` is nil.
     func volumeChanged(from old: URL, to new: URL?) {
+        // Such as the startup disk, which stays where it is.
+        guard new?.path != old.path else { return }
         changedVolumes.append(old.path)
         guard old.path == volume?.path else { return }
         volume = new

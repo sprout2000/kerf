@@ -1571,6 +1571,18 @@ final class EditorModelTests {
         #expect(model.errorMessage != nil)
     }
 
+    @Test func aVideoOpensIfItsDiskIsRenamedButStaysInPlace() async throws {
+        let volume = try #require(try source.resourceValues(forKeys: [.volumeURLKey]).volume)
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        model.confirmDiscardingSegments = { [model] _ in
+            model.volumeChanged(from: volume, to: volume)
+            return true
+        }
+        #expect(await model.load(source))
+        #expect(model.errorMessage == nil)
+    }
+
     @Test func playingAFailedVideoSaysSoAgain() async throws {
         let missing = AVPlayerItem(url: URL(fileURLWithPath: "/nonexistent/missing.mov"))
         model.player.replaceCurrentItem(with: missing)
