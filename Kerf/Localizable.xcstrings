@@ -18,7 +18,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Impossible de continuer à lire « %@ ». Le disque a peut-être été déconnecté ou le fichier est peut-être endommagé."
+            "value" : "Impossible de continuer à lire « %@ ». Le disque a peut-être été déconnecté ou le fichier est peut-être endommagé."
           }
         },
         "ja" : {
@@ -58,7 +58,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Impossible d’ouvrir « %@ », car le fichier n’a pas de contenu. L’enregistrement ou la copie a peut-être échoué."
+            "value" : "Impossible d’ouvrir « %@ », car le fichier n’a pas de contenu. L’enregistrement ou la copie a peut-être échoué."
           }
         },
         "ja" : {
@@ -98,7 +98,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossible d’ouvrir « %@ ». Kerf prend en charge les fichiers vidéo lisibles par macOS (MOV, MP4, M4V, TS)."
+            "value" : "Impossible d’ouvrir « %@ ». Kerf prend en charge les fichiers vidéo lisibles par macOS (MOV, MP4, M4V, TS)."
           }
         },
         "ja" : {
@@ -578,7 +578,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Une coupe sur image clé ne peut pas retirer tout ce qui se trouve entre les segments. Durée totale qui sera quand même lue : %@. Une coupe précise la masque."
+            "value" : "Une coupe sur image clé ne peut pas retirer tout ce qui se trouve entre les segments. Durée totale qui sera quand même lue : %@. Une coupe précise masque ces parties."
           }
         },
         "ja" : {
@@ -846,7 +846,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Auswählen …"
+            "value" : "Auswählen …"
           }
         },
         "es" : {
@@ -995,8 +995,8 @@
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "剪切"
+            "state" : "machine_translated",
+            "value" : "剪切方式"
           }
         }
       }
@@ -1458,8 +1458,8 @@
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chaque segment commence à l’image clé la plus proche avant le début de la coupe. Lisible partout, mais peut commencer un peu plus tôt que prévu."
+            "state" : "machine_translated",
+            "value" : "Chaque segment commence à l’image clé la plus proche avant le début de la coupe. Lisible partout, mais peut commencer un peu avant l’endroit marqué."
           }
         },
         "ja" : {
@@ -1727,7 +1727,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Exportieren …"
+            "value" : "Exportieren …"
           }
         },
         "es" : {
@@ -1767,7 +1767,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Segment %1$lld von %2$lld wird exportiert …"
+            "value" : "Segment %1$lld von %2$lld wird exportiert …"
           }
         },
         "es" : {
@@ -1807,7 +1807,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wird exportiert …"
+            "value" : "Wird exportiert …"
           }
         },
         "es" : {
@@ -1956,8 +1956,8 @@
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "跳到终点"
+            "state" : "machine_translated",
+            "value" : "跳到结尾"
           }
         }
       }
@@ -2156,8 +2156,8 @@
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "跳到起点"
+            "state" : "machine_translated",
+            "value" : "跳到开头"
           }
         }
       }
@@ -2529,20 +2529,20 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Schlüsselbilder werden noch gesucht; bis dahin beginnen Segmente genau an der markierten Stelle."
+            "state" : "machine_translated",
+            "value" : "Die Suche nach Schlüsselbildern läuft noch; bis sie abgeschlossen ist, beginnen Segmente genau an der markierten Stelle."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Todavía se están analizando los fotogramas clave; hasta que termine, los segmentos empezarán exactamente donde se marcaron."
+            "state" : "machine_translated",
+            "value" : "Todavía se están analizando los fotogramas clave; hasta que termine el análisis, los segmentos empezarán exactamente donde se marcaron."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "L’analyse des images clés est en cours ; d’ici la fin, les segments commenceront exactement à l’endroit marqué."
+            "state" : "machine_translated",
+            "value" : "L’analyse des images clés est en cours ; tant qu’elle n’est pas terminée, les segments commenceront exactement à l’endroit marqué."
           }
         },
         "ja" : {
@@ -2553,8 +2553,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Os quadros-chave ainda estão sendo analisados; até terminar, os segmentos começarão exatamente onde foram marcados."
+            "state" : "machine_translated",
+            "value" : "Os quadros-chave ainda estão sendo analisados; até a análise terminar, os segmentos começarão exatamente onde foram marcados."
           }
         },
         "zh-Hans" : {
@@ -2611,19 +2611,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Markiert %@"
+            "value" : "Gesamt markiert %@"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Marcado %@"
+            "value" : "Total marcado %@"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Marqué %@"
+            "value" : "Total marqué %@"
           }
         },
         "ja" : {
@@ -2635,7 +2635,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Marcado %@"
+            "value" : "Total marcado %@"
           }
         },
         "zh-Hans" : {
@@ -2691,7 +2691,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld Segmente werden zusammengefügt …"
+            "value" : "%lld Segmente werden zusammengefügt …"
           }
         },
         "es" : {
@@ -3292,7 +3292,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Video öffnen …"
+            "value" : "Video öffnen …"
           }
         },
         "es" : {
@@ -3332,7 +3332,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öffnen …"
+            "value" : "Öffnen …"
           }
         },
         "es" : {
@@ -3482,7 +3482,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "此视频有一部分已损坏，可能无法正常播放。该部分可以导出，但仍会是损坏的。"
+            "value" : "此视频有一部分已损坏，可能无法正常播放。损坏的部分可以导出，但导出后仍是损坏的。"
           }
         }
       }
@@ -3577,8 +3577,8 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reproducir / Pausa"
+            "state" : "machine_translated",
+            "value" : "Reproducir / Pausar"
           }
         },
         "fr" : {
@@ -3617,8 +3617,8 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reproducir / Pausa    Space"
+            "state" : "machine_translated",
+            "value" : "Reproducir / Pausar    Space"
           }
         },
         "fr" : {
@@ -3657,8 +3657,8 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reproducir / Pausa (Space)"
+            "state" : "machine_translated",
+            "value" : "Reproducir / Pausar (Space)"
           }
         },
         "fr" : {
@@ -3738,7 +3738,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Cursor"
+            "value" : "Cursor de reproducción"
           }
         },
         "fr" : {
@@ -3756,7 +3756,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Cursor"
+            "value" : "Cursor de reprodução"
           }
         },
         "zh-Hans" : {
@@ -4292,7 +4292,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Standbild sichern …"
+            "value" : "Standbild sichern …"
           }
         },
         "es" : {
@@ -4412,7 +4412,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schlüsselbilder werden gesucht …"
+            "value" : "Schlüsselbilder werden gesucht …"
           }
         },
         "es" : {
@@ -4590,7 +4590,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Segments exportés avant l’annulation : %1$lld sur %2$lld"
+            "value" : "Segments exportés avant l’annulation : %1$lld sur %2$lld"
           }
         },
         "ja" : {
@@ -4636,7 +4636,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Segments exportés : %1$lld sur %2$lld"
+            "value" : "Segments exportés : %1$lld sur %2$lld"
           }
         },
         "ja" : {
@@ -4676,7 +4676,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Segments non exportés : %@"
+            "value" : "Segments non exportés : %@"
           }
         },
         "ja" : {
@@ -4716,7 +4716,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Les segments sans image clé avant eux commenceront exactement à l’endroit marqué, comme avec une coupe précise."
+            "value" : "Les segments qui ne sont précédés d’aucune image clé commenceront exactement à l’endroit marqué, comme avec une coupe précise."
           }
         },
         "ja" : {
@@ -4756,7 +4756,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Segments : %lld · Les flux sont copiés sans réencodage"
+            "value" : "Segments : %lld · Les flux sont copiés sans réencodage"
           }
         },
         "ja" : {
@@ -4773,8 +4773,8 @@
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "片段：%lld · 流将直接复制，无需重新编码"
+            "state" : "machine_translated",
+            "value" : "片段：%lld · 直接复制，无需重新编码"
           }
         }
       }
@@ -5436,7 +5436,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les images clés de cette vidéo n’ont pas pu être lues ; les segments commenceront donc exactement à l’endroit marqué, comme avec une coupe précise."
+            "value" : "Les images clés de cette vidéo n’ont pas pu être lues ; les segments commenceront donc exactement à l’endroit marqué, comme avec une coupe précise."
           }
         },
         "ja" : {
@@ -5493,8 +5493,8 @@
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "此视频中的流无法在不重新编码的情况下写入为 %@。请改用 MOV。"
+            "state" : "machine_translated",
+            "value" : "如果不重新编码，此视频中的部分数据无法写入 %@。请改用 MOV。"
           }
         }
       }
@@ -5543,20 +5543,20 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Es gibt keine aktivierten Segmente zum Exportieren."
+            "state" : "machine_translated",
+            "value" : "Es sind keine Segmente in den Export eingeschlossen."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "No hay segmentos activados para exportar."
+            "state" : "machine_translated",
+            "value" : "No hay ningún segmento incluido en la exportación."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aucun segment activé à exporter."
+            "state" : "machine_translated",
+            "value" : "Aucun segment n’est inclus dans l’exportation."
           }
         },
         "ja" : {
@@ -5567,14 +5567,14 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não há segmentos ativados para exportar."
+            "state" : "machine_translated",
+            "value" : "Nenhum segmento está incluído na exportação."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有可导出的已启用片段。"
+            "state" : "machine_translated",
+            "value" : "没有包含在导出中的片段。"
           }
         }
       }
@@ -5584,7 +5584,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Das dauert länger. Die Datei ist möglicherweise groß, oder ihr Volume reagiert nicht. Du kannst in der Zwischenzeit ein anderes Video öffnen."
+            "value" : "Das dauert eine Weile. Die Datei ist möglicherweise groß, oder ihr Volume reagiert nicht. Du kannst in der Zwischenzeit ein anderes Video öffnen."
           }
         },
         "es" : {
@@ -5596,7 +5596,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "L’ouverture prend du temps. Le fichier est peut-être volumineux, ou son disque ne répond pas. Vous pouvez ouvrir une autre vidéo en attendant."
+            "value" : "L’ouverture prend du temps. Le fichier est peut-être volumineux, ou son disque ne répond peut-être pas. Vous pouvez ouvrir une autre vidéo en attendant."
           }
         },
         "ja" : {
@@ -5728,7 +5728,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "O timecode deste vídeo não será incluído, pois os segmentos juntados deixam intervalos ou se sobrepõem."
+            "value" : "O timecode deste vídeo não será incluído, pois os segmentos unidos deixam intervalos ou se sobrepõem."
           }
         },
         "zh-Hans" : {
