@@ -72,6 +72,40 @@ struct CutTimelineTests {
         #expect(size.width <= available, "\(size.width) of \(available)")
     }
 
+    @Test func onlyTouchingSegmentsOfTheSameColorHaveASeam() {
+        func seams(_ spans: (color: Color, startX: CGFloat, endX: CGFloat)...) -> [CGFloat] {
+            CutTimeline.seams(between: spans)
+        }
+        #expect(seams((.blue, 10, 100), (.blue, 100, 200), (.blue, 200, 300)) == [100, 200])
+        // Too close to see a gap.
+        #expect(seams((.blue, 10, 100), (.blue, 100.5, 200)) == [100.25])
+        #expect(seams((.blue, 10, 100), (.green, 100, 200), (.blue, 200, 300)) == [])
+        #expect(seams((.blue, 10, 100), (.blue, 103, 200)) == [])
+        // Not next to each other in the list.
+        #expect(seams((.blue, 10, 100), (.green, 50, 300), (.blue, 100, 200)) == [100])
+        #expect(seams((.blue, 10, 12)) == [])
+    }
+
+    /// Deleting the segment between two others and moving an edge can bring the same color together.
+    @MainActor @Test func touchingSegmentsOfTheSameColorCanBeToldApart() async throws {
+        let source = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let model = EditorModel()
+        try #require(await model.load(source))
+        model.segments = [Segment(start: 0, end: model.duration / 2, colorIndex: 0),
+                          Segment(start: model.duration / 2, end: model.duration, colorIndex: 0)]
+        // The outline of a selected one would show where it ends.
+        model.selectedSegmentID = nil
+
+        let renderer = ImageRenderer(content: CutTimeline(playhead: model.playhead)
+            .environmentObject(model).frame(width: 800, height: 66))
+        let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        func color(at x: Int) throws -> NSColor { try #require(image.colorAt(x: x, y: 40)) }
+        let inside = try color(at: 300)
+        #expect(try color(at: 500) == inside)
+        #expect(try (398...402).contains { try color(at: $0) != inside })
+    }
+
     private func clicked(_ x: CGFloat, _ spans: [(id: String, startX: CGFloat, endX: CGFloat)],
                          y: CGFloat = 40, selected: String? = nil, onHandle: Bool = false) -> String? {
         CutTimeline.clickedSegment(at: CGPoint(x: x, y: y), in: spans, selected: selected, onHandle: onHandle)
