@@ -7,24 +7,14 @@ import Testing
 struct LoadingViewTests {
     private func file(_ name: String) -> URL { URL(fileURLWithPath: "/nonexistent/\(name).mov") }
 
-    /// The view grows by the explanation.
-    @Test func aSlowDiskIsExplainedAfterAWhile() async throws {
+    /// The view grows by the explanation. Another file may be on a disk that responds.
+    @Test func aSlowDiskIsExplainedAfterAWhileForEachFile() async throws {
         let (window, view) = makeWindow(showing: LoadingView(url: file("a"), patience: .milliseconds(300)),
                                         width: 600, height: 200)
+        let hosting = try #require(view as? NSHostingView<LoadingView>)
         window.orderFront(nil)
         defer { window.close() }
-        #expect(view.fittingSize.height == 0, "It would flicker")
-        try await wait(for: "name") { view.fittingSize.height > 0 }
-        let height = view.fittingSize.height
-        try await wait(for: "explanation") { view.fittingSize.height > height + 10 }
-    }
-
-    @Test func anotherFileGetsItsOwnTime() async throws {
-        let hosting = NSHostingView(rootView: LoadingView(url: file("a"), patience: .milliseconds(300)))
-        let (window, _) = makeWindow(showing: EmptyView(), width: 600, height: 200)
-        window.contentView = hosting
-        window.orderFront(nil)
-        defer { window.close() }
+        #expect(hosting.fittingSize.height == 0, "It would flicker")
         try await wait(for: "name") { hosting.fittingSize.height > 0 }
         let height = hosting.fittingSize.height
         try await wait(for: "explanation") { hosting.fittingSize.height > height + 10 }
