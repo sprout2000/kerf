@@ -108,6 +108,36 @@ final class KeyframeScannerTests {
         #expect(try await scan(TestVideo.makeAVI(frames: 60, in: folder)).count == 60)
     }
 
+    /// These don't have a list with the locations of their frames.
+    @Test func aCompleteTransportStreamIsNotCalledIncomplete() async throws {
+        let all = try await scan()
+        let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
+        #expect(try await scan(stream).count == all.count)
+    }
+
+    /// The last frame is there, but not those that are stored after it.
+    @Test func framesMissingBeforeTheLastOneAreNoticed() async throws {
+        let long = try await TestVideo.make(seconds: 5)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
+        var data = try Data(contentsOf: video)
+        // The locations of the groups of frames, after the version and count.
+        let table = try #require(data.range(of: Data("stco".utf8))).upperBound + 4
+        let count = data[table..<table + 4].reduce(0) { $0 << 8 | Int($1) }
+        try #require(count >= 3)
+        let entry = table + 4 + count / 2 * 4
+        withUnsafeBytes(of: UInt32(data.count + 1000).bigEndian) { data.replaceSubrange(entry..<entry + 4, with: $0) }
+        try data.write(to: video)
+        await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) }
+    }
+
+    @Test(arguments: [(0, 100, false), (90, 10, false), (90, 11, true), (101, 0, true), (-1, 0, false),
+                      (.min, 10, false), (10, .min, false), (.max, .max, true)] as [(Int64, Int64, Bool)])
+    func aFrameIsMissingIfTheFileEndsBeforeIt(offset: Int64, length: Int64, isMissing: Bool) {
+        let location = AVSampleCursorStorageRange(offset: offset, length: length)
+        #expect(KeyframeScanner.isMissing(location, fileSize: 100) == isMissing)
+    }
+
     /// The reader may stop without an error there too.
     @Test func aVideoThatIsGoneIsNotCalledIncomplete() async throws {
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), in: folder)
