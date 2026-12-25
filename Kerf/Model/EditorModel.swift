@@ -191,7 +191,9 @@ final class EditorModel: ObservableObject {
     // MARK: UI state
     @Published var isExportSheetPresented = false
     /// Kept until another video is loaded. Without one, exports go next to the video.
-    @Published var chosenExportFolder: URL?
+    @Published var chosenExportFolder: URL? { didSet { isExportFolderDisconnected = false } }
+    /// Another disk may take the place of the one with the chosen folder then.
+    private var isExportFolderDisconnected = false
     var exportFolder: URL? { chosenExportFolder ?? url?.deletingLastPathComponent() }
     private struct ErrorReport: Equatable {
         let message: String
@@ -458,7 +460,8 @@ final class EditorModel: ObservableObject {
             // Its options were opened for the previous video while this one was loading.
             isExportSheetPresented = false
             // The same video, whose disk is back after it was disconnected: editing goes on.
-            let isBack = self.asset == nil && self.url == url
+            // The paths, as the URLs can encode the same name in different ways.
+            let isBack = self.asset == nil && self.url?.path == url.path
                 && fileVersion != nil && self.fileVersion == fileVersion
             // Only now: the video can be opened, and edits made while it was loading count too.
             if hasSegmentsToLose, !isBack {
@@ -632,24 +635,33 @@ final class EditorModel: ObservableObject {
         // Such as the startup disk, which stays where it is.
         guard new?.path != old.path else { return }
         changedVolumes.append(old.path)
-        if let new { chosenExportFolder = chosenExportFolder.map { Self.moved($0, from: old, to: new) } }
-        guard old.path == volume?.path, let url else { return }
-        volume = new
         if let new {
-            // The player goes on with the file, but exports are saved next to this URL.
-            self.url = Self.moved(url, from: old, to: new)
-            return
+            if !isExportFolderDisconnected {
+                chosenExportFolder = chosenExportFolder.map { Self.moved($0, from: old, to: new) }
+            }
+            // The player goes on with the file, but exports are saved next to this URL. If the disk of
+            // the video was disconnected, this is another one.
+            if asset != nil { url = url.map { Self.moved($0, from: old, to: new) } }
+        } else if let chosenExportFolder, Self.isFile(chosenExportFolder, on: old) {
+            isExportFolderDisconnected = true
         }
+        guard old.path == volume?.path else { return }
+        volume = new
+        guard new == nil, let url else { return }
         // The player itself doesn't notice: its time goes on without a picture.
         releaseVideo()
         reportUnplayable(url)
     }
 
+    /// Whether a file or folder is on the disk that is or was mounted at `volume`.
+    private static func isFile(_ url: URL, on volume: URL) -> Bool {
+        url.pathComponents.starts(with: volume.pathComponents)
+    }
+
     /// Where a file or folder is after its disk was renamed. Others stay where they are.
     static func moved(_ url: URL, from old: URL, to new: URL) -> URL {
-        let (path, oldPath) = (url.pathComponents, old.pathComponents)
-        guard path.starts(with: oldPath) else { return url }
-        let newPath = new.pathComponents + path.dropFirst(oldPath.count)
+        guard isFile(url, on: old) else { return url }
+        let newPath = new.pathComponents + url.pathComponents.dropFirst(old.pathComponents.count)
         return URL(fileURLWithPath: NSString.path(withComponents: newPath), isDirectory: url.hasDirectoryPath)
     }
 
@@ -1199,7 +1211,7 @@ final class EditorModel: ObservableObject {
                         let count = Double(ranges.count)
                         do {
                             let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
-                                try await Exporter.export(asset: asset, timeRange: range, to: output,
+                                try await Exporter.export(asset: asset, source: url, timeRange: range, to: output,
                                                           fileType: fileType, makeWorkFolder: makeWorkFolder) { p in
                                     Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
                                 }
@@ -1216,7 +1228,7 @@ final class EditorModel: ObservableObject {
                         : String(localized: "Merging \(selected.count) segments…")
                     let output = try await uniqueURL(suffix: "-cut")
                     let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder, assetCopy, cutPlacements] in
-                        try await Exporter.exportMerged(asset: asset, copy: assetCopy, ranges: ranges,
+                        try await Exporter.exportMerged(asset: asset, copy: assetCopy, source: url, ranges: ranges,
                                                         to: output, fileType: fileType,
                                                         placements: cutPlacements,
                                                         makeWorkFolder: makeWorkFolder) { p in
