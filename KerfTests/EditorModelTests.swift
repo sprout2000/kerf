@@ -1385,6 +1385,29 @@ final class EditorModelTests {
         #expect(model.errorMessage == nil)
     }
 
+    /// Going back to a keyframe before the missing part would make the export fail.
+    @Test func keyframeCutsDoNotGoBackOverAMissingPart() async throws {
+        let keyframes = [0, 0.5, 1.5].map { CMTime(seconds: $0, preferredTimescale: 600) }
+        model.scanForKeyframes = { _, _ in
+            throw KeyframeScanner.IncompleteVideo(missing: [range(0.7, 0.9), range(1, 1.5)], keyframes: keyframes)
+        }
+        await model.load(source)
+        try await waitForKeyframes()
+        #expect(model.keyframes == [0, 0.5, 1.5])
+        func start(_ marked: Double) -> Double {
+            model.exportRange(for: Segment(start: marked, end: 2, colorIndex: 0), cutMode: .keyframe).start.seconds
+        }
+        #expect(start(0.6) == 0.5)
+        #expect(isApproximately(start(0.95), 0.95, tolerance: 0.001))
+        #expect(start(1.5) == 1.5, "The keyframe that the missing part ends at")
+        #expect(start(1.8) == 1.5)
+
+        model.segments = [Segment(start: 0.6, end: 0.7, colorIndex: 0)]
+        #expect(!model.hasSegmentsWithoutKeyframe)
+        model.segments.append(Segment(start: 0.95, end: 1, colorIndex: 1))
+        #expect(model.hasSegmentsWithoutKeyframe)
+    }
+
     @Test func missingFramesAreNoticedOnOpening() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -1398,7 +1421,8 @@ final class EditorModelTests {
         await model.load(video)
         try await waitForKeyframes()
         #expect(model.isVideoIncomplete)
-        #expect(model.areKeyframesUnavailable)
+        #expect(!model.areKeyframesUnavailable)
+        #expect(model.keyframes.count >= 2)
         #expect(model.canExport, "The rest can still be exported")
         #expect(model.missingRanges.count == 1)
         let missing = try #require(model.missingRanges.first)

@@ -74,13 +74,20 @@ final class KeyframeScannerTests {
     }
 
     private func missingRanges(of video: URL) async throws -> [CMTimeRange] {
-        do {
-            _ = try await scan(video)
-            Issue.record("Nothing is missing")
-            return []
-        } catch let error as KeyframeScanner.IncompleteVideo {
-            return error.missing
+        try await incompleteVideo(video).missing
+    }
+
+    private func incompleteVideo(_ video: URL) async throws -> KeyframeScanner.IncompleteVideo {
+        try #require(await #expect(throws: KeyframeScanner.IncompleteVideo.self) { try await self.scan(video) })
+    }
+
+    /// The keyframes that are left are the same as those of the complete video.
+    private func expectKeyframes(of incomplete: KeyframeScanner.IncompleteVideo, among all: [Double]) {
+        let left = all.filter { time in
+            !incomplete.missing.contains { $0.start.seconds - 0.001 < time && time < $0.end.seconds - 0.001 }
         }
+        #expect(left.count > 0 && left.count < all.count)
+        expect(incomplete.keyframes.map(\.seconds), toMatch: left)
     }
 
     enum VideoKind: CaseIterable {
@@ -112,10 +119,19 @@ final class KeyframeScannerTests {
         }
         let video = try await TestVideo.exportWithHeaderFirst(
             AVURLAsset(url: original), as: kind.fitsMP4 ? .mp4 : .mov, in: folder)
+        let keyframes = try await scan(video)
         try TestVideo.keepFrames(kept, of: video)
-        let missing = try await missingRanges(of: video)
+        let incomplete = try await incompleteVideo(video)
+        let missing = incomplete.missing
         #expect(missing.count == 1, "\(missing)")
         let start = try #require(missing.first).start
+        if kind == .plain || kind == .reordered {
+            expectKeyframes(of: incomplete, among: keyframes)
+        } else {
+            // Other tracks can end before the picture does.
+            let readable = keyframes.filter { $0 < start.seconds - 0.001 }
+            expect(Array(incomplete.keyframes.map(\.seconds).prefix(readable.count)), toMatch: readable)
+        }
         #expect(start.seconds > 0.2 && start.seconds < 3.9)
         #expect(isApproximately(try #require(missing.last).end.seconds, 4, tolerance: 0.1))
 
@@ -158,7 +174,9 @@ final class KeyframeScannerTests {
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
         let keyframes = try await scan(video)
         try moveFramesPastTheEnd(of: video) { $0 / 2 }
-        let missing = try await missingRanges(of: video)
+        let incomplete = try await incompleteVideo(video)
+        expectKeyframes(of: incomplete, among: keyframes)
+        let missing = incomplete.missing
         #expect(missing.count == 1)
         let end = try #require(missing.first).end
         #expect(end.seconds < 5.9)
@@ -227,20 +245,65 @@ final class KeyframeScannerTests {
         let reversed = (0..<count).reversed().map { data.subdata(in: edits + $0 * 12..<edits + ($0 + 1) * 12) }
         data.replaceSubrange(edits..<edits + count * 12, with: Data(reversed.joined()))
         try data.write(to: video)
-        #expect(try await scan(video).count >= 7)
+        let keyframes = try await scan(video)
+        #expect(keyframes.count >= 7)
 
         try moveFramesPastTheEnd(of: video) { _ in 0 }
-        let missing = try await missingRanges(of: video)
+        let incomplete = try await incompleteVideo(video)
+        expectKeyframes(of: incomplete, among: keyframes)
+        let missing = incomplete.missing
         // The first edit shows 1.8 s from the end of the video.
         #expect(missing.count == 1)
         #expect(isApproximately(try #require(missing.first).start.seconds, 1.8, tolerance: 0.04), "\(missing)")
     }
 
+    /// The first keyframe is only shown from its middle on.
+    @Test(arguments: [0.51, 0.53])
+    func aPartlyShownKeyframeIsKept(start: Double) async throws {
+        let long = try await TestVideo.make(seconds: 5)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let composition = try await Exporter.makeComposition(asset: AVURLAsset(url: long), ranges: [range(start, 5)])
+        let video = try await TestVideo.exportWithHeaderFirst(composition, in: folder)
+        let keyframes = try await scan(video)
+        #expect(keyframes.first == 0)
+        try TestVideo.keepFrames(0.6, of: video)
+        expectKeyframes(of: try await incompleteVideo(video), among: keyframes)
+    }
+
+    /// Compressed sound needs what comes right before it, too.
+    @Test func soundCanBeExportedFromTheEndOfAMissingPart() async throws {
+        let long = try await TestVideo.make(seconds: 8)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let sound = folder.appendingPathComponent("sound.m4a")
+        try TestVideo.writeSilence(seconds: 8, compressed: true, to: sound)
+        let original = folder.appendingPathComponent("with-sound.mov")
+        try await TestVideo.combine([(long, .video), (sound, .audio)], to: original) { _, _ in }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), in: folder)
+        try moveFramesPastTheEnd(of: video) { _ in 0 }
+        try moveFramesPastTheEnd(of: video, track: 1) { $0 / 2 }
+
+        let missing = try await missingRanges(of: video)
+        #expect(missing.count == 2, "\(missing)")
+        let end = try #require(missing.last).end
+        #expect(end.seconds < 7.5)
+        for milliseconds in [0, 5, 10, 20] as [Int64] {
+            let start = end + CMTime(value: milliseconds, timescale: 1000)
+            try await Exporter.export(asset: AVURLAsset(url: video),
+                                      timeRange: CMTimeRange(start: start, end: CMTime(value: 78, timescale: 10)),
+                                      to: folder.appendingPathComponent("rest-\(milliseconds).mov"),
+                                      fileType: .mov) { _ in }
+        }
+    }
+
     /// Makes the file end before the group of frames that `pick` returns for the number of groups.
-    private func moveFramesPastTheEnd(of video: URL, pick: (Int) -> Int) throws {
+    private func moveFramesPastTheEnd(of video: URL, track: Int = 0, pick: (Int) -> Int) throws {
         var data = try Data(contentsOf: video)
         // The locations of the groups of frames, after the version and count.
-        let table = try #require(data.range(of: Data("stco".utf8))).upperBound + 4
+        var table = 0
+        for _ in 0...track {
+            table = try #require(data.range(of: Data("stco".utf8), in: table..<data.count)).upperBound
+        }
+        table += 4
         let count = data[table..<table + 4].reduce(0) { $0 << 8 | Int($1) }
         try #require(count >= 3)
         let entry = table + 4 + pick(count) * 4
