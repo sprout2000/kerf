@@ -50,6 +50,13 @@ final class FollowedItem: Sendable {
     /// Where it was when it was last used. This never blocks.
     var lastKnownURL: URL { lastURL.withLock { $0 } }
 
+    /// Like `url`, but also follows the item if it or a folder it's in was moved.
+    var movedURL: URL {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return url }
+        return URL(fileURLWithPath: String(cString: buffer), isDirectory: original.hasDirectoryPath)
+    }
+
     /// The size of the file that was opened, even if another one has replaced it. Nil if it can't be read.
     var size: UInt64? {
         var item = stat()

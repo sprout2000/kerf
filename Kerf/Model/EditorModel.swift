@@ -517,8 +517,9 @@ final class EditorModel: ObservableObject {
                 if let volume, let folder = chosenExportFolder {
                     if isExportFolderDisconnected, let lostVolume, Self.isFile(folder, on: lostVolume) {
                         chosenExportFolder = Self.moved(folder, from: lostVolume, to: volume)
-                    } else if Self.isFile(folder, on: volume) {
-                        isExportFolderDisconnected = false
+                    } else if isExportFolderDisconnected, Self.isFile(folder, on: volume) {
+                        // It was on another disk, whose place this one has now.
+                        chosenExportFolder = nil
                     }
                 }
             } else {

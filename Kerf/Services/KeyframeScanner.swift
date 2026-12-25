@@ -303,7 +303,14 @@ enum KeyframeScanner {
 
         /// The size of the file with these samples, which can be another one.
         func size(of storage: URL?) throws -> UInt64? {
-            if let storage, storage.path != url?.path { return try KeyframeScanner.size(of: storage) }
+            if let storage, storage.path != url?.path {
+                do {
+                    return try KeyframeScanner.size(of: storage)
+                } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+                    // All its samples are missing, but those in other files may be there.
+                    return 0
+                }
+            }
             // It can grow, as during a download.
             if let size = openFile?.size ?? firstSize { return size }
             return try location.map(KeyframeScanner.size)

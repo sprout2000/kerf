@@ -2821,6 +2821,48 @@ final class EditorModelTests {
         try await wait(for: "quit") { hasQuit }
     }
 
+    /// As when both were on a hub that was connected again.
+    @Test func theExportFolderIsNotTakenForOneOnAnotherDisk() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let (first, second) = (folder.appendingPathComponent("first"), folder.appendingPathComponent("second"))
+        defer {
+            for url in [first, second] where FileManager.default.fileExists(atPath: url.path) {
+                try? hdiutil("detach", url.path, "-force")
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let disk = try await BlockingIO.runToEnd {
+            let (disk, other) = (try makeDisk("disk", in: folder), try makeDisk("other", in: folder))
+            try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", first.path)
+            try hdiutil("attach", other.path, "-nobrowse", "-mountpoint", second.path)
+            return disk
+        }
+        try FileManager.default.copyItem(at: source, to: first.appendingPathComponent("holiday.mov"))
+        try #require(await model.load(first.appendingPathComponent("holiday.mov")))
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        var unmounted: [String] = []
+        let observation = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)
+            .compactMap { ($0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)?.lastPathComponent }
+            .sink { unmounted.append($0) }
+        defer { observation.cancel() }
+        let otherVolume = try #require(try second.resourceValues(forKeys: [.volumeURLKey]).volume)
+        model.chosenExportFolder = otherVolume.appendingPathComponent("Exports", isDirectory: true)
+
+        try await BlockingIO.runToEnd {
+            try hdiutil("detach", second.path, "-force")
+            try hdiutil("detach", first.path, "-force")
+        }
+        try await wait(for: "the disks") {
+            model.errorMessage != nil && unmounted.contains("first") && unmounted.contains("second")
+        }
+        model.dismissError()
+        try await BlockingIO.runToEnd { try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", second.path) }
+        #expect(await model.load(second.appendingPathComponent("holiday.mov")))
+        #expect(model.segments.count == 2)
+        #expect(model.chosenExportFolder == nil)
+    }
+
     /// It would ask about the segments once more.
     @Test func aPendingLoadDoesNotAskWhileQuitting() async throws {
         let volume = StuckVolume()

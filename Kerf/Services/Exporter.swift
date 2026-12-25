@@ -741,7 +741,8 @@ enum Exporter {
                 let workFolder = try makeWorkFolder(url)
                 return (session, workFolder, FollowedItem(workFolder))
             }
-            func removeWorkFolder() { WorkFolders().remove(workFolder, at: work.url) }
+            // It can be in the export folder, which may have been moved.
+            func removeWorkFolder() { WorkFolders().remove(workFolder, at: work.movedURL) }
             do {
                 session.outputURL = try await work.currentURL.appendingPathComponent(name)
                 session.outputFileType = fileType
