@@ -405,7 +405,7 @@ final class EditorModel: ObservableObject {
             // The waiting seek may not be exact: the frames couldn't be looked up without the file.
             if isBack { startSeek(to: mediaTime(currentTime)) }
 
-            // Again even if it's the same video: a scan during the disconnection may have missed some.
+            // Again even if it's the same video: the disconnection may have interrupted the scan.
             scanKeyframes(asset: asset, track: videoTrack)
             return true
         } catch {

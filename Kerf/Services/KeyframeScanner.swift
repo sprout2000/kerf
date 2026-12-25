@@ -4,7 +4,7 @@ import AVFoundation
 /// by reading the compressed samples without decoding them.
 ///
 /// Finds none if an edit list hides them all, as in a short precise cut. Fails if there are none
-/// at all: the reader doesn't report frames that are missing from the file.
+/// at all, or if frames are missing from the end of the file, as after a download that stopped early.
 ///
 /// Times are on the asset's timeline, with edit lists applied, and are kept as `CMTime`:
 /// rounding one to just before its keyframe would pull the previous GOP into an export.
@@ -23,12 +23,16 @@ enum KeyframeScanner {
 
             var times: [CMTime] = []
             var hasKeyframes = false
+            // The reader stops at missing frames without an error, but only marks the real end with
+            // `permanentEmptyMedia`. The times can't tell: hidden frames may reach the end early.
+            var isComplete = false
             while let sample = output.copyNextSampleBuffer() {
                 if isCancelled() {
                     // Not from another thread: that isn't allowed during `copyNextSampleBuffer`.
                     reader.cancelReading()
                     throw CancellationError()
                 }
+                if sample.attachments[.permanentEmptyMedia] != nil { isComplete = true }
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
 
                 let attachments = sample.sampleAttachments.first
@@ -42,7 +46,7 @@ enum KeyframeScanner {
                 }
             }
             if reader.status == .failed, let error = reader.error { throw error }
-            guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
+            guard hasKeyframes, isComplete else { throw CocoaError(.fileReadCorruptFile) }
             return times.sorted()
         }
     }
