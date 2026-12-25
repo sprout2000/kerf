@@ -1,6 +1,46 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "“%@” can no longer be played. Its disk may have been disconnected, or the file may be damaged." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "„%@“ kann nicht mehr abgespielt werden. Möglicherweise wurde das Volume getrennt oder die Datei ist beschädigt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ya no se puede reproducir “%@”. Puede que se haya desconectado el disco o que el archivo esté dañado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Impossible de continuer à lire « %@ ». Le disque a peut-être été déconnecté ou le fichier est peut-être endommagé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@”を再生できなくなりました。ディスクの接続が解除されたか、ファイルが壊れている可能性があります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não é mais possível reproduzir “%@”. O disco pode ter sido desconectado ou o arquivo pode estar danificado."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "无法继续播放“%@”。磁盘可能已断开连接，或者文件可能已损坏。"
+          }
+        }
+      }
+    },
     "“%@” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V)." : {
       "localizations" : {
         "de" : {
