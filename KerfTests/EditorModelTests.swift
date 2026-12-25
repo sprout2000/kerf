@@ -1539,9 +1539,15 @@ final class EditorModelTests {
         let (window, _) = makeWindow(showing: PlayerView().environmentObject(model), width: 300, height: 200)
         window.orderFront(nil)
         defer { window.close() }
+        var scanCount = 0
+        model.scanForKeyframes = { asset, track in
+            scanCount += 1
+            return try await KeyframeScanner.scan(asset: asset, track: track)
+        }
         try #require(await model.load(video))
         try await waitForPlayer()
         try await waitForKeyframes()
+        let keyframes = model.keyframeTimes
         model.seek(to: 1)
         model.splitSelectedSegment()
         model.isExportSheetPresented = true
@@ -1584,16 +1590,26 @@ final class EditorModelTests {
         }
         #expect(await model.load(video))
         #expect(model.errorMessage == nil)
-        #expect(questionCount == (isChanged ? 1 : 0))
-        #expect((model.segments == segments) == !isChanged)
-        #expect((model.selectedSegmentID == selection) == !isChanged)
-        #expect(model.chosenExportFolder == (isChanged ? nil : folderForExports))
+        if isChanged {
+            #expect(questionCount == 1)
+            #expect(model.segments.count == 1)
+            #expect(!model.hasSegmentsToLose)
+            #expect(model.chosenExportFolder == nil)
+        } else {
+            #expect(questionCount == 0)
+            #expect(model.segments == segments)
+            #expect(model.selectedSegmentID == selection)
+            // They weren't exported, so they can still be lost.
+            #expect(model.hasSegmentsToLose)
+            #expect(model.chosenExportFolder == folderForExports)
+        }
+        try await waitForKeyframes()
+        #expect(model.keyframeTimes == keyframes)
+        #expect(scanCount == (isChanged ? 2 : 1))
         let time = isChanged ? 0 : 0.5
         try await waitForPlayer()
         try await wait(for: "the frame") { model.player.currentTime().seconds == time }
         #expect(model.currentTime == time)
-        // They weren't exported, so they can still be lost.
-        #expect(model.hasSegmentsToLose == !isChanged)
 
         model.togglePlay()
         #expect(model.player.timeControlStatus != .paused)

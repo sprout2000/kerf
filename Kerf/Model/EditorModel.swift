@@ -379,8 +379,8 @@ final class EditorModel: ObservableObject {
             self.mediaSummary = summary
             self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
             self.hasChapters = !chapterLocales.isEmpty
-            self.keyframeTimes = []
             if !isBack {
+                self.keyframeTimes = []
                 self.chosenExportFolder = nil
                 self.pendingSeek = nil
                 self.playhead.time = 0
@@ -402,9 +402,11 @@ final class EditorModel: ObservableObject {
                     Task { @MainActor in self?.playbackFailed(of: item) }
                 }
             player.replaceCurrentItem(with: item)
+            // The waiting seek may not be exact: the frames couldn't be looked up without the file.
             if isBack { startSeek(to: mediaTime(currentTime)) }
 
-            scanKeyframes(asset: asset, track: videoTrack)
+            // Reads the whole video, so not again if it's the same.
+            if !isBack || keyframeScan != .finished { scanKeyframes(asset: asset, track: videoTrack) }
             return true
         } catch {
             guard generation == loadGeneration else { return false }
