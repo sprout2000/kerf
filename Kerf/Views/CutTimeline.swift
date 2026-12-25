@@ -63,6 +63,7 @@ struct CutTimeline: View {
             let segments = model.segments
             let selectedID = model.selectedSegmentID
             let keyframes = model.keyframes
+            let missingRanges = model.missingRanges
             let current = playhead.time
 
             Canvas { ctx, size in
@@ -98,13 +99,15 @@ struct CutTimeline: View {
                     let path = Path(roundedRect: rect, cornerRadius: 4)
                     let opacity = segment.isEnabled ? (isSelected ? 0.7 : 0.42) : 0.14
                     ctx.fill(path, with: .color(segment.color.opacity(opacity)))
-                    if isSelected {
-                        ctx.stroke(path, with: .color(Color.primary.opacity(0.9)), lineWidth: 1.5)
-                        for hx in [rect.minX, rect.maxX] {
-                            let handle = CGRect(x: hx - Self.handleWidth / 2, y: rect.midY - 10,
-                                                width: Self.handleWidth, height: 20)
-                            ctx.fill(Path(roundedRect: handle, cornerRadius: Self.handleWidth / 2), with: .color(Color.primary))
-                        }
+                }
+                func drawHandles(of segment: Segment) {
+                    let rect = frame(of: segment)
+                    ctx.stroke(Path(roundedRect: rect, cornerRadius: 4),
+                               with: .color(Color.primary.opacity(0.9)), lineWidth: 1.5)
+                    for hx in [rect.minX, rect.maxX] {
+                        let handle = CGRect(x: hx - Self.handleWidth / 2, y: rect.midY - 10,
+                                            width: Self.handleWidth, height: 20)
+                        ctx.fill(Path(roundedRect: handle, cornerRadius: Self.handleWidth / 2), with: .color(Color.primary))
                     }
                 }
                 segments.filter { $0.id != selectedID }.forEach(draw)
@@ -120,6 +123,17 @@ struct CutTimeline: View {
                 ctx.stroke(seams, with: .color(Color.primary.opacity(0.6)), lineWidth: 1)
                 // The selected one is drawn last so it stays on top.
                 segments.filter { $0.id == selectedID }.forEach(draw)
+                // Over the segments, which may include the missing parts, but not over the handles.
+                for missing in missingRanges {
+                    let startX = x(missing.lowerBound)
+                    let part = CGRect(x: startX, y: band.minY,
+                                      width: max(2, x(missing.upperBound) - startX), height: band.height)
+                    var hatched = ctx
+                    hatched.clip(to: Path(roundedRect: band, cornerRadius: 6))
+                    hatched.clip(to: Path(part))
+                    hatched.stroke(Self.hatching(over: part), with: .color(Color.primary.opacity(0.5)), lineWidth: 1.5)
+                }
+                segments.filter { $0.id == selectedID }.forEach(drawHandles)
 
                 // Playhead
                 let px = x(current)
@@ -170,13 +184,23 @@ struct CutTimeline: View {
                         @unknown default: break
                         }
                     }
+                ForEach(model.missingRanges, id: \.lowerBound) { missing in
+                    let startX = position(of: missing.lowerBound, width: size.width)
+                    Rectangle()
+                        .frame(width: max(2, position(of: missing.upperBound, width: size.width) - startX), height: 4)
+                        // Below the segments, so it doesn't overlap them.
+                        .offset(x: startX, y: size.height - 4)
+                        .accessibilityElement()
+                        .accessibilityLabel(Text("Missing part", comment: "VoiceOver label of a part of the timeline whose frames are missing from the video file."))
+                        .accessibilityValue(Self.spokenRange(from: missing.lowerBound, to: missing.upperBound))
+                }
                 ForEach(Array(model.segments.enumerated()), id: \.element.id) { index, segment in
                     let span = span(of: segment, width: size.width)
                     // As wide as it is to clicks.
                     let spanWidth = max(Self.minimumClickWidth, span.endX - span.startX)
                     Button { model.selectSegment(segment.id, seek: true) } label: {
                         Rectangle()
-                            .frame(width: spanWidth, height: size.height - Self.bandTop)
+                            .frame(width: spanWidth, height: size.height - Self.bandTop - 4)
                     }
                     .buttonStyle(.plain)
                     .offset(x: (span.startX + span.endX - spanWidth) / 2, y: Self.bandTop)
@@ -189,12 +213,15 @@ struct CutTimeline: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 
+    private static func spokenRange(from start: Double, to end: Double) -> Text {
+        Text("\(TimeFormat.spoken(start)) to \(TimeFormat.spoken(end))", comment: "VoiceOver value of a segment: its start and end time, such as “5 seconds to 1 minute, 2 seconds”.")
+    }
+
     private static func spokenRange(of segment: Segment) -> Text {
+        guard !segment.isEnabled else { return spokenRange(from: segment.start, to: segment.end) }
         let start = TimeFormat.spoken(segment.start)
         let end = TimeFormat.spoken(segment.end)
-        return segment.isEnabled
-            ? Text("\(start) to \(end)", comment: "VoiceOver value of a segment: its start and end time, such as “5 seconds to 1 minute, 2 seconds”.")
-            : Text("\(start) to \(end), excluded from export", comment: "VoiceOver value of a segment that won't be exported: its start and end time.")
+        return Text("\(start) to \(end), excluded from export", comment: "VoiceOver value of a segment that won't be exported: its start and end time.")
     }
 
     /// Goes past the ends of the video, so that an edge grabbed off-centre can still reach them.
@@ -212,6 +239,16 @@ struct CutTimeline: View {
 
     private func span(of segment: Segment, width: CGFloat) -> (id: Segment.ID, startX: CGFloat, endX: CGFloat) {
         (segment.id, position(of: segment.start, width: width), position(of: segment.end, width: width))
+    }
+
+    /// Diagonal lines that cover `rect`, and go a little beyond it.
+    private static func hatching(over rect: CGRect) -> Path {
+        var lines = Path()
+        for x in stride(from: rect.minX, to: rect.maxX + rect.height, by: 7) {
+            lines.move(to: CGPoint(x: x, y: rect.minY))
+            lines.addLine(to: CGPoint(x: x - rect.height, y: rect.maxY))
+        }
+        return lines
     }
 
     /// Where segments of the same color touch and would look like one. New segments get another

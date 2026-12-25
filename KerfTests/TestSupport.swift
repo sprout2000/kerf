@@ -223,13 +223,16 @@ enum TestVideo {
         withExtendedLifetime(assets) {}
     }
 
-    /// Writes one second of silence.
-    static func writeSilence(to url: URL) throws {
+    /// Writes silence, as AAC if it's `compressed`.
+    static func writeSilence(seconds: Int = 1, compressed: Bool = false, to url: URL) throws {
+        let length = AVAudioFrameCount(seconds * 44_100)
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44_100)
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: length)
         else { throw TestSupportError.writerFailed(nil) }
-        buffer.frameLength = 44_100
-        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+        buffer.frameLength = length
+        let aac: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100,
+                                  AVNumberOfChannelsKey: 1]
+        try AVAudioFile(forWriting: url, settings: compressed ? aac : format.settings).write(from: buffer)
     }
 
     static func duration(of url: URL) async throws -> Double {
@@ -267,13 +270,14 @@ enum TestVideo {
         return Int(pixel[0])
     }
 
-    /// Exports to an MP4 file in `folder` that starts with its header, so that it can still be
+    /// Exports to a file in `folder`, MP4 by default, that starts with its header, so that it can still be
     /// opened after `keepFrames` has removed its last frames.
-    static func exportWithHeaderFirst(_ asset: AVAsset, in folder: URL) async throws -> URL {
-        let output = folder.appendingPathComponent("header-first.mp4")
+    static func exportWithHeaderFirst(_ asset: AVAsset, as fileType: AVFileType = .mp4,
+                                      in folder: URL) async throws -> URL {
+        let output = folder.appendingPathComponent(fileType == .mp4 ? "header-first.mp4" : "header-first.mov")
         let session = try #require(AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough))
         session.outputURL = output
-        session.outputFileType = .mp4
+        session.outputFileType = fileType
         session.shouldOptimizeForNetworkUse = true
         await session.export()
         try #require(session.status == .completed)
