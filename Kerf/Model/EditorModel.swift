@@ -1194,11 +1194,10 @@ final class EditorModel: ObservableObject {
             ? merge(selected, cutMode: options.cutMode).ranges
             : selected.map { exportRange(for: $0, cutMode: options.cutMode) }
 
-        /// Where the video is now, and a free name in the folder. Not on the main thread: if the folder's volume
-        /// doesn't respond, this waits for it.
-        func urls(_ video: FollowedItem, _ folder: FollowedItem, suffix: String) async throws -> (URL, URL) {
+        /// Not on the main thread: if the folder's volume doesn't respond, this waits for it.
+        func freeName(in folder: FollowedItem, suffix: String) async throws -> String {
             try await BlockingIO.run { [findUniqueURL] _ in
-                (video.url, findUniqueURL(folder.url, baseName, suffix, ext))
+                findUniqueURL(folder.url, baseName, suffix, ext).lastPathComponent
             }
         }
 
@@ -1228,12 +1227,12 @@ final class EditorModel: ObservableObject {
                         exportStatus = String(localized: "Exporting segment \(i + 1) of \(ranges.count)…")
                         let (start, end) = (selected[i].start, selected[i].end)
                         let stamp = "-\(TimeFormat.fileStamp(start))-\(TimeFormat.fileStamp(end))"
-                        let (source, output) = try await urls(video, folder, suffix: stamp)
+                        let name = try await freeName(in: folder, suffix: stamp)
                         let count = Double(ranges.count)
                         do {
                             let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
-                                try await Exporter.export(asset: asset, source: source, timeRange: range, to: output,
-                                                          suffix: stamp, fileType: fileType,
+                                try await Exporter.export(asset: asset, source: video, timeRange: range, to: folder,
+                                                          name: name, suffix: stamp, fileType: fileType,
                                                           makeWorkFolder: makeWorkFolder) { p in
                                     Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
                                 }
@@ -1249,10 +1248,10 @@ final class EditorModel: ObservableObject {
                         ? String(localized: "Exporting…")
                         : String(localized: "Merging \(selected.count) segments…")
                     let suffix = "-cut"
-                    let (source, output) = try await urls(video, folder, suffix: suffix)
+                    let name = try await freeName(in: folder, suffix: suffix)
                     let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder, assetCopy, cutPlacements] in
-                        try await Exporter.exportMerged(asset: asset, copy: assetCopy, source: source, ranges: ranges,
-                                                        to: output, suffix: suffix, fileType: fileType,
+                        try await Exporter.exportMerged(asset: asset, copy: assetCopy, source: video, ranges: ranges,
+                                                        to: folder, name: name, suffix: suffix, fileType: fileType,
                                                         placements: cutPlacements,
                                                         makeWorkFolder: makeWorkFolder) { p in
                             Task { @MainActor in self.exportProgress = p }

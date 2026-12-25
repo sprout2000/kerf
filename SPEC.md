@@ -255,6 +255,7 @@ Edits can't be undone and aren't saved, so Kerf asks before they are lost.
 | `Kerf/Services/FrameStepper.swift` | Exact frame times |
 | `Kerf/Services/KeyboardLayout.swift` | Makes shortcuts work with different keyboard layouts |
 | `Kerf/Services/WorkFolders.swift` | Temporary folders for exports |
+| `Kerf/Services/FollowedItem.swift` | Finds files and folders again after their disk was renamed |
 | `Kerf/Services/BlockingIO.swift` | Keeps the app responsive when a disk isn't |
 | `Kerf/Views/` | User interface |
 | `Kerf/Localizable.xcstrings` | Texts in seven languages |

@@ -62,12 +62,10 @@ func makeDisk(_ name: String, named volumeName: String = "KerfTest", in folder: 
 }
 
 /// A disk that moves when it's renamed, as only those in /Volumes do.
-final class RenamableDisk: @unchecked Sendable {
+struct RenamableDisk {
     let old: URL, new: URL
     let image: URL
     private let folder: URL
-    private let lock = NSLock()
-    private var isRenamed = false
 
     init() throws {
         let id = UUID().uuidString.prefix(8)
@@ -81,10 +79,7 @@ final class RenamableDisk: @unchecked Sendable {
 
     /// Only the first call does. Waits until it's done.
     func rename() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !isRenamed else { return }
-        isRenamed = true
+        guard FileManager.default.fileExists(atPath: old.path) else { return }
         do {
             try run("/usr/sbin/diskutil", ["rename", old.path, new.lastPathComponent])
         } catch {
@@ -467,4 +462,30 @@ final class StuckVolume: Sendable {
     }
 
     func release() { semaphore.signal() }
+}
+
+extension Exporter {
+    /// `export` to a file in a folder that needs no following.
+    @discardableResult
+    static func export(asset: AVAsset, source: URL? = nil, timeRange: CMTimeRange?, to url: URL, suffix: String = "",
+                       fileType: AVFileType, makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
+                       progress: @escaping @Sendable (Double) -> Void,
+                       finish: (URL) async throws -> Void = { _ in }) async throws -> URL {
+        try await export(asset: asset, source: source.map(FollowedItem.init), timeRange: timeRange,
+                         to: FollowedItem(url.deletingLastPathComponent()), name: url.lastPathComponent, suffix: suffix,
+                         fileType: fileType, makeWorkFolder: makeWorkFolder, progress: progress, finish: finish)
+    }
+
+    /// The same for `exportMerged`.
+    @discardableResult
+    static func exportMerged(asset: AVAsset, copy: AVURLAsset? = nil, source: URL? = nil, ranges: [CMTimeRange],
+                             to url: URL, suffix: String = "", fileType: AVFileType,
+                             placements: [CutPlacement] = CutPlacement.all,
+                             makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
+                             progress: @escaping @Sendable (Double) -> Void) async throws -> MergedExport {
+        try await exportMerged(asset: asset, copy: copy, source: source.map(FollowedItem.init), ranges: ranges,
+                               to: FollowedItem(url.deletingLastPathComponent()), name: url.lastPathComponent,
+                               suffix: suffix, fileType: fileType, placements: placements,
+                               makeWorkFolder: makeWorkFolder, progress: progress)
+    }
 }
