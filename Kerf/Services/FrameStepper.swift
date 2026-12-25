@@ -31,9 +31,43 @@ struct FrameStepper {
         }
     }
 
-    /// A multiple of a track's timescale, so frame times convert without rounding.
-    static func timescale(for trackScale: CMTimeScale) -> CMTimeScale {
-        trackScale > 0 ? trackScale * max(1, 90_000 / trackScale) : 90_000
+    /// What a stepper needs to know about a track. Loading it doesn't read any frames.
+    struct Source {
+        let track: AVAssetTrack
+        let segments: [AVAssetTrackSegment]
+        let duration: CMTime
+        let frameRate: Double
+        /// A multiple of the track's timescale, so frame times convert without rounding.
+        let timescale: CMTimeScale
+
+        init(_ track: AVAssetTrack, duration: CMTime) async throws {
+            let (trackScale, segments) = try await track.load(.naturalTimeScale, .segments)
+            self.track = track
+            self.segments = segments
+            self.duration = duration
+            self.frameRate = try await FrameStepper.frameRate(of: track) ?? 30
+            self.timescale = trackScale > 0 ? trackScale * max(1, 90_000 / trackScale) : 90_000
+        }
+
+        /// Reads the first frame from the file.
+        func frames() -> FrameStepper {
+            FrameStepper(track: track, segments: segments, duration: duration, frameRate: frameRate,
+                         timescale: timescale)
+        }
+    }
+
+    /// Nil if the track doesn't say.
+    static func frameRate(of track: AVAssetTrack) async throws -> Double? {
+        let (nominal, minFrame) = try await track.load(.nominalFrameRate, .minFrameDuration)
+        let minSeconds = minFrame.seconds
+        // `nominalFrameRate` is a Float; at a constant rate the frame duration is
+        // exact (24000/1001), so frame times don't drift in long videos.
+        if minSeconds > 0, nominal <= 0 || abs(Double(nominal) * minSeconds - 1) < 1e-5 {
+            return 1 / minSeconds
+        }
+        // Not the frame duration: on variable-frame-rate video the shortest frame
+        // interval can be much shorter than the typical one.
+        return nominal > 0 ? Double(nominal) : nil
     }
 
     /// The video may end a little before its track does.

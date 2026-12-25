@@ -427,11 +427,8 @@ final class EditorModel: ObservableObject {
             guard let videoTrack = try await Self.displayedVideoTrack(of: asset) else {
                 throw EditorError.unsupported(url.lastPathComponent)
             }
-            let (trackScale, segments) = try await videoTrack.load(.naturalTimeScale, .segments)
-            let timescale = FrameStepper.timescale(for: trackScale)
-            let fps = try await Self.frameRate(of: videoTrack) ?? 30
-            let frameStepper = FrameStepper(track: videoTrack, segments: segments,
-                                            duration: cmDuration, frameRate: fps, timescale: timescale)
+            let frameSource = try await FrameStepper.Source(videoTrack, duration: cmDuration)
+            let frameStepper = frameSource.frames()
             let summary = await Self.describe(tracks: tracks)
             let chapterLocales = (try? await asset.load(.availableChapterLocales)) ?? []
             guard generation == loadGeneration else { return false }
@@ -464,9 +461,9 @@ final class EditorModel: ObservableObject {
             self.fileVersion = fileVersion
             self.duration = seconds
             self.assetDuration = cmDuration
-            self.timescale = timescale
+            self.timescale = frameSource.timescale
             self.frameStepper = frameStepper
-            self.frameRate = fps
+            self.frameRate = frameSource.frameRate
             self.mediaSummary = summary
             self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
             self.hasChapters = !chapterLocales.isEmpty
@@ -525,20 +522,6 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Nil if the track doesn't say.
-    private static func frameRate(of track: AVAssetTrack) async throws -> Double? {
-        let (nominal, minFrame) = try await track.load(.nominalFrameRate, .minFrameDuration)
-        let minSeconds = minFrame.seconds
-        // `nominalFrameRate` is a Float; at a constant rate the frame duration is
-        // exact (24000/1001), so frame times don't drift in long videos.
-        if minSeconds > 0, nominal <= 0 || abs(Double(nominal) * minSeconds - 1) < 1e-5 {
-            return 1 / minSeconds
-        }
-        // Not the frame duration: on variable-frame-rate video the shortest frame
-        // interval can be much shorter than the typical one.
-        return nominal > 0 ? Double(nominal) : nil
-    }
-
     /// The first enabled video track. A disabled one, such as chapter images, may come before it.
     private static func displayedVideoTrack(of asset: AVAsset) async throws -> AVAssetTrack? {
         let tracks = try await asset.loadTracks(withMediaType: .video)
@@ -590,7 +573,7 @@ final class EditorModel: ObservableObject {
             case .video:
                 let rect = CGRect(origin: .zero, size: size).applying(transform)
                 var part = "\(codec) \(Int(abs(rect.width)))×\(Int(abs(rect.height)))"
-                if let fps = try? await frameRate(of: track) {
+                if let fps = try? await FrameStepper.frameRate(of: track) {
                     // Three digits tell 23.976 from 24.
                     part += " \(fps.formatted(.number.precision(.fractionLength(0...3)))) fps"
                 }
