@@ -229,11 +229,26 @@ final class KeyframeScannerTests {
     /// These don't have a list with the locations of their frames.
     @Test func aCompleteTransportStreamIsNotCalledIncomplete() async throws {
         let all = try await scan()
-        let sound = folder.appendingPathComponent("sound.m4a")
-        try TestVideo.writeSilence(seconds: 2, compressed: true, to: sound)
-        let stream = try await TestVideo.makeTransportStream(from: source, sound: sound, in: folder)
+        let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
         #expect(try await scan(stream).count == all.count)
         #expect(try await AVURLAsset(url: stream).loadTracks(withMediaType: .audio).count == 1)
+    }
+
+    /// They don't say how long they should be, so one that was cut off is just a shorter video.
+    @Test func allThatIsLeftOfATransportStreamCanBeExported() async throws {
+        let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
+        let complete = try await TestVideo.duration(of: stream)
+        let data = try Data(contentsOf: stream)
+        // In the middle of a packet of 188 bytes.
+        try data.prefix(data.count / 188 / 2 * 188 + 77).write(to: stream)
+
+        let left = try await TestVideo.duration(of: stream)
+        #expect(left > complete * 0.3 && left < complete * 0.7)
+        #expect(try await !scan(stream).isEmpty)
+        let output = folder.appendingPathComponent("left.mov")
+        try await Exporter.export(asset: AVURLAsset(url: stream), timeRange: range(0, left),
+                                  to: output, fileType: .mov) { _ in }
+        #expect(isApproximately(try await TestVideo.duration(of: output), left, tolerance: 0.05))
     }
 
     /// Edits can show the end of the video first. Having read the last frame doesn't mean then that
