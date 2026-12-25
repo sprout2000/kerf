@@ -43,7 +43,7 @@ struct WorkFolders {
     func remember(_ folder: URL, volume: String?) {
         var entry: [String: Any] = ["process": Int(getpid()), "launch": launch]
         entry["volume"] = volume
-        entry["pathOnVolume"] = Self.pathOnVolume(of: folder)
+        entry["pathOnVolume"] = folder.pathOnVolume
         defaults.set(entry, forKey: Self.keyPrefix + folder.path)
     }
 
@@ -178,17 +178,6 @@ struct WorkFolders {
 
     private static func marker(in folder: URL) -> URL { folder.appendingPathComponent(".kerf-export") }
 
-    /// The path of an existing folder within its volume. Not for the startup disk, which doesn't move.
-    private static func pathOnVolume(of folder: URL) -> String? {
-        // Both in the same form: one could start with /private, and the other without.
-        guard let values = try? folder.resourceValues(forKeys: [.volumeURLKey, .canonicalPathKey]),
-              let path = values.canonicalPath,
-              let root = try? values.volume?.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath,
-              root != "/", path.hasPrefix(root + "/")
-        else { return nil }
-        return String(path.dropFirst(root.count + 1))
-    }
-
     /// Identifies the volume the folder is on, or would be on if it's gone.
     static func volume(of folder: URL) -> String? {
         var url = folder
@@ -201,13 +190,5 @@ struct WorkFolders {
         // Not every volume has a UUID.
         let values = try? url.resourceValues(forKeys: [.volumeUUIDStringKey, .volumeURLKey])
         return values?.volumeUUIDString ?? values?.volume?.path
-    }
-}
-
-private extension statfs {
-    /// What was mounted, such as `//user@server/share`. Nil for local volumes.
-    var networkAddress: String? {
-        guard f_flags & UInt32(MNT_LOCAL) == 0 else { return nil }
-        return withUnsafeBytes(of: f_mntfromname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
 }

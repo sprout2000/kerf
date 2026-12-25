@@ -154,7 +154,7 @@ final class EditorModel: ObservableObject {
     /// Where a file is on its disk, wherever that is mounted.
     private struct PlaceOnDisk: Equatable {
         let disk: String
-        let path: [String]
+        let path: String
     }
     private var placeOnDisk: PlaceOnDisk?
     /// Where the disk with the video was mounted until it was disconnected.
@@ -439,19 +439,17 @@ final class EditorModel: ObservableObject {
             foundURL = url
             let earlierChanges = changedVolumes.count
             let (volume, fileVersion, placeOnDisk) = try await BlockingIO.run { _ in
-                let values = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [
-                    .volumeURLKey, .fileSizeKey, .contentModificationDateKey, .volumeUUIDStringKey, .canonicalPathKey,
+                let file = url.resolvingSymlinksInPath()
+                let values = try? file.resourceValues(forKeys: [
+                    .volumeURLKey, .fileSizeKey, .contentModificationDateKey, .volumeUUIDStringKey,
                 ])
                 var version: FileVersion?
                 if let size = values?.fileSize, let date = values?.contentModificationDate {
                     version = FileVersion(size: size, modificationDate: date)
                 }
                 var place: PlaceOnDisk?
-                if let disk = values?.volumeUUIDString, let path = values?.canonicalPath,
-                   let root = try? values?.volume?.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath,
-                   case let (path, root) = (URL(fileURLWithPath: path).pathComponents,
-                                            URL(fileURLWithPath: root).pathComponents), path.starts(with: root) {
-                    place = PlaceOnDisk(disk: disk, path: Array(path.dropFirst(root.count)))
+                if let disk = values?.volumeUUIDString, let path = file.pathOnVolume {
+                    place = PlaceOnDisk(disk: disk, path: path)
                 }
                 return (values?.volume, version, place)
             }
@@ -1160,9 +1158,10 @@ final class EditorModel: ObservableObject {
         for segment in segments {
             let range = exportRange(for: segment, cutMode: .keyframe)
             let markedStart = mediaTime(segment.start)
-            let latestEnd = ranges.map(\.end).max() ?? .zero
             // A keyframe just after the marked start counts too, but leaves no gap.
-            if let last = ranges.last, last.end == latestEnd, min(range.start, markedStart) <= last.end,
+            let earliestStart = min(range.start, markedStart)
+            let latestEnd = ranges.map(\.end).max() ?? .zero
+            if let last = ranges.last, last.end == latestEnd, earliestStart <= last.end,
                last.end <= markedStart {
                 // Keep the start: moving it back could repeat a range before the last one.
                 ranges[ranges.count - 1] = CMTimeRange(start: last.start, end: range.end)
@@ -1171,7 +1170,7 @@ final class EditorModel: ObservableObject {
                 ranges.append(exportRange(for: segment, cutMode: .precise))
                 startsSomeWhereMarked = true
             } else {
-                if !ranges.isEmpty { kept += max(0, (markedStart - range.start).seconds) }
+                if !ranges.isEmpty { kept += (markedStart - earliestStart).seconds }
                 ranges.append(range)
             }
         }
