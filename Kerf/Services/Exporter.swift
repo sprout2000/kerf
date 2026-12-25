@@ -430,6 +430,7 @@ enum Exporter {
                              source: URL? = nil,
                              ranges: [CMTimeRange],
                              to url: URL,
+                             suffix: String = "",
                              fileType: AVFileType,
                              placements: [CutPlacement] = CutPlacement.all,
                              makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
@@ -443,16 +444,22 @@ enum Exporter {
                 compositions.append(composition)
             }
         }
-        return try await exportFirstUsable(compositions) { composition, acceptsEarlyFrame in
+        // If there may be another attempt, each only fills half of what is left, so that the progress never
+        // goes back.
+        var progressStart = 0.0
+        let merged = try await exportFirstUsable(compositions) { composition, acceptsEarlyFrame in
+            let start = progressStart
+            let share = compositions.count == 1 ? 1 : (1 - start) / 2
+            progressStart += share
             // The video matters more than these, so it's exported even if they can't be read.
             let details = (try? await trackDetails(of: asset, in: composition, for: fileType)) ?? [:]
             var early: CMTime?
             do {
                 // A composition has no metadata of its own.
                 let saved = try await export(asset: composition, source: source, timeRange: nil,
-                                             metadata: asset.load(.metadata), to: url,
+                                             metadata: asset.load(.metadata), to: url, suffix: suffix,
                                              fileType: fileType, makeWorkFolder: makeWorkFolder,
-                                             progress: progress) { file in
+                                             progress: { progress(start + share * $0) }) { file in
                     let output = AVURLAsset(url: file)
                     try await checkForGaps(in: output, composition: composition, source: asset)
                     if hasCuts {
@@ -468,6 +475,9 @@ enum Exporter {
                 throw await whatIsIncomplete(in: asset, source: source, ranges: ranges, fileType: fileType)
             }
         }
+        // The caller may have given up, and another export may be showing its progress.
+        if !Task.isCancelled { progress(1) }
+        return merged
     }
 
     /// Exports the first attempt that has no gap and no early frame. If there's none, a frame that comes
@@ -603,7 +613,8 @@ enum Exporter {
     }
 
     /// Exports to `url`, or to a free name beside it if `url` is taken by the time the export
-    /// finishes. Returns where the file was saved. The asset's own metadata is kept unless
+    /// finishes. That one keeps `suffix`, the end of the name in `url`, even if the name is too long.
+    /// Returns where the file was saved. The asset's own metadata is kept unless
     /// `metadata` replaces it. `source` is where the video is now, if that may have changed since the
     /// asset was loaded, as when its disk was renamed. `finish` can change the exported file before it's
     /// moved to `url`.
@@ -615,6 +626,7 @@ enum Exporter {
                        timeRange: CMTimeRange?,
                        metadata: [AVMetadataItem]? = nil,
                        to url: URL,
+                       suffix: String = "",
                        fileType: AVFileType,
                        makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
                        progress: @escaping @Sendable (Double) -> Void,
@@ -647,7 +659,7 @@ enum Exporter {
             let types = try await AVURLAsset(url: workURL).load(.tracks).map(\.mediaType)
             guard types.contains(where: [.video, .audio, .muxed].contains) else { throw ExportError.noPictureOrSound }
             try await finish(workURL)
-            let saved = try await moveIntoPlace(workURL, url)
+            let saved = try await moveIntoPlace(workURL, url, suffix: suffix)
             // Not waited for: cancelling meanwhile could make the saved file count as cancelled.
             DispatchQueue(label: "Exporter", qos: .utility).async(execute: removeWorkFolder)
             // The caller may have given up, and another export may be showing its progress.
@@ -713,7 +725,7 @@ enum Exporter {
     /// Throws if the file can't be read, as when its disk was disconnected.
     private static func checkCanRead(_ file: URL) async throws {
         guard try await BlockingIO.run({ _ in canRead(file) }) else {
-            throw ExportError.unreadableVideo(file.lastPathComponent)
+            throw ExportError.unreadableVideo(file.shownName)
         }
     }
 
@@ -736,7 +748,7 @@ enum Exporter {
         do {
             try Data().write(to: probe, options: .withoutOverwriting)
         } catch CocoaError.fileNoSuchFile {
-            throw ExportError.folderNotFound(folder.lastPathComponent)
+            throw ExportError.folderNotFound(folder.shownName)
         } catch let error as CocoaError {
             // The message names the file, which should be the one being exported.
             throw CocoaError(error.code, userInfo: [NSFilePathErrorKey: url.path, NSUnderlyingErrorKey: error])
@@ -746,7 +758,7 @@ enum Exporter {
 
     /// Moves a finished export to `url` without overwriting, taking another name if needed. Once
     /// cancelled, it leaves no file there: the caller may have stopped waiting for it.
-    private static func moveIntoPlace(_ file: URL, _ url: URL) async throws -> URL {
+    private static func moveIntoPlace(_ file: URL, _ url: URL, suffix: String) async throws -> URL {
         var destination = url
         while true {
             try Task.checkCancellation()
@@ -756,10 +768,13 @@ enum Exporter {
                 }
                 break
             } catch CocoaError.fileWriteFileExists {
+                let name = url.deletingPathExtension().lastPathComponent
+                // A number may follow the suffix.
+                let suffixStart = name.range(of: suffix, options: .backwards)?.lowerBound
                 destination = try await BlockingIO.runToEnd {
                     uniqueURL(in: url.deletingLastPathComponent(),
-                              baseName: url.deletingPathExtension().lastPathComponent,
-                              ext: url.pathExtension)
+                              baseName: String(name[..<(suffixStart ?? name.endIndex)]),
+                              suffix: suffixStart == nil ? "" : suffix, ext: url.pathExtension)
                 }
             }
         }
@@ -771,6 +786,11 @@ enum Exporter {
         }
         return destination
     }
+}
+
+extension URL {
+    /// The name of the file as the Finder shows it: a slash there is a colon on disk.
+    var shownName: String { lastPathComponent.replacingOccurrences(of: ":", with: "/") }
 }
 
 /// Everything in a movie file but its media data, which can be many gigabytes.
