@@ -151,6 +151,32 @@ struct CutTimelineTests {
         #expect(try brightness(other) < inside + 0.3)
     }
 
+    /// It can be clicked beside where it is, which can be many seconds away in a long video.
+    @MainActor @Test(arguments: [CGFloat(397), 403])
+    func clickingAVeryShortSegmentStaysWithinIt(x: CGFloat) async throws {
+        let source = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let model = EditorModel()
+        try #require(await model.load(source))
+        let segment = Segment(start: model.duration / 2, end: model.duration / 2 * 1.002, colorIndex: 0)
+        model.segments = [segment]
+        model.selectedSegmentID = nil
+        let (window, view) = makeWindow(showing: CutTimeline(playhead: model.playhead).environmentObject(model),
+                                        width: 800, height: 66)
+        defer { window.close() }
+        window.orderFront(nil)
+        view.layoutSubtreeIfNeeded()
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try #require(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: x, y: 30), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)))
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(model.selectedSegmentID == segment.id)
+        #expect((segment.start...segment.end).contains(model.currentTime), "\(model.currentTime)")
+    }
+
     /// One that took long to open, while the previous one could still be used.
     @MainActor @Test(arguments: [CGFloat(60), 30])
     func aDragDoesNotGoOnInTheNextVideo(y: CGFloat) async throws {
@@ -192,6 +218,18 @@ struct CutTimelineTests {
         Set(try range.map { try #require(image.colorAt(x: $0, y: 25)) })
     }
 
+    /// Whether the lines between these positions go to the left on their way down.
+    private func linesGoLeft(_ range: ClosedRange<Int>, in image: NSBitmapImageRep) throws -> Bool {
+        func row(_ y: Int) throws -> [CGFloat] {
+            try range.map { try #require(image.colorAt(x: $0, y: y)).alphaComponent }
+        }
+        let (upper, lower) = (try row(24), try row(26))
+        func match(_ shift: Int) -> CGFloat {
+            upper.indices.dropFirst(2).dropLast(2).map { upper[$0] * lower[$0 + shift] }.reduce(0, +)
+        }
+        return match(-2) > match(2)
+    }
+
     /// Also over a segment, whether it's selected or not.
     @MainActor @Test(arguments: [false, true])
     func theMissingPartIsHatched(isSelected: Bool) async throws {
@@ -214,6 +252,7 @@ struct CutTimelineTests {
         for x in stride(from: start + 4, to: 770, by: 10) {
             #expect(try colors(x...x + 10, in: image).count > 1, "No line at \(x)")
         }
+        #expect(try linesGoLeft(start + 4...760, in: image))
     }
 
     @MainActor @Test func theDamagedPartIsHatched() async throws {
@@ -232,6 +271,8 @@ struct CutTimelineTests {
             #expect(try colors(x...x + 10, in: image).count > 1, "No line at \(x)")
         }
         #expect(try colors(405...760, in: image).count == 1)
+        // Unlike missing parts, which can't be exported.
+        #expect(try !linesGoLeft(215...385, in: image))
     }
 
     private func clicked(_ x: CGFloat, _ spans: [(id: String, startX: CGFloat, endX: CGFloat)],

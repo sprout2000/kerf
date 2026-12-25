@@ -68,7 +68,8 @@ struct CutTimeline: View {
             let segments = model.segments
             let selectedID = model.selectedSegmentID
             let keyframes = model.keyframes
-            let hatchedRanges = model.missingRanges + model.damagedRanges
+            let hatchedRanges = model.missingRanges.map { (range: $0, isDamaged: false) }
+                + model.damagedRanges.map { (range: $0, isDamaged: true) }
             let current = playhead.time
 
             Canvas { ctx, size in
@@ -129,14 +130,15 @@ struct CutTimeline: View {
                 // The selected one is drawn last so it stays on top.
                 segments.filter { $0.id == selectedID }.forEach(draw)
                 // Over the segments, which may include these parts, but not over the handles.
-                for range in hatchedRanges {
+                for (range, isDamaged) in hatchedRanges {
                     let startX = x(range.lowerBound)
                     let part = CGRect(x: startX, y: band.minY,
                                       width: max(2, x(range.upperBound) - startX), height: band.height)
                     var hatched = ctx
                     hatched.clip(to: Path(roundedRect: band, cornerRadius: 6))
                     hatched.clip(to: Path(part))
-                    hatched.stroke(Self.hatching(over: part), with: .color(Color.primary.opacity(0.5)), lineWidth: 1.5)
+                    hatched.stroke(Self.hatching(over: part, isMirrored: isDamaged),
+                                   with: .color(Color.primary.opacity(0.5)), lineWidth: 1.5)
                 }
                 segments.filter { $0.id == selectedID }.forEach(drawHandles)
 
@@ -247,6 +249,14 @@ struct CutTimeline: View {
         model.clamped(unclampedTime(at: x, width: width))
     }
 
+    /// Where a click moves the playhead. Short segments can be clicked beside where they are, which can
+    /// be many seconds away.
+    private func clickTime(at x: CGFloat, width: CGFloat) -> Double {
+        let time = time(at: x, width: width)
+        guard let clickTarget, let segment = model.segment(clickTarget) else { return time }
+        return min(max(time, segment.start), segment.end)
+    }
+
     private func position(of t: Double, width: CGFloat) -> CGFloat {
         inset + CGFloat(t / max(model.duration, 0.000_1)) * (width - inset * 2)
     }
@@ -255,12 +265,13 @@ struct CutTimeline: View {
         (segment.id, position(of: segment.start, width: width), position(of: segment.end, width: width))
     }
 
-    /// Diagonal lines that cover `rect`, and go a little beyond it.
-    private static func hatching(over rect: CGRect) -> Path {
+    /// Diagonal lines that cover `rect`, and go a little beyond it. Mirrored for damaged parts: these can be
+    /// exported, but missing ones can't.
+    private static func hatching(over rect: CGRect, isMirrored: Bool) -> Path {
         var lines = Path()
         for x in stride(from: rect.minX, to: rect.maxX + rect.height, by: 7) {
-            lines.move(to: CGPoint(x: x, y: rect.minY))
-            lines.addLine(to: CGPoint(x: x - rect.height, y: rect.maxY))
+            lines.move(to: CGPoint(x: x, y: isMirrored ? rect.maxY : rect.minY))
+            lines.addLine(to: CGPoint(x: x - rect.height, y: isMirrored ? rect.minY : rect.maxY))
         }
         return lines
     }
@@ -380,7 +391,7 @@ struct CutTimeline: View {
                 guard let kind = drag else { return }
                 switch kind {
                 case .scrub:
-                    model.scrub(to: time(at: value.location.x, width: width))
+                    model.scrub(to: clickTime(at: value.location.x, width: width))
                 case .edge(var edgeDrag, let id):
                     let newTime = edgeDrag.newTime(pointerTime: unclampedTime(at: value.location.x, width: width),
                                                    translation: value.translation.width)
@@ -404,7 +415,7 @@ struct CutTimeline: View {
                 if Self.isClick(value.translation), draggedVideo == model.url {
                     if let clickTarget {
                         model.selectSegment(clickTarget, seek: false)
-                        model.scrub(to: time(at: value.location.x, width: width))
+                        model.scrub(to: clickTime(at: value.location.x, width: width))
                     } else if case .edge(_, let id) = beginDrag(at: value.startLocation, width: width) {
                         // It already is selected, but the list scrolls back to it.
                         model.selectSegment(id, seek: false)
