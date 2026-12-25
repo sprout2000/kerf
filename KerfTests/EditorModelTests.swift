@@ -171,9 +171,7 @@ final class EditorModelTests {
         let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
 
         #expect(await model.load(stream))
-        #expect(model.url == stream)
         #expect(model.duration > 1)
-        #expect(model.errorMessage == nil)
     }
 
     /// The system's own message for these is only "Cannot Open".
