@@ -240,40 +240,14 @@ enum TestVideo {
         try data.write(to: video)
     }
 
-    /// Makes the header claim that the video lasts this many seconds. The frames stay the same.
-    static func claimDuration(_ seconds: Int64, of video: URL) throws {
-        let data = try Data(contentsOf: video)
-        let header = try #require(data.range(of: Data("moov".utf8))).lowerBound - 4
-        // The frames come first, so making the header longer doesn't move them.
-        try #require(try #require(data.range(of: Data("mdat".utf8))).lowerBound < header)
-        try (data[..<header] + claimingDuration(seconds, in: Data(data[header...]))).write(to: video)
-    }
-
-    /// Rewrites the boxes that hold the duration as version 1, which has 64 bits for it.
-    private static func claimingDuration(_ seconds: Int64, in boxes: Data) -> Data {
-        func bytes<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.bigEndian) { Data($0) } }
-        var result = Data(), rest = boxes
-        while rest.count >= 8 {
-            let size = rest.prefix(4).reduce(0) { $0 << 8 | Int($1) }
-            guard size >= 8, size <= rest.count else { break }
-            let type = Data(rest.dropFirst(4).prefix(4))
-            var content = Data(rest.prefix(size).dropFirst(8))
-            switch String(decoding: type, as: UTF8.self) {
-            case "moov", "trak", "edts":
-                content = claimingDuration(seconds, in: content)
-            case "mvhd":
-                // Version, both dates, 1 unit per second, duration.
-                content = bytes(UInt32(1) << 24) + Data(count: 16) + bytes(UInt32(1)) + bytes(seconds) + content[20...]
-            case "elst":
-                // Version, one edit: duration, start, speed.
-                content = bytes(UInt32(1) << 24) + bytes(UInt32(1)) + bytes(seconds) + bytes(Int64(0))
-                    + content[16..<20]
-            default: break
-            }
-            result += bytes(UInt32(content.count + 8)) + type + content
-            rest = Data(rest.dropFirst(size))
-        }
-        return result + rest
+    /// Makes the file claim that the video lasts this many seconds. Not more than 2^53: AVFoundation
+    /// writes a wrong duration then.
+    static func claimDuration(_ seconds: Int64, of video: URL) async throws {
+        let movie = AVMutableMovie(url: video)
+        movie.timescale = 1
+        let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        track.scaleTimeRange(try await track.load(.timeRange), toDuration: CMTime(value: seconds, timescale: 1))
+        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
     }
 
     /// Writes silence, as AAC if it's `compressed`.
