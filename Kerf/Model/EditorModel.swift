@@ -145,6 +145,7 @@ final class EditorModel: ObservableObject {
     private var volumeObservations: Set<AnyCancellable> = []
     /// Where the disk with the video is mounted.
     private var volume: URL?
+    private var isOnNetwork = false
     /// Tells whether a file was changed.
     private struct FileVersion: Equatable {
         let size: Int
@@ -183,7 +184,7 @@ final class EditorModel: ObservableObject {
     var checkLimit = Duration.seconds(2)
     /// Tests replace it to act like a folder that doesn't respond.
     var findUniqueURL: (_ folder: URL, _ baseName: String, _ suffix: String, _ ext: String) -> URL
-        = Exporter.uniqueURL(in:baseName:suffix:ext:)
+        = { Exporter.uniqueURL(in: $0, baseName: $1, suffix: $2, ext: $3) }
     /// Tests replace these for the same reason.
     var makeWorkFolder: (URL) throws -> URL = WorkFolders().make(for:)
     var writeSnapshot: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
@@ -428,14 +429,15 @@ final class EditorModel: ObservableObject {
             let url = try await BlockingIO.run { [findOriginal] _ in try findOriginal(url) }
             foundURL = url
             let earlierChanges = changedVolumes.count
-            let (volume, fileVersion) = try await BlockingIO.run { _ in
+            let (volume, isOnNetwork, fileVersion) = try await BlockingIO.run { _ in
                 let values = try? url.resolvingSymlinksInPath()
-                    .resourceValues(forKeys: [.volumeURLKey, .fileSizeKey, .contentModificationDateKey])
+                    .resourceValues(forKeys: [.volumeURLKey, .volumeIsLocalKey, .fileSizeKey,
+                                              .contentModificationDateKey])
                 var version: FileVersion?
                 if let size = values?.fileSize, let date = values?.contentModificationDate {
                     version = FileVersion(size: size, modificationDate: date)
                 }
-                return (values?.volume, version)
+                return (values?.volume, values?.volumeIsLocal == false, version)
             }
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             let assetCopy = Exporter.secondCopy(of: asset)
@@ -483,6 +485,7 @@ final class EditorModel: ObservableObject {
             self.assetCopy = assetCopy
             self.url = url
             self.volume = volume
+            self.isOnNetwork = isOnNetwork
             self.fileVersion = fileVersion
             self.duration = seconds
             self.assetDuration = cmDuration
@@ -1019,7 +1022,8 @@ final class EditorModel: ObservableObject {
         panel.allowedContentTypes = [.png, .jpeg]
         panel.directoryURL = url.deletingLastPathComponent()
         panel.nameFieldStringValue = Exporter.fileName(url.deletingPathExtension().lastPathComponent,
-                                                       suffix: "-\(TimeFormat.fileStamp(time.seconds)).png")
+                                                       suffix: "-\(TimeFormat.fileStamp(time.seconds)).png",
+                                                       isOnNetwork: isOnNetwork)
         guard panel.runModal() == .OK, let output = panel.url else { return }
 
         saveSnapshot(of: asset, at: time, to: output)
