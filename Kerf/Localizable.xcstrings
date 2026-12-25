@@ -5378,6 +5378,46 @@
         }
       }
     },
+    "The timecode or chapters of this video are missing from its file, so it can't be exported in this format. Try MP4 instead, which leaves them out." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Der Timecode oder die Kapitel dieses Videos fehlen in der Datei, daher kann es nicht in diesem Format exportiert werden. Versuche stattdessen MP4. Dabei werden sie weggelassen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Falta el código de tiempo o los capítulos de este vídeo en su archivo, por lo que no se puede exportar en este formato. Prueba con MP4, que no los incluye."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Le timecode ou les chapitres de cette vidéo sont absents de son fichier. Elle ne peut donc pas être exportée dans ce format. Essayez plutôt MP4, qui ne les inclut pas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "この動画は、タイムコードまたはチャプターのデータがファイルから欠けているため、この形式では書き出せません。MP4 を試してください。MP4 には、どちらも含まれません。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O timecode ou os capítulos deste vídeo estão ausentes do arquivo, por isso ele não pode ser exportado neste formato. Tente MP4, que não os inclui."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此视频文件中缺少时间码或章节的数据，因此无法以此格式导出。请改用 MP4，该格式不包含这些内容。"
+          }
+        }
+      }
+    },
     "There are no enabled segments to export." : {
       "localizations" : {
         "de" : {
