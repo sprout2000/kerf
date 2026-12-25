@@ -9,7 +9,7 @@ import AVFoundation
 /// Times are on the asset's timeline, with edit lists applied, and are kept as `CMTime`:
 /// rounding one to just before its keyframe would pull the previous GOP into an export.
 enum KeyframeScanner {
-    /// Frames are missing from the end of the file.
+    /// The file ends before some of its frames.
     struct IncompleteVideo: Error {}
 
     /// Runs off the main actor. Cancelling it doesn't wait for a volume that doesn't respond.
@@ -26,11 +26,11 @@ enum KeyframeScanner {
 
             var times: [CMTime] = []
             var hasKeyframes = false
-            // The reader stops at missing frames without an error, but only marks the real end with
-            // `permanentEmptyMedia`, and never in AVI files. The times can't tell: hidden frames may
+            // The reader often stops at missing frames without an error, but only marks the real end with
+            // `permanentEmptyMedia`, and never in some formats, such as AVI. The times can't tell: hidden frames may
             // reach the end early.
             var isComplete = false
-            var lastRead = CMTime.invalid
+            var lastRead = CMTime.negativeInfinity
             while let sample = output.copyNextSampleBuffer() {
                 if isCancelled() {
                     // Not from another thread: that isn't allowed during `copyNextSampleBuffer`.
@@ -51,25 +51,42 @@ enum KeyframeScanner {
                     if t.isNumeric { times.append(t) }
                 }
             }
-            if reader.status == .failed, let error = reader.error { throw error }
-            if !isComplete { try checkEnd(of: track, lastRead: lastRead) }
+            if reader.status == .failed || !isComplete {
+                let isAtEnd = try checkFrames(of: track, after: lastRead)
+                if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
+            }
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
             return times.sorted()
         }
     }
 
-    /// Throws unless `lastRead` is the last frame that the file should have. It's only called
-    /// incomplete if the file ends before that one: the reader may also have stopped because the
-    /// file couldn't be read for a moment, or at all, as when its disk was disconnected.
-    private static func checkEnd(of track: AVAssetTrack, lastRead: CMTime) throws {
+    /// Whether `lastRead` is the last frame. Throws `IncompleteVideo` only if the file ends before one
+    /// that wasn't read. The reader may also have stopped because the file couldn't be read for a
+    /// moment, or at all, as when its disk was disconnected.
+    private static func checkFrames(of track: AVAssetTrack, after lastRead: CMTime) throws -> Bool {
         // Without a list of its frames, there's no telling.
-        guard let last = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return }
+        guard let frame = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return true }
+        let end = frame.decodeTimeStamp
         // The frames of a MOV file can be in another file.
-        guard let url = last.currentChunkStorageURL ?? (track.asset as? AVURLAsset)?.url else { return }
+        let storage = frame.currentChunkStorageURL
+        guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return true }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
-        let location = last.currentSampleStorageRange
-        if try file.seekToEnd() < UInt64(location.offset + location.length) { throw IncompleteVideo() }
-        guard lastRead == last.decodeTimeStamp else { throw CocoaError(.fileReadUnknown) }
+        let fileSize = try file.seekToEnd()
+        // Usually the last one is missing too, but frames can be stored in another order.
+        repeat {
+            if frame.currentChunkStorageURL == storage, isMissing(frame.currentSampleStorageRange, fileSize: fileSize) {
+                throw IncompleteVideo()
+            }
+        } while frame.decodeTimeStamp > lastRead && frame.stepInDecodeOrder(byCount: -1) == -1
+        return lastRead == end
+    }
+
+    /// Whether the file ends before a frame that should be at `location`. A damaged file can give any
+    /// numbers. The offset is -1 in formats that split frames up, such as MPEG transport streams.
+    static func isMissing(_ location: AVSampleCursorStorageRange, fileSize: UInt64) -> Bool {
+        guard location.offset >= 0, location.length >= 0 else { return false }
+        let (end, overflow) = UInt64(location.offset).addingReportingOverflow(UInt64(location.length))
+        return overflow || end > fileSize
     }
 }
