@@ -165,7 +165,7 @@ final class EditorModelTests {
     }
 
     /// The system's own message for these is only "Cannot Open".
-    @Test(arguments: ["mkv", "mp4"])
+    @Test(arguments: ["mkv", "mp4", "ts"])
     func filesInOtherFormatsNameTheSupportedOnes(pathExtension: String) async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -175,6 +175,71 @@ final class EditorModelTests {
         await model.load(file)
         #expect(model.errorMessage == EditorError.unsupported("other.\(pathExtension)").localizedDescription)
         #expect(model.url == source)
+    }
+
+    /// Such as after a failed recording or copy.
+    @Test(arguments: ["ts", "mov", "mp4"], [0, 1880, 6_000_000])
+    func filesWithoutContentSaySo(pathExtension: String, size: Int) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("blank.\(pathExtension)")
+        try Data(count: size).write(to: file)
+
+        #expect(await !model.load(file))
+        #expect(model.errorMessage == EditorError.noContent("blank.\(pathExtension)").localizedDescription)
+        #expect(model.loadingURL == nil)
+        #expect(model.url == source)
+    }
+
+    @Test(arguments: [100_000, 6_000_000])
+    func filesThatOnlyStartWithZerosHaveContent(zeros: Int) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("late.ts")
+        try (Data(count: zeros) + Data([7])).write(to: file)
+
+        #expect(await !model.load(file))
+        #expect(model.errorMessage == EditorError.unsupported("late.ts").localizedDescription)
+    }
+
+    /// The error must not wait for the disk.
+    @Test func aDiskThatStopsRespondingDoesNotHoldUpTheError() async throws {
+        let damaged = try TestVideo.makeDamaged()
+        defer { try? FileManager.default.removeItem(at: damaged) }
+        let volume = StuckVolume()
+        defer { volume.release() }
+        model.checkLimit = .milliseconds(100)
+        model.checkForNoContent = { _, _ in volume.block(); return true }
+
+        #expect(await !model.load(damaged))
+        #expect(volume.wasAsked && !volume.hasAnswered)
+        #expect(model.errorMessage == EditorError.unsupported(damaged.lastPathComponent).localizedDescription)
+        #expect(model.loadingURL == nil)
+    }
+
+    /// Looking again could ask to connect to its server a second time.
+    @Test func aLostOriginalIsOnlyLookedForOnce() async throws {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        model.findOriginal = { _ in
+            count.withLock { $0 += 1 }
+            throw CocoaError(.fileNoSuchFile)
+        }
+        #expect(await !model.load(source))
+        #expect(count.withLock { $0 } == 1)
+        #expect(model.errorMessage != nil)
+    }
+
+    /// The name shown is the alias's, but its original is checked.
+    @Test func anAliasOfAFileWithoutContentSaysSo() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("blank.ts")
+        try Data(count: 1880).write(to: file)
+        let alias = folder.appendingPathComponent("blank alias")
+        try URL.writeBookmarkData(file.bookmarkData(options: .suitableForBookmarkFile), to: alias)
+
+        #expect(await !model.load(alias))
+        #expect(model.errorMessage == EditorError.noContent("blank alias").localizedDescription)
     }
 
     @Test func missingFilesAreNotCalledUnsupported() async throws {
