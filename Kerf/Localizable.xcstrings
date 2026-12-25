@@ -2646,7 +2646,7 @@
       }
     },
     "Missing part" : {
-      "comment" : "VoiceOver label of a part of the timeline whose frames are missing from the video file.",
+      "comment" : "VoiceOver label of a part of the timeline that is missing from the video file, such as its frames or sound.",
       "localizations" : {
         "de" : {
           "stringUnit" : {

@@ -23,17 +23,11 @@ enum KeyframeScanner {
         let edits = try await edits(of: track)
         // These are exported too, and may be incomplete even if all frames are there.
         async let missingInOthers = missingParts(of: asset, except: track)
-        let keyframes: [CMTime]
-        var missing: [CMTimeRange] = []
-        do {
-            keyframes = try await scan(asset: asset, track: track, edits: edits)
-        } catch let error as IncompleteVideo {
-            (keyframes, missing) = (error.keyframes, error.missing)
-        }
-        missing += await missingInOthers
+        let found = try await scan(asset: asset, track: track, edits: edits)
+        let missing = found.missing + (await missingInOthers)
         try Task.checkCancellation()
-        guard missing.isEmpty else { throw IncompleteVideo(missing: merged(missing), keyframes: keyframes) }
-        return keyframes
+        guard missing.isEmpty else { throw IncompleteVideo(missing: merged(missing), keyframes: found.keyframes) }
+        return found.keyframes
     }
 
     /// What the file ends before in the other tracks, as far as they can be read.
@@ -45,7 +39,9 @@ enum KeyframeScanner {
         return missing
     }
 
-    private static func scan(asset: AVAsset, track: AVAssetTrack, edits: [CMTimeMapping]) async throws -> [CMTime] {
+    /// The keyframes that are there, and the parts that need missing frames.
+    private static func scan(asset: AVAsset, track: AVAssetTrack, edits: [CMTimeMapping])
+        async throws -> (keyframes: [CMTime], missing: [CMTimeRange]) {
         try await BlockingIO.run { isCancelled in
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
@@ -88,13 +84,12 @@ enum KeyframeScanner {
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, isCancelled: isCancelled)
                 if !missing.isEmpty {
                     // Not those read above: there can be more after the missing frames.
-                    throw IncompleteVideo(missing: shown(missing, edits: edits),
-                                          keyframes: keyframes.flatMap { shown($0, edits: edits) }.sorted())
+                    return (keyframes.flatMap { shown($0, edits: edits) }.sorted(), shown(missing, edits: edits))
                 }
                 if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
             }
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
-            return times.sorted()
+            return (times.sorted(), [])
         }
     }
 
@@ -148,7 +143,9 @@ enum KeyframeScanner {
                 let frames = try missingFrames(of: track, after: .negativeInfinity, isCancelled: isCancelled)
                 return shown(frames.missing, edits: edits)
             }
-            guard let sample = track.makeSampleCursorAtLastSampleInDecodeOrder() else { return [] }
+            guard let sample = track.makeSampleCursorAtLastSampleInDecodeOrder(),
+                  // Some formats don't tell; see `isMissing`. Going through all samples would take seconds.
+                  sample.currentChunkStorageRange.offset >= 0 else { return [] }
             let storage = sample.currentChunkStorageURL
             guard let url = storage ?? (track.asset as? AVURLAsset)?.url else { return [] }
             let fileSize = try size(of: url)

@@ -90,6 +90,14 @@ final class KeyframeScannerTests {
         expect(incomplete.keyframes.map(\.seconds), toMatch: left)
     }
 
+    private func expectExportToFail(of video: URL, in timeRange: CMTimeRange) async {
+        let output = folder.appendingPathComponent("fails.mov")
+        await #expect(throws: ExportError.self) {
+            try await Exporter.export(asset: AVURLAsset(url: video), timeRange: timeRange,
+                                      to: output, fileType: .mov) { _ in }
+        }
+    }
+
     enum VideoKind: CaseIterable {
         case plain, reordered, compressedSound, uncompressedSound, extraTracks, secondVideo
 
@@ -136,10 +144,7 @@ final class KeyframeScannerTests {
         try await Exporter.export(asset: asset, timeRange: CMTimeRange(start: .zero, end: start),
                                   to: folder.appendingPathComponent("rest.mov"), fileType: .mov) { _ in }
         let beyond = CMTimeRange(start: .zero, end: start + CMTime(value: 1, timescale: 10))
-        await #expect(throws: ExportError.self) {
-            try await Exporter.export(asset: asset, timeRange: beyond,
-                                      to: self.folder.appendingPathComponent("beyond.mov"), fileType: .mov) { _ in }
-        }
+        await expectExportToFail(of: video, in: beyond)
     }
 
     @Test func rangesCloseToEachOtherAreJoined() {
@@ -291,10 +296,7 @@ final class KeyframeScannerTests {
             try await Exporter.export(asset: asset, timeRange: rest,
                                       to: folder.appendingPathComponent("rest-\(i).mov"), fileType: .mov) { _ in }
         }
-        await #expect(throws: ExportError.self) {
-            try await Exporter.export(asset: asset, timeRange: part,
-                                      to: self.folder.appendingPathComponent("part.mov"), fileType: .mov) { _ in }
-        }
+        await expectExportToFail(of: video, in: part)
     }
 
     /// The timecode and the chapters are exported, too.
@@ -308,10 +310,7 @@ final class KeyframeScannerTests {
         let missing = try await missingRanges(of: video)
         #expect(missing.count == 1)
         let part = try #require(missing.first)
-        await #expect(throws: ExportError.self) {
-            try await Exporter.export(asset: AVURLAsset(url: video), timeRange: part,
-                                      to: self.folder.appendingPathComponent("part.mov"), fileType: .mov) { _ in }
-        }
+        await expectExportToFail(of: video, in: part)
     }
 
     /// Compressed sound needs what comes right before it, too.
