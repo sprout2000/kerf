@@ -885,11 +885,7 @@ final class ExporterExportTests {
 
     /// Shared folders may let files be added but not deleted.
     @Test func anAddOnlyFolderOnlyGetsTheExport() async throws {
-        func chmod(_ arguments: String...) throws {
-            let process = try Process.run(URL(fileURLWithPath: "/bin/chmod"), arguments: arguments + [folder.path])
-            process.waitUntilExit()
-            try #require(process.terminationStatus == 0)
-        }
+        func chmod(_ arguments: String...) throws { try run("/bin/chmod", arguments + [folder.path]) }
         defer { try? chmod("-R", "-N") }
         try chmod("+a", "everyone deny delete_child")
         try chmod("+a", "everyone deny delete,file_inherit")
