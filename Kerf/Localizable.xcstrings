@@ -891,8 +891,8 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Haz clic o arrastra para desplazarte. Arrastra los tiradores del segmento seleccionado para recortarlo."
+            "state" : "machine_translated",
+            "value" : "Haz clic o arrastra para desplazarte. Arrastra los tiradores del segmento seleccionado para acortarlo."
           }
         },
         "fr" : {
@@ -909,8 +909,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Clique ou arraste para navegar. Arraste as alças do segmento selecionado para apará-lo."
+            "state" : "machine_translated",
+            "value" : "Clique ou arraste para navegar. Arraste as alças do segmento selecionado para recortá-lo."
           }
         },
         "zh-Hans" : {
@@ -1011,8 +1011,8 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Corta y recorta vídeos sin volver a codificarlos.\nAdmite archivos MOV, MP4, M4V y TS que macOS pueda reproducir."
+            "state" : "machine_translated",
+            "value" : "Corta y acorta vídeos sin volver a codificarlos.\nAdmite archivos MOV, MP4, M4V y TS que macOS pueda reproducir."
           }
         },
         "fr" : {
@@ -1029,8 +1029,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Corte e apare vídeos sem recodificação.\nSão compatíveis arquivos MOV, MP4, M4V e TS que o macOS consegue reproduzir."
+            "state" : "machine_translated",
+            "value" : "Corte e recorte vídeos sem recodificação.\nCompatível com arquivos MOV, MP4, M4V e TS que o macOS consegue reproduzir."
           }
         },
         "zh-Hans" : {
@@ -1259,7 +1259,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Supprimer et ouvrir"
+            "value" : "Éliminer et ouvrir"
           }
         },
         "ja" : {
@@ -1277,7 +1277,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "丢弃并打开"
+            "value" : "放弃并打开"
           }
         }
       }
@@ -1299,7 +1299,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Supprimer et quitter"
+            "value" : "Éliminer et quitter"
           }
         },
         "ja" : {
@@ -1317,7 +1317,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "丢弃并退出"
+            "value" : "放弃并退出"
           }
         }
       }
@@ -1339,7 +1339,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Supprimer les segments et ouvrir « %@ » ?"
+            "value" : "Éliminer les segments et ouvrir « %@ » ?"
           }
         },
         "ja" : {
@@ -1357,7 +1357,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "要丢弃片段并打开“%@”吗？"
+            "value" : "要放弃片段并打开“%@”吗？"
           }
         }
       }
@@ -1379,7 +1379,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Supprimer les segments et quitter ?"
+            "value" : "Éliminer les segments et quitter ?"
           }
         },
         "ja" : {
@@ -1397,7 +1397,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "要丢弃片段并退出吗？"
+            "value" : "要放弃片段并退出吗？"
           }
         }
       }
@@ -1470,8 +1470,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cada segmento começa no quadro-chave mais próximo antes do início do corte. Reproduz em qualquer lugar, mas pode começar um pouco antes do marcado."
+            "state" : "machine_translated",
+            "value" : "Cada segmento começa no quadro-chave mais próximo antes do início do corte. Pode ser reproduzido em qualquer lugar, mas pode começar um pouco antes do marcado."
           }
         },
         "zh-Hans" : {
@@ -2611,19 +2611,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Gesamt markiert %@"
+            "value" : "Markiert %@"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Total marcado %@"
+            "value" : "Marcado %@"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Total marqué %@"
+            "value" : "Marqué %@"
           }
         },
         "ja" : {
@@ -2635,7 +2635,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Total marcado %@"
+            "value" : "Marcado %@"
           }
         },
         "zh-Hans" : {
@@ -2674,8 +2674,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Juntar segmentos em um arquivo"
+            "state" : "machine_translated",
+            "value" : "Unir segmentos em um arquivo"
           }
         },
         "zh-Hans" : {
@@ -2714,8 +2714,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Juntando %lld segmentos…"
+            "state" : "machine_translated",
+            "value" : "Unindo %lld segmentos…"
           }
         },
         "zh-Hans" : {
@@ -2811,14 +2811,14 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Neues Segment am Abspielkopf"
+            "state" : "machine_translated",
+            "value" : "Neues Segment an der Abspielposition"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nuevo segmento en el cursor"
+            "state" : "machine_translated",
+            "value" : "Nuevo segmento en el cursor de reproducción"
           }
         },
         "fr" : {
@@ -2835,8 +2835,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Novo segmento no cursor"
+            "state" : "machine_translated",
+            "value" : "Novo segmento no cursor de reprodução"
           }
         },
         "zh-Hans" : {
@@ -2851,14 +2851,14 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Neues Segment am Abspielkopf    N"
+            "state" : "machine_translated",
+            "value" : "Neues Segment an der Abspielposition    N"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nuevo segmento en el cursor    N"
+            "state" : "machine_translated",
+            "value" : "Nuevo segmento en el cursor de reproducción    N"
           }
         },
         "fr" : {
@@ -2875,8 +2875,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Novo segmento no cursor    N"
+            "state" : "machine_translated",
+            "value" : "Novo segmento no cursor de reprodução    N"
           }
         },
         "zh-Hans" : {
@@ -2891,14 +2891,14 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Neues Segment am Abspielkopf (N)"
+            "state" : "machine_translated",
+            "value" : "Neues Segment an der Abspielposition (N)"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nuevo segmento en el cursor (N)"
+            "state" : "machine_translated",
+            "value" : "Nuevo segmento en el cursor de reproducción (N)"
           }
         },
         "fr" : {
@@ -2915,8 +2915,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Novo segmento no cursor (N)"
+            "state" : "machine_translated",
+            "value" : "Novo segmento no cursor de reprodução (N)"
           }
         },
         "zh-Hans" : {
@@ -3503,8 +3503,8 @@
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Une partie de cette vidéo est absente du fichier et ne peut donc pas être exportée. Le fichier est peut-être endommagé ou son téléchargement a été interrompu. Les segments qui ne contiennent pas la partie manquante peuvent toujours être exportés."
+            "state" : "machine_translated",
+            "value" : "Une partie de cette vidéo est absente du fichier et ne peut donc pas être exportée. Le fichier est peut-être endommagé ou son téléchargement a peut-être été interrompu. Les segments qui ne contiennent pas la partie manquante peuvent toujours être exportés."
           }
         },
         "ja" : {
@@ -3543,8 +3543,8 @@
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Une partie de cette vidéo est absente du fichier. Le fichier est peut-être endommagé ou son téléchargement a été interrompu. Seuls les segments qui ne contiennent pas la partie manquante peuvent être exportés."
+            "state" : "machine_translated",
+            "value" : "Une partie de cette vidéo est absente du fichier. Le fichier est peut-être endommagé ou son téléchargement a peut-être été interrompu. Seuls les segments qui ne contiennent pas la partie manquante peuvent être exportés."
           }
         },
         "ja" : {
@@ -3732,7 +3732,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Abspielkopf"
+            "value" : "Abspielposition"
           }
         },
         "es" : {
@@ -3811,14 +3811,14 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drücke N, um am Abspielkopf ein Segment hinzuzufügen."
+            "state" : "machine_translated",
+            "value" : "Drücke N, um an der Abspielposition ein Segment hinzuzufügen."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pulsa N para añadir un segmento en el cursor."
+            "state" : "machine_translated",
+            "value" : "Pulsa N para añadir un segmento en el cursor de reproducción."
           }
         },
         "fr" : {
@@ -3835,8 +3835,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pressione N para adicionar um segmento no cursor."
+            "state" : "machine_translated",
+            "value" : "Pressione N para adicionar um segmento no cursor de reprodução."
           }
         },
         "zh-Hans" : {
@@ -4774,7 +4774,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "片段：%lld · 直接复制，无需重新编码"
+            "value" : "片段：%lld · 直接拷贝，无需重新编码"
           }
         }
       }
@@ -4943,14 +4943,14 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ende des ausgewählten Segments auf den Abspielkopf setzen (O)"
+            "state" : "machine_translated",
+            "value" : "Ende des ausgewählten Segments auf die Abspielposition setzen (O)"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fijar el final del segmento seleccionado en el cursor (O)"
+            "state" : "machine_translated",
+            "value" : "Fijar el final del segmento seleccionado en el cursor de reproducción (O)"
           }
         },
         "fr" : {
@@ -4967,8 +4967,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Definir o fim do segmento selecionado no cursor (O)"
+            "state" : "machine_translated",
+            "value" : "Definir o fim do segmento selecionado no cursor de reprodução (O)"
           }
         },
         "zh-Hans" : {
@@ -4983,14 +4983,14 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anfang des ausgewählten Segments auf den Abspielkopf setzen (I)"
+            "state" : "machine_translated",
+            "value" : "Anfang des ausgewählten Segments auf die Abspielposition setzen (I)"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fijar el inicio del segmento seleccionado en el cursor (I)"
+            "state" : "machine_translated",
+            "value" : "Fijar el inicio del segmento seleccionado en el cursor de reproducción (I)"
           }
         },
         "fr" : {
@@ -5007,8 +5007,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Definir o início do segmento selecionado no cursor (I)"
+            "state" : "machine_translated",
+            "value" : "Definir o início do segmento selecionado no cursor de reprodução (I)"
           }
         },
         "zh-Hans" : {
@@ -5143,14 +5143,14 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Segment am Abspielkopf teilen"
+            "state" : "machine_translated",
+            "value" : "Segment an der Abspielposition teilen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dividir segmento en el cursor"
+            "state" : "machine_translated",
+            "value" : "Dividir segmento en el cursor de reproducción"
           }
         },
         "fr" : {
@@ -5167,8 +5167,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dividir segmento no cursor"
+            "state" : "machine_translated",
+            "value" : "Dividir segmento no cursor de reprodução"
           }
         },
         "zh-Hans" : {
@@ -5183,14 +5183,14 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Segment am Abspielkopf teilen    S"
+            "state" : "machine_translated",
+            "value" : "Segment an der Abspielposition teilen    S"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dividir segmento en el cursor    S"
+            "state" : "machine_translated",
+            "value" : "Dividir segmento en el cursor de reproducción    S"
           }
         },
         "fr" : {
@@ -5207,8 +5207,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dividir segmento no cursor    S"
+            "state" : "machine_translated",
+            "value" : "Dividir segmento no cursor de reprodução    S"
           }
         },
         "zh-Hans" : {
@@ -5223,14 +5223,14 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Segment am Abspielkopf teilen (S)"
+            "state" : "machine_translated",
+            "value" : "Segment an der Abspielposition teilen (S)"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dividir segmento en el cursor (S)"
+            "state" : "machine_translated",
+            "value" : "Dividir segmento en el cursor de reproducción (S)"
           }
         },
         "fr" : {
@@ -5247,8 +5247,8 @@
         },
         "pt" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dividir segmento no cursor (S)"
+            "state" : "machine_translated",
+            "value" : "Dividir segmento no cursor de reprodução (S)"
           }
         },
         "zh-Hans" : {
@@ -5574,7 +5574,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "没有包含在导出中的片段。"
+            "value" : "没有任何片段包含在导出中。"
           }
         }
       }
