@@ -38,6 +38,7 @@ final class Playhead: ObservableObject {
 final class EditorModel: ObservableObject {
     // MARK: Media
     let player = AVPlayer()
+    /// Nil once the disk with the video is disconnected. See `releaseVideo`.
     private(set) var asset: AVURLAsset?
     @Published private(set) var url: URL?
     @Published private(set) var duration: Double = 0
@@ -73,8 +74,6 @@ final class EditorModel: ObservableObject {
     private var volumeObservations: Set<AnyCancellable> = []
     /// Where the disk with the video is mounted.
     private var volume: URL?
-    /// The video can't be played from then on, even once its disk is back.
-    private var isDisconnected = false
     /// All since the launch, for a video that is still being opened. See `volumeChanged`.
     private var changedVolumes: [String] = []
 
@@ -175,7 +174,7 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Derived
 
-    var hasVideo: Bool { asset != nil }
+    var hasVideo: Bool { url != nil }
     var enabledSegments: [Segment] {
         segments.filter { $0.isEnabled && $0.duration > 0 }.sorted { $0.start < $1.start }
     }
@@ -193,11 +192,11 @@ final class EditorModel: ObservableObject {
     /// A frame may stay on screen for seconds, as in screen recordings, so an average frame
     /// is enough too. The rest of a frame isn't, if `start` is in the middle of one.
     private func earliestEnd(from start: Double) -> Double {
-        guard let frameStepper else { return start }
+        guard let frameStepper else { return start + 1 / frameRate }
         return start + min(frameStepper.frameDuration(at: mediaTime(start)).seconds, 1 / frameRate)
     }
     private func latestStart(to end: Double) -> Double {
-        guard let frameStepper else { return end }
+        guard let frameStepper else { return end - 1 / frameRate }
         return max(frameStepper.time(from: mediaTime(end), by: -1).seconds, end - 1 / frameRate)
     }
     private func isLongEnough(from start: Double, to end: Double) -> Bool {
@@ -357,7 +356,6 @@ final class EditorModel: ObservableObject {
             self.asset = asset
             self.url = url
             self.volume = volume
-            self.isDisconnected = false
             self.duration = seconds
             self.assetDuration = cmDuration
             self.timescale = timescale
@@ -492,10 +490,35 @@ final class EditorModel: ObservableObject {
         changedVolumes.append(old.path)
         guard old.path == volume?.path else { return }
         volume = new
-        guard new == nil else { return }
+        guard new == nil, let url else { return }
         // The player itself doesn't notice: its time goes on without a picture.
-        isDisconnected = true
-        playbackFailed(of: player.currentItem)
+        releaseVideo()
+        reportUnplayable(url)
+    }
+
+    /// Lets go of everything that uses the file, which can't be read anymore even once its disk is
+    /// back. The system refuses to open the file again before that. The segments and the time stay.
+    private func releaseVideo() {
+        // Its options can't be used anymore.
+        isExportSheetPresented = false
+        playhead.time = pauseAtPlayhead()
+        // First, as `mediaTime` would look for the frame in the file.
+        frameStepper = nil
+        // Without a video the player would report its start. This seek waits until one is opened.
+        pendingSeek = (UUID(), mediaTime(currentTime))
+        keyframeTask?.cancel()
+        keyframeTask = nil
+        if isScanningKeyframes { keyframeScan = .failed }
+        itemObservation = nil
+        failureObservation = nil
+        asset = nil
+        player.replaceCurrentItem(with: nil)
+    }
+
+    /// Says so if there is none because its disk was disconnected.
+    private func readableAsset() -> AVURLAsset? {
+        if asset == nil, let url { reportUnplayable(url) }
+        return asset
     }
 
     private func playbackFailed(of item: AVPlayerItem?) {
@@ -512,8 +535,8 @@ final class EditorModel: ObservableObject {
     }
 
     func togglePlay() {
-        guard hasVideo else { return }
-        if isDisconnected || player.currentItem?.status == .failed {
+        guard readableAsset() != nil else { return }
+        if player.currentItem?.status == .failed {
             playbackFailed(of: player.currentItem)
         } else if player.timeControlStatus == .paused {
             // Interrupts a running seek, so playback never starts from an older position.
@@ -618,7 +641,7 @@ final class EditorModel: ObservableObject {
     }
 
     func stepFrame(_ count: Int) {
-        guard let frameStepper else { return }
+        guard readableAsset() != nil, let frameStepper else { return }
         let start = pauseAtPlayhead()
         // Seeks to the exact time: edit lists can shift frames off the grid of `mediaTime`.
         let time = frameStepper.time(from: mediaTime(start), by: count)
@@ -812,7 +835,7 @@ final class EditorModel: ObservableObject {
     // MARK: - Snapshot
 
     func saveSnapshot() {
-        guard canSaveSnapshot, let asset, let url else { return }
+        guard canSaveSnapshot, let asset = readableAsset(), let url else { return }
         player.pause()
         let time = snapshotTime
         let panel = NSSavePanel()
@@ -958,13 +981,14 @@ final class EditorModel: ObservableObject {
         // Such as an alert. The options might never be shown, but everything would wait for them.
         // Between two errors, no alert is open for a moment.
         guard errors.isEmpty, !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { beep(); return }
+        guard readableAsset() != nil else { return }
         // It couldn't be stopped behind the sheet.
         player.pause()
         isExportSheetPresented = true
     }
 
     func export(with options: ExportOptions) {
-        guard let asset, let url else { return }
+        guard let asset = readableAsset(), let url else { return }
         let selected = enabledSegments
         guard !selected.isEmpty else {
             reportError(ExportError.nothingToExport.localizedDescription)
