@@ -315,7 +315,7 @@ enum Exporter {
             used.append((track, original, parts))
         }
         let exported = try await output.loadTracks(withMediaType: .video)
-        // In case some were left out. The one that is shown matters, and is still checked then.
+        // The export may leave out disabled tracks. Then only the others are compared, which are shown.
         if exported.count != used.count { used = used.filter(\.composed.isEnabled) }
         guard exported.count == used.count else { return [] }
         return zip(exported, used).map { ($0, $1.composed, $1.original, $1.parts) }

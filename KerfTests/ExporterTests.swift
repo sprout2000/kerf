@@ -135,20 +135,27 @@ final class ExporterExportTests {
     /// In the still part of `TestVideo.makeStill`.
     private let cutsWithinAFrame = [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)]
 
-    /// Merges the segments of a video whose cuts leave a gap if the pieces stay where they are: the frames
-    /// after a cut come from the same track as those before it. Also returns how often it was exported.
-    private func exportWithGap(_ video: URL, to output: URL, _ fileType: AVFileType = .mov,
-                               placements: [Exporter.CutPlacement]) async throws -> Int {
-        let asset = AVURLAsset(url: video)
+    /// Merges the segments of `cutsWithinAFrame`, and counts how often they were exported for that.
+    private func exportCounting(_ asset: AVURLAsset, copy: AVURLAsset? = nil, to output: URL,
+                                _ fileType: AVFileType = .mov, placements: [Exporter.CutPlacement])
+        async throws -> (merged: Exporter.MergedExport, count: Int) {
         let count = OSAllocatedUnfairLock(initialState: 0)
-        _ = try await Exporter.exportMerged(
-            asset: asset, copy: asset, ranges: cutsWithinAFrame, to: output, fileType: fileType,
+        let merged = try await Exporter.exportMerged(
+            asset: asset, copy: copy, ranges: cutsWithinAFrame, to: output, fileType: fileType,
             placements: placements,
             makeWorkFolder: { url in
                 count.withLock { $0 += 1 }
                 return try WorkFolders().make(for: url)
             }, progress: { _ in })
-        return count.withLock { $0 }
+        return (merged, count.withLock { $0 })
+    }
+
+    /// Leaves a gap if the pieces stay where they are, as the frames after a cut come from the same track as
+    /// those before it. Returns how often the video was exported.
+    private func exportWithGap(_ video: URL, to output: URL, _ fileType: AVFileType = .mov,
+                               placements: [Exporter.CutPlacement]) async throws -> Int {
+        let asset = AVURLAsset(url: video)
+        return try await exportCounting(asset, copy: asset, to: output, fileType, placements: placements).count
     }
 
     /// Expects the merged segments of `cutsWithinAFrame`.
@@ -175,8 +182,8 @@ final class ExporterExportTests {
     }
 
     /// The images are a second video track, which is disabled.
-    @Test(arguments: [AVFileType.mov, .mp4, .m4v])
-    func chapterImagesAreKeptAndTheVideoIsStillChecked(fileType: AVFileType) async throws {
+    @Test(arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4"), (.m4v, "m4v")])
+    func chapterImagesAreKeptAndTheVideoIsStillChecked(type: AVFileType, ext: String) async throws {
         let still = try await TestVideo.makeStill()
         defer { try? FileManager.default.removeItem(at: still) }
         let images = try await TestVideo.make(seconds: 5, frameDuration: CMTime(value: 1, timescale: 1), codec: .jpeg)
@@ -191,9 +198,8 @@ final class ExporterExportTests {
         tracks[0].addTrackAssociation(to: tracks[1], type: .chapterList)
         try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
 
-        let ext = [AVFileType.mov: "mov", .mp4: "mp4", .m4v: "m4v"][fileType] ?? ""
         let output = folder.appendingPathComponent("merged.\(ext)")
-        #expect(try await exportWithGap(video, to: output, fileType, placements: [.unchanged, .frameEnd]) == 2)
+        #expect(try await exportWithGap(video, to: output, type, placements: [.unchanged, .frameEnd]) == 2)
         // Tracks don't keep their asset alive, and need it to find each other.
         let merged = AVURLAsset(url: output)
         let exported = try await merged.loadTracks(withMediaType: .video)
@@ -291,16 +297,8 @@ final class ExporterExportTests {
                                                  keepsFrameOrder: false)
             defer { try? FileManager.default.removeItem(at: still) }
             func export(_ placements: [Exporter.CutPlacement]) async throws -> (Exporter.MergedExport, count: Int) {
-                let count = OSAllocatedUnfairLock(initialState: 0)
-                let merged = try await Exporter.exportMerged(
-                    asset: AVURLAsset(url: still), ranges: cutsWithinAFrame,
-                    to: folder.appendingPathComponent("\(framesBeforeCuts) \(placements.count).mov"),
-                    fileType: .mov, placements: placements,
-                    makeWorkFolder: { url in
-                        count.withLock { $0 += 1 }
-                        return try WorkFolders().make(for: url)
-                    }, progress: { _ in })
-                return (merged, count.withLock { $0 })
+                let output = folder.appendingPathComponent("\(framesBeforeCuts) \(placements.count).mov")
+                return try await exportCounting(AVURLAsset(url: still), to: output, placements: placements)
             }
             // The same again can't help.
             let (unchanged, count) = try await export([.unchanged, .unchanged])
