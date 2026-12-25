@@ -41,11 +41,7 @@ func hdiutil(_ arguments: String...) throws {
     try run("/usr/bin/hdiutil", arguments)
 }
 
-func run(_ tool: String, _ arguments: String...) throws {
-    try run(tool, arguments)
-}
-
-private func run(_ tool: String, _ arguments: [String]) throws {
+func run(_ tool: String, _ arguments: [String]) throws {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: tool)
     process.arguments = arguments
