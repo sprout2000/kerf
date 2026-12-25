@@ -2311,6 +2311,20 @@ final class EditorModelTests {
         }
     }
 
+    /// It's a shortcut itself. In these Latin layouts, its key may type a bracket or a letter.
+    @Test(arguments: [("Russian", "Polish"), ("Serbian", "Dvorak"), ("2SetHangul", "Dvorak"), ("Russian", "US")])
+    func aPlusSignIsNotLookedUpInTheLatinLayout(selected: String, latin: String) throws {
+        let selectedLayout = try #require(KeyboardLayout.layout(named: selected))
+        let latinLayout = try #require(KeyboardLayout.layout(named: latin))
+        let events = (UInt16(0)..<128).flatMap { keyCode in
+            [[], .shift].compactMap { keyEvent(in: selectedLayout, keyCode: keyCode, modifiers: $0) }
+        }.filter { $0.charactersIgnoringModifiers == "+" }
+        #expect(!events.isEmpty)
+        for event in events {
+            #expect(KeyboardLayout.shortcutCharacters(for: event, latin: latinLayout) == "+", "\(event.keyCode)")
+        }
+    }
+
     /// Such as "ü" and "+" on a German keyboard, or the French key for accents, which types nothing.
     @Test(arguments: ["US", "German", "French", "British-PC", "Kurdish-Kurmanji", "Dvorak"],
           [[], .shift, .capsLock, [.shift, .capsLock]] as [NSEvent.ModifierFlags])

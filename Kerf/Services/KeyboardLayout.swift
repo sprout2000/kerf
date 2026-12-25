@@ -14,8 +14,8 @@ enum KeyboardLayout {
     /// brackets used there, so for those it's what the key types in a Latin one.
     static func shortcutCharacters(for event: NSEvent, latin: @autoclosure () -> TISInputSource? = latin) -> String? {
         guard let typed = event.charactersIgnoringModifiers else { return nil }
-        // Arrows and the like are the same in every layout.
-        if isLetterOrBracket(typed) || event.specialKey != nil { return typed }
+        // What is a shortcut already stays one. Arrows and the like are the same in every layout.
+        if isLetterOrBracket(typed) || typed == "+" || event.specialKey != nil { return typed }
         let latin = latin()
         let shift = event.modifierFlags.intersection(.shift)
         // Only letters and brackets. Others, such as the plus sign on the German key beside Ü,
