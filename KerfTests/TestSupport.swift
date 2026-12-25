@@ -223,6 +223,23 @@ enum TestVideo {
         withExtendedLifetime(assets) {}
     }
 
+    /// Makes the file end before the group of frames, or of sound in another track, that `pick` returns for the number of groups.
+    static func moveFramesPastTheEnd(of video: URL, track: Int = 0, pick: (Int) -> Int) throws {
+        var data = try Data(contentsOf: video)
+        // The locations of the groups of frames, after the version and count.
+        var table = 0
+        for _ in 0...track {
+            table = try #require(data.range(of: Data("stco".utf8), in: table..<data.count)).upperBound
+        }
+        table += 4
+        let count = data[table..<table + 4].reduce(0) { $0 << 8 | Int($1) }
+        let group = pick(count)
+        try #require(group < count)
+        let entry = table + 4 + group * 4
+        withUnsafeBytes(of: UInt32(data.count + 1000).bigEndian) { data.replaceSubrange(entry..<entry + 4, with: $0) }
+        try data.write(to: video)
+    }
+
     /// Writes silence, as AAC if it's `compressed`.
     static func writeSilence(seconds: Int = 1, compressed: Bool = false, to url: URL) throws {
         let length = AVAudioFrameCount(seconds * 44_100)
@@ -233,6 +250,16 @@ enum TestVideo {
         let aac: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100,
                                   AVNumberOfChannelsKey: 1]
         try AVAudioFile(forWriting: url, settings: compressed ? aac : format.settings).write(from: buffer)
+    }
+
+    static func makeWithSound(seconds: Int, compressed: Bool, in folder: URL) async throws -> URL {
+        let video = try await make(seconds: Double(seconds))
+        defer { try? FileManager.default.removeItem(at: video) }
+        let sound = folder.appendingPathComponent(compressed ? "sound.m4a" : "sound.caf")
+        try writeSilence(seconds: seconds, compressed: compressed, to: sound)
+        let url = folder.appendingPathComponent("with-sound.mov")
+        try await combine([(video, .video), (sound, .audio)], to: url) { _, _ in }
+        return url
     }
 
     static func duration(of url: URL) async throws -> Double {
