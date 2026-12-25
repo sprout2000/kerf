@@ -21,7 +21,7 @@ struct ContentView: View {
             model.open(urls)
         } isTargeted: { isDropTargeted = $0 }
         .overlay {
-            if isDropTargeted {
+            if isDropTargeted, model.canOpen {
                 RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
                     .padding(8)
@@ -30,7 +30,7 @@ struct ContentView: View {
         }
         .overlay(alignment: .top) {
             if let url = model.loadingURL {
-                LoadingView(url: url)
+                LoadingView(url: url, attempt: model.loadGeneration)
             }
         }
         .overlay {
@@ -126,6 +126,8 @@ struct EditorView: View {
 /// Only appears if opening the file takes a while, as it would flicker otherwise.
 struct LoadingView: View {
     let url: URL
+    /// Another number each time a file is opened, even if it's the same one again.
+    let attempt: Int
     /// How long opening takes until the view says why that may be. Tests shorten it.
     var patience = Duration.seconds(5)
     @State private var isShown = false
@@ -157,8 +159,8 @@ struct LoadingView: View {
             }
         }
         .allowsHitTesting(false)
-        // Starts again for another file, which may be on a disk that responds.
-        .task(id: url) {
+        // Starts again each time: the disk may respond now, or be another one.
+        .task(id: attempt) {
             isShown = false
             isSlow = false
             do {

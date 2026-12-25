@@ -2251,13 +2251,24 @@ final class EditorModelTests {
         try await wait(for: "stop") { !model.isExporting }
     }
 
+    /// The folder's disk may take long to respond before the first one is set.
+    @Test func anExportDoesNotStartWithTheStatusOfTheLastOne() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for _ in 0..<2 {
+            startExport(of: model, to: folder, mode: .separate)
+            #expect(model.exportStatus == String(localized: "Exporting…"))
+            try await wait(for: "export") { !model.isExporting }
+        }
+    }
+
     /// Exports two segments, running `action` just before the second one starts.
     private func exportTwoSegments(to folder: URL, beforeSecond action: @escaping () -> Void) async throws {
         model.seek(to: 1)
         model.splitSelectedSegment()
-        // The status changes once per segment, just before its export starts.
+        // After the first two, the status changes once per segment, just before its export starts.
         var started = 0
-        let observation = model.$exportStatus.dropFirst().sink { _ in
+        let observation = model.$exportStatus.dropFirst(2).sink { _ in
             started += 1
             if started == 2 { action() }
         }
@@ -2535,7 +2546,7 @@ final class EditorModelTests {
         model.segments = [Segment(start: 0, end: 2, colorIndex: 0), Segment(start: 0.1, end: 0.4, colorIndex: 1),
                           Segment(start: 0.2, end: 0.4, colorIndex: 2)]
         var started = 0
-        let observation = model.$exportStatus.dropFirst().sink { [model] _ in
+        let observation = model.$exportStatus.dropFirst(2).sink { [model] _ in
             started += 1
             if started == saved + 2 { model.cancelExport() }
         }
