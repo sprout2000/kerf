@@ -185,6 +185,9 @@ final class EditorModel: ObservableObject {
     private var keyframeTask: Task<Void, Never>?
     /// How long a cancelled export may take to clean up: its volume may not respond.
     var cancelLimit = Duration.seconds(5)
+    /// In seconds. Only damaged files claim to be longer than these 30 years. At any timescale,
+    /// times up to here fit into the integers of `CMTime`.
+    static let longestDuration = 1e9
     /// Bumped by each `load` and export, so a slower, older load can't replace the video.
     private var loadGeneration = 0
     private var exportTask: Task<Void, Never>?
@@ -369,7 +372,7 @@ final class EditorModel: ObservableObject {
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             let (isPlayable, cmDuration, tracks) = try await asset.load(.isPlayable, .duration, .tracks)
             let seconds = cmDuration.seconds
-            guard isPlayable, seconds.isFinite, seconds > 0 else {
+            guard isPlayable, seconds > 0, seconds <= Self.longestDuration else {
                 throw EditorError.unsupported(url.lastPathComponent)
             }
 

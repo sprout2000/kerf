@@ -240,6 +240,16 @@ enum TestVideo {
         try data.write(to: video)
     }
 
+    /// Makes the file claim that the video lasts this many seconds. Not more than 2^53: AVFoundation
+    /// writes a wrong duration then.
+    static func claimDuration(_ seconds: Int64, of video: URL) async throws {
+        let movie = AVMutableMovie(url: video)
+        movie.timescale = 1
+        let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        track.scaleTimeRange(try await track.load(.timeRange), toDuration: CMTime(value: seconds, timescale: 1))
+        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
+    }
+
     /// Writes silence, as AAC if it's `compressed`.
     static func writeSilence(seconds: Int = 1, compressed: Bool = false, to url: URL) throws {
         let length = AVAudioFrameCount(seconds * 44_100)
