@@ -101,7 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if model.isExporting {
+        // A cancelled export that is still cleaning up can't be continued.
+        if model.isExporting, !model.isCancellingExport {
             guard confirmQuitWhileExporting() else { return .terminateCancel }
         } else if model.hasSegmentsToLose {
             guard confirmQuitLosingSegments() else {

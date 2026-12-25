@@ -11,6 +11,8 @@ final class FollowedItem: Sendable {
     /// Without links, and empty for the disk itself. Nil if it isn't known, or on the startup disk, which
     /// stays where it is.
     private let pathOnDisk: String?
+    /// Without links, for an item on the startup disk. A link to it can be on a disk that is renamed.
+    private let fixedURL: URL?
     private let lastURL: OSAllocatedUnfairLock<URL>
 
     init(_ url: URL) {
@@ -18,12 +20,13 @@ final class FollowedItem: Sendable {
         lastURL = OSAllocatedUnfairLock(initialState: url)
         descriptor = open(url.path, O_EVTONLY | O_CLOEXEC)
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
-        if let disk = Self.disk(of: descriptor), fcntl(descriptor, F_GETPATH, &buffer) == 0,
-           case let path = String(cString: buffer), path == disk || path.hasPrefix(disk + "/") {
-            pathOnDisk = String(path.dropFirst(disk.count))
-        } else {
-            pathOnDisk = nil
+        guard let disk = Self.disk(of: descriptor), fcntl(descriptor, F_GETPATH, &buffer) == 0 else {
+            (pathOnDisk, fixedURL) = (nil, nil)
+            return
         }
+        let path = String(cString: buffer)
+        pathOnDisk = path == disk ? "" : path.dropping(prefix: disk + "/").map { "/" + $0 }
+        fixedURL = pathOnDisk == nil ? URL(fileURLWithPath: path, isDirectory: url.hasDirectoryPath) : nil
     }
 
     deinit {
@@ -35,13 +38,16 @@ final class FollowedItem: Sendable {
     /// Where it is now, or was last if its disk was disconnected: another one may be at the first place by
     /// then. It's only followed with its disk, not if it was moved itself.
     var url: URL {
-        guard let pathOnDisk else { return original }
-        let url = if isAtOriginal {
+        let url = if isAt(original) {
             original
-        } else if let disk = Self.disk(of: descriptor) {
-            URL(fileURLWithPath: disk + pathOnDisk, isDirectory: original.hasDirectoryPath)
+        } else if let fixedURL, isAt(fixedURL) {
+            fixedURL
+        } else if let pathOnDisk {
+            Self.disk(of: descriptor).map {
+                URL(fileURLWithPath: $0 + pathOnDisk, isDirectory: original.hasDirectoryPath)
+            } ?? lastKnownURL
         } else {
-            lastKnownURL
+            original
         }
         lastURL.withLock { $0 = url }
         return url
@@ -81,9 +87,9 @@ final class FollowedItem: Sendable {
     }
 
     /// Another disk may have taken the place.
-    private var isAtOriginal: Bool {
+    private func isAt(_ url: URL) -> Bool {
         var item = stat(), found = stat()
-        return fstat(descriptor, &item) == 0 && stat(original.path, &found) == 0
+        return fstat(descriptor, &item) == 0 && stat(url.path, &found) == 0
             && item.st_dev == found.st_dev && item.st_ino == found.st_ino
     }
 
@@ -113,8 +119,16 @@ extension URL {
         guard let values = try? resourceValues(forKeys: [.volumeURLKey, .canonicalPathKey]),
               let path = values.canonicalPath,
               let root = try? values.volume?.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath,
-              root != "/", path.hasPrefix(root + "/")
+              root != "/"
         else { return nil }
-        return String(path.dropFirst(root.count + 1))
+        return path.dropping(prefix: root + "/")
+    }
+}
+
+private extension String {
+    /// What follows `prefix`, or nil if it starts otherwise. Unlike `hasPrefix`, this also works if the rest
+    /// starts with a combining character, which counts as one with the slash before it.
+    func dropping(prefix: String) -> String? {
+        utf8.starts(with: prefix.utf8) ? String(decoding: utf8.dropFirst(prefix.utf8.count), as: UTF8.self) : nil
     }
 }
