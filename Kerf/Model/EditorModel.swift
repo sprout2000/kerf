@@ -104,7 +104,8 @@ final class EditorModel: ObservableObject {
     @Published private(set) var url: URL? {
         didSet {
             isURLDisconnected = false
-            rememberExportDisk()
+            // Another disk may have the place of the chosen folder by now.
+            if chosenExportFolder == nil { rememberExportDisk() }
         }
     }
     /// Another disk may take the place of the one that `url` is on then. That can be a link to another disk.
@@ -223,7 +224,7 @@ final class EditorModel: ObservableObject {
     private var isExportFolderDisconnected = false
     var exportFolder: URL? { chosenExportFolder ?? url?.deletingLastPathComponent() }
     /// The UUID of the disk with `exportFolder`, as another one may take its place. Nil until it's known, and
-    /// for disks without one, such as network drives.
+    /// for disks without one, such as network drives: the address of the same drive can change.
     private(set) var exportDisk: String?
     private struct ErrorReport: Equatable {
         let message: String
@@ -647,11 +648,11 @@ final class EditorModel: ObservableObject {
         guard new?.path != old.path else { return }
         changedVolumes.append(old.path)
         if let new {
-            if !isExportFolderDisconnected {
-                chosenExportFolder = chosenExportFolder.map { Self.moved($0, from: old, to: new) }
+            if !isExportFolderDisconnected, let folder = chosenExportFolder, Self.isFile(folder, on: old) {
+                chosenExportFolder = Self.moved(folder, from: old, to: new)
             }
             // The player goes on with the file, but exports are saved next to this URL.
-            if !isURLDisconnected { url = url.map { Self.moved($0, from: old, to: new) } }
+            if !isURLDisconnected, let url, Self.isFile(url, on: old) { self.url = Self.moved(url, from: old, to: new) }
         } else {
             if let chosenExportFolder, Self.isFile(chosenExportFolder, on: old) { isExportFolderDisconnected = true }
             if let url, Self.isFile(url, on: old) { isURLDisconnected = true }
