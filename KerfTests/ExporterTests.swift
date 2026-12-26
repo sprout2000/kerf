@@ -430,6 +430,34 @@ final class ExporterExportTests {
         #expect(early > 0)
     }
 
+    /// The frames of a video with a changed speed are compared, but an early one is still better than no video.
+    @Test func anEarlyFrameIsAcceptedInAVideoWithAChangedSpeed() async throws {
+        let ranges = [range(0, 1.1), range(1.4, 2.4), range(2.5, 4.7)]
+        var early = 0
+        for framesBeforeCuts in Int64(17)...20 {
+            let still = try await TestVideo.makeStill(framesBeforeCut: framesBeforeCuts, codec: .hevc,
+                                                 keepsFrameOrder: false)
+            defer { try? FileManager.default.removeItem(at: still) }
+            var times: [CMTime?] = []
+            for isSlowed in [false, true] {
+                if isSlowed {
+                    // After the ranges.
+                    let movie = AVMutableMovie(url: still)
+                    let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+                    track.scaleTimeRange(range(4.8, 5.3), toDuration: CMTime(value: 1, timescale: 1))
+                    try movie.writeHeader(to: still, fileType: .mov, options: .addMovieHeaderToDestination)
+                }
+                let output = folder.appendingPathComponent("\(framesBeforeCuts) \(isSlowed).mov")
+                let merged = try await Exporter.exportMerged(asset: AVURLAsset(url: still), ranges: ranges, to: output,
+                                                             fileType: .mov, placements: [.unchanged]) { _ in }
+                times.append(merged.earlyFrame)
+            }
+            #expect(times[0] == times[1])
+            if times[0] != nil { early += 1 }
+        }
+        #expect(early > 0)
+    }
+
     /// Which videos the system makes these mistakes with is up to the encoder, so this only pretends to export.
     @Test func anEarlyFrameIsAcceptedIfNothingElseWorks() async throws {
         enum Outcome { case fine, early, gap, failed, diskFull, cancelled }
