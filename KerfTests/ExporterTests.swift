@@ -583,12 +583,10 @@ final class ExporterExportTests {
     func wrongFramesAtAChangedSpeedAreNotSaved(merged: Bool) async throws {
         let video = try await TestVideo.make(seconds: 10, frameTimes: (0..<300).map { $0 * 20 }, keepsFrameOrder: true)
         defer { try? FileManager.default.removeItem(at: video) }
-        func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 600) }
-        func range(_ start: Double, _ end: Double) -> CMTimeRange { CMTimeRange(start: time(start), end: time(end)) }
         let movie = AVMutableMovie(url: video)
         let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
         // All at double speed, or slower from 3 to 8 s.
-        track.scaleTimeRange(merged ? range(3, 5) : range(0, 10), toDuration: time(5))
+        track.scaleTimeRange(merged ? range(3, 5) : range(0, 10), toDuration: CMTime(value: 5, timescale: 1))
         try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
         let asset = AVURLAsset(url: video, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
 
