@@ -1227,6 +1227,17 @@ final class EditorModel: ObservableObject {
         }
 
         let disk = options.folder == exportFolder ? exportDisk : nil
+        /// Another disk may have a folder with the same name, and take the place even during the export.
+        let checkDisk = { [findDisk] (place: URL) in
+            guard disk == nil || findDisk(place) == disk else {
+                throw ExportError.folderNotFound(options.folder.shownName)
+            }
+        }
+        // Called each time before anything is written.
+        let makeWorkFolder = { [makeWorkFolder] (url: URL) in
+            try checkDisk(url.deletingLastPathComponent())
+            return try makeWorkFolder(url)
+        }
         loadGeneration += 1
         loadingURL = nil
         isExporting = true
@@ -1245,14 +1256,9 @@ final class EditorModel: ObservableObject {
             var usedFolder: FollowedItem?
             do {
                 // Their disks may be renamed during the export.
-                let (video, folder) = try await BlockingIO.run { [findDisk] _ in
+                let (video, folder) = try await BlockingIO.run { _ in
                     let folder = FollowedItem(options.folder)
-                    // Another disk may have a folder with the same name.
-                    try folder.whereItIs { place in
-                        guard disk == nil || findDisk(place) == disk else {
-                            throw ExportError.folderNotFound(options.folder.shownName)
-                        }
-                    }
+                    try folder.whereItIs(checkDisk)
                     return (FollowedItem(url), folder)
                 }
                 usedFolder = folder
@@ -1265,7 +1271,7 @@ final class EditorModel: ObservableObject {
                         let name = try await freeName(in: folder, suffix: stamp)
                         let count = Double(ranges.count)
                         do {
-                            let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
+                            let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) {
                                 try await Exporter.export(asset: asset, source: video, timeRange: range, to: folder,
                                                           name: name, suffix: stamp, fileType: fileType,
                                                           makeWorkFolder: makeWorkFolder) { p in
@@ -1282,7 +1288,7 @@ final class EditorModel: ObservableObject {
                     if selected.count > 1 { exportStatus = String(localized: "Merging \(selected.count) segments…") }
                     let suffix = "-cut"
                     let name = try await freeName(in: folder, suffix: suffix)
-                    let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder, assetCopy, cutPlacements] in
+                    let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [assetCopy, cutPlacements] in
                         try await Exporter.exportMerged(asset: asset, copy: assetCopy, source: video, ranges: ranges,
                                                         to: folder, name: name, suffix: suffix, fileType: fileType,
                                                         placements: cutPlacements,

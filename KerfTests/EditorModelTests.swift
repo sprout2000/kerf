@@ -1927,57 +1927,70 @@ final class EditorModelTests {
 
     /// Even one with the same name and folders.
     @Test func nothingIsExportedToADiskInPlaceOfTheChosenOne() async throws {
-        let folder = try TestVideo.makeTemporaryFolder()
-        let volume = folder.appendingPathComponent("volume")
-        defer {
-            if FileManager.default.fileExists(atPath: volume.path) { try? hdiutil("detach", volume.path, "-force") }
-            try? FileManager.default.removeItem(at: folder)
-        }
-        let exports = volume.appendingPathComponent("exports", isDirectory: true)
-        func attach(_ disk: URL) async throws {
-            try await BlockingIO.runToEnd {
-                if FileManager.default.fileExists(atPath: exports.path) { try hdiutil("detach", volume.path, "-force") }
-                try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
-                try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
-            }
-        }
-        func exportedFiles() throws -> [String] {
-            try FileManager.default.contentsOfDirectory(atPath: exports.path)
-        }
-        let (chosen, other) = try await BlockingIO.runToEnd {
-            (try makeDisk("chosen", in: folder), try makeDisk("other", in: folder))
-        }
+        let disks = try await BlockingIO.runToEnd { try SwappableDisks() }
+        defer { disks.remove() }
+        let exports = disks.exports
+        func attach(_ disk: URL) async throws { try await BlockingIO.runToEnd { try disks.attach(disk) } }
         try #require(await model.load(source))
-        try await attach(chosen)
+        try await attach(disks.chosen)
         model.chosenExportFolder = exports
         try await wait(for: "the disk") { model.exportDisk != nil }
 
-        try await attach(other)
+        try await attach(disks.other)
         // The disk of the video can still be renamed then, which doesn't change what was chosen.
-        model.volumeChanged(from: volume, to: nil)
+        model.volumeChanged(from: exports.deletingLastPathComponent(), to: nil)
         model.volumeChanged(from: URL(fileURLWithPath: "/Volumes/a"), to: URL(fileURLWithPath: "/Volumes/b"))
         try await Task.sleep(for: .milliseconds(200))
         startExport(of: model, to: exports)
         try await wait(for: "the message") { !model.isExporting }
         #expect(model.errorMessage == ExportError.folderNotFound("exports").localizedDescription)
-        #expect(try exportedFiles().isEmpty)
+        #expect(try disks.exportedFiles().isEmpty)
         model.dismissError()
 
         // The chosen one is back.
-        try await attach(chosen)
+        try await attach(disks.chosen)
         startExport(of: model, to: exports)
         try await wait(for: "the export") { !model.isExporting }
         #expect(model.errorMessage == nil)
-        #expect(try exportedFiles().count == 1)
+        #expect(try disks.exportedFiles().count == 1)
 
         // Choosing the folder on the other disk is fine.
-        try await attach(other)
+        try await attach(disks.other)
         model.chosenExportFolder = exports
         try await wait(for: "the other disk") { model.exportDisk != nil }
         startExport(of: model, to: exports)
         try await wait(for: "the export") { !model.isExporting }
         #expect(model.errorMessage == nil)
-        #expect(try exportedFiles().count == 1)
+        #expect(try disks.exportedFiles().count == 1)
+    }
+
+    /// Not even the remaining segments, if the disk is replaced during the export.
+    @Test func theRestIsNotExportedToADiskThatTakesThePlace() async throws {
+        let disks = try await BlockingIO.runToEnd { try SwappableDisks() }
+        defer { disks.remove() }
+        try await BlockingIO.runToEnd { try disks.attach(disks.chosen) }
+        try #require(await model.load(source))
+        try await waitForKeyframes()
+        for time in [0.5, 1] {
+            model.seek(to: time)
+            model.splitSelectedSegment()
+        }
+        model.chosenExportFolder = disks.exports
+        try await wait(for: "the disk") { model.exportDisk != nil }
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        // Called before each segment.
+        model.findUniqueURL = { folder, baseName, suffix, ext in
+            if count.withLock({ $0 += 1; return $0 }) == 2 { try? disks.attach(disks.other) }
+            return Exporter.uniqueURL(in: folder, baseName: baseName, suffix: suffix, ext: ext)
+        }
+
+        startExport(of: model, to: disks.exports, mode: .separate)
+        try await wait(for: "the export") { !model.isExporting }
+        #expect(try disks.exportedFiles().isEmpty)
+        let message = try #require(model.errorMessage)
+        #expect(message.contains(ExportError.folderNotFound("exports").localizedDescription), "\(message)")
+        try await BlockingIO.runToEnd { try disks.attach(disks.chosen) }
+        #expect(try disks.exportedFiles().count == 1)
     }
 
     /// The disk that was there before may respond only after the folder was chosen again.

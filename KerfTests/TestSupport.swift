@@ -87,6 +87,36 @@ func makeDisk(_ name: String, named volumeName: String = "KerfTest", in folder: 
     return image
 }
 
+/// Two disks that take the same place, each with an `exports` folder. Not on the main thread.
+final class SwappableDisks: Sendable {
+    let chosen, other: URL
+    let exports: URL
+    private let folder, volume: URL
+
+    init() throws {
+        folder = try TestVideo.makeTemporaryFolder()
+        volume = folder.appendingPathComponent("volume")
+        exports = volume.appendingPathComponent("exports", isDirectory: true)
+        chosen = try makeDisk("chosen", in: folder)
+        other = try makeDisk("other", in: folder)
+    }
+
+    func attach(_ disk: URL) throws {
+        if FileManager.default.fileExists(atPath: exports.path) { try hdiutil("detach", volume.path, "-force") }
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+    }
+
+    func exportedFiles() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: exports.path)
+    }
+
+    func remove() {
+        if FileManager.default.fileExists(atPath: volume.path) { try? hdiutil("detach", volume.path, "-force") }
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
+
 /// A disk that moves when it's renamed, as only those in /Volumes do.
 struct RenamableDisk {
     let old: URL, new: URL
