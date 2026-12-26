@@ -7,6 +7,8 @@ enum EditorError: LocalizedError {
     case unsupported(String)
     /// The file is empty, or only has zeros.
     case noContent(String)
+    /// The same, but only parts of a large file were read.
+    case probablyNoContent(String)
 
     var errorDescription: String? {
         switch self {
@@ -14,6 +16,8 @@ enum EditorError: LocalizedError {
             return String(localized: "“\(name)” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V, TS).")
         case .noContent(let name):
             return String(localized: "“\(name)” can't be opened because it has no content. Recording or copying it may have failed.")
+        case .probablyNoContent(let name):
+            return String(localized: "“\(name)” can't be opened because it seems to have no content. Recording or copying it may have failed, or its download may be incomplete.")
         }
     }
 }
@@ -172,6 +176,8 @@ final class EditorModel: ObservableObject {
     private var lostVolume: URL?
     /// All since the launch, for a video that is still being opened. See `volumeChanged`.
     private var changedVolumes: [String] = []
+    /// Since the last export began, as its files are offered in the Finder afterwards.
+    private var renamedVolumes: [(old: URL, new: URL)] = []
 
     // MARK: Segments
     @Published var segments: [Segment] = []
@@ -199,7 +205,7 @@ final class EditorModel: ObservableObject {
     /// Tests replace it to act like a disk that doesn't respond.
     var findOriginal: (URL) throws -> URL = EditorModel.original
     /// Tests replace it to act like a disk that stops responding.
-    var checkForNoContent: (URL, _ isCancelled: () -> Bool) throws -> Bool = EditorModel.hasNoContent
+    var checkContent: (URL, _ isCancelled: () -> Bool) throws -> Content = EditorModel.content
     /// How long looking for the reason of an error may hold it up.
     var checkLimit = Duration.seconds(2)
     /// Tests replace it to act like a disk that responds late or is renamed meanwhile.
@@ -356,17 +362,17 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Opens the first video, and says so if there are more. Without any, an error names the first file.
+    /// Opens the first video, or else the first file that may be one, and says so if there are more. Without any, an error names the first file.
     @discardableResult
     func open(_ urls: [URL]) -> Bool {
-        // By name only, as reading the files could take long. So an alias among other files isn't recognized.
+        // By name only, as reading the files could take long.
         func isVideo(_ url: URL) -> Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true }
         // Aliases have no usable extension. The system doesn't know MKV, just like subtitles.
         func mayBeVideo(_ url: URL) -> Bool {
             isVideo(url) || UTType(filenameExtension: url.pathExtension) == nil || url.pathExtension.lowercased() == "mkv"
         }
         let files = urls.filter { !$0.hasDirectoryPath }
-        guard let url = files.first(where: isVideo) ?? files.first ?? urls.first else { return false }
+        guard let url = files.first(where: isVideo) ?? files.first(where: mayBeVideo) ?? files.first ?? urls.first else { return false }
         return open(url, ignoringOthers: files.filter(mayBeVideo).count > 1)
     }
 
@@ -427,9 +433,11 @@ final class EditorModel: ObservableObject {
         return try URL(resolvingAliasFileAt: url)
     }
 
-    /// Whether the file is empty or only has zeros, as after a failed recording or copy.
+    /// `none` means that the file is empty or only has zeros, as after a failed recording or copy.
+    enum Content { case some, none, probablyNone }
+
     /// Of a large file, only reads parts from all over it.
-    private nonisolated static func hasNoContent(_ url: URL, isCancelled: () -> Bool) throws -> Bool {
+    private nonisolated static func content(of url: URL, isCancelled: () -> Bool) throws -> Content {
         let partSize = 65_536, partCount = 64
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
@@ -439,22 +447,22 @@ final class EditorModel: ObservableObject {
         for start in Array(stride(from: 0, to: lastStart, by: step)) + [lastStart] {
             if isCancelled() { throw CancellationError() }
             try file.seek(toOffset: UInt64(start))
-            if let part = try file.read(upToCount: partSize), part.contains(where: { $0 != 0 }) { return false }
+            if let part = try file.read(upToCount: partSize), part.contains(where: { $0 != 0 }) { return .some }
         }
-        return true
+        return step == partSize ? .none : .probablyNone
     }
 
-    /// False as well if the file can't be read, or not in time: its disk may have stopped responding.
-    private func isKnownToHaveNoContent(_ url: URL) async -> Bool {
-        let check = Task { [checkForNoContent] in
-            try await BlockingIO.run { isCancelled in try checkForNoContent(url, isCancelled) }
+    /// `some` as well if the file can't be read, or not in time: its disk may have stopped responding.
+    private func knownContent(of url: URL) async -> Content {
+        let check = Task { [checkContent] in
+            try await BlockingIO.run { isCancelled in try checkContent(url, isCancelled) }
         }
         let timeout = Task { [checkLimit] in
             try await Task.sleep(for: checkLimit)
             check.cancel()
         }
         defer { timeout.cancel() }
-        return (try? await check.value) ?? false
+        return (try? await check.value) ?? .some
     }
 
     /// Returns whether the video is open now.
@@ -583,13 +591,18 @@ final class EditorModel: ObservableObject {
             return true
         } catch {
             guard generation == loadGeneration else { return false }
-            var hasNoContent = false
+            var content = Content.some
             // Not looked for again: that could ask to connect to a server twice.
-            if let foundURL { hasNoContent = await isKnownToHaveNoContent(foundURL) }
+            if let foundURL { content = await knownContent(of: foundURL) }
             guard generation == loadGeneration else { return false }
             loadingURL = nil
-            if hasNoContent {
+            switch content {
+            case .some: break
+            case .none:
                 reportError(EditorError.noContent(url.shownName).localizedDescription)
+                return false
+            case .probablyNone:
+                reportError(EditorError.probablyNoContent(url.shownName).localizedDescription)
                 return false
             }
             let underlying = (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError
@@ -653,6 +666,7 @@ final class EditorModel: ObservableObject {
         guard new?.path != old.path else { return }
         changedVolumes.append(old.path)
         if let new {
+            renamedVolumes.append((old, new))
             if !isExportFolderDisconnected, let folder = chosenExportFolder, Self.isFile(folder, on: old) {
                 chosenExportFolder = Self.moved(folder, from: old, to: new)
             }
@@ -1200,6 +1214,8 @@ final class EditorModel: ObservableObject {
 
     func export(with options: ExportOptions) {
         guard let asset = readableAsset(), let url else { return }
+        // An edge may still be dragged. The list would only be sorted afterwards, and errors name its rows.
+        sortSegments()
         let selected = enabledSegments
         guard !selected.isEmpty else {
             reportError(ExportError.nothingToExport.localizedDescription)
@@ -1226,6 +1242,7 @@ final class EditorModel: ObservableObject {
         let findingDisk = options.folder == exportFolder ? exportDisk : nil
         loadGeneration += 1
         loadingURL = nil
+        renamedVolumes = []
         isExporting = true
         exportProgress = 0
         // Not that of the last export until the folder's disk responds.
@@ -1343,6 +1360,14 @@ final class EditorModel: ObservableObject {
     }
 
     func reveal(_ urls: [URL]) {
-        NSWorkspace.shared.activateFileViewerSelecting(urls)
+        NSWorkspace.shared.activateFileViewerSelecting(currentPlaces(of: urls))
+    }
+
+    /// Where exported files are now. Their disk may have been renamed while the message about them was open,
+    /// which doesn't show any changes.
+    func currentPlaces(of urls: [URL]) -> [URL] {
+        renamedVolumes.reduce(urls) { urls, volume in
+            urls.map { Self.moved($0, from: volume.old, to: volume.new) }
+        }
     }
 }

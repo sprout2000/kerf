@@ -578,6 +578,42 @@ final class ExporterExportTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), 11, tolerance: 0.1))
     }
 
+    /// The system saves such exports with wrong or missing frames, and reports no error.
+    @Test(arguments: [false, true])
+    func wrongFramesAtAChangedSpeedAreNotSaved(merged: Bool) async throws {
+        let video = try await TestVideo.make(seconds: 10, frameTimes: (0..<300).map { $0 * 20 }, keepsFrameOrder: true)
+        defer { try? FileManager.default.removeItem(at: video) }
+        func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 600) }
+        func range(_ start: Double, _ end: Double) -> CMTimeRange { CMTimeRange(start: time(start), end: time(end)) }
+        let movie = AVMutableMovie(url: video)
+        let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        // All at double speed, or slower from 3 to 8 s.
+        track.scaleTimeRange(merged ? range(3, 5) : range(0, 10), toDuration: time(5))
+        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
+        let asset = AVURLAsset(url: video, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+
+        let output = folder.appendingPathComponent("speed.mov")
+        do {
+            if merged {
+                try await Exporter.exportMerged(asset: asset, ranges: [range(0.5, 1.5), range(5, 7)], to: output,
+                                                fileType: .mov) { _ in }
+            } else {
+                try await Exporter.export(asset: asset, timeRange: range(0.5, 1.5), to: output, fileType: .mov) { _ in }
+            }
+            Issue.record("Saved")
+        } catch ExportError.changedSpeed {
+            #expect(Exporter.mayOnlyAffectOneRange(ExportError.changedSpeed))
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+
+        // The parts at the original speed can still be exported.
+        guard merged else { return }
+        try await Exporter.exportMerged(asset: asset, ranges: [range(0.5, 1.5), range(9, 10)], to: output,
+                                        fileType: .mov) { _ in }
+        try await expectSameFrame(in: output, at: 0.51, as: video, at: 1.01)
+        try await expectSameFrame(in: output, at: 1.51, as: video, at: 9.51)
+    }
+
     @Test func mergedExportKeepsEveryTrackAndTheMetadata() async throws {
         let rich = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: rich) }
