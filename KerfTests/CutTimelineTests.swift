@@ -231,6 +231,30 @@ struct CutTimelineTests {
         #expect(model.currentTime > model.duration * 0.45)
     }
 
+    /// One that opens during the drag. It may name segments by their numbers.
+    @MainActor @Test func aDragDoesNotEditBehindAMessage() async throws {
+        let source = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let model = EditorModel()
+        try #require(await model.load(source))
+        model.segments = [Segment(start: 0.5, end: 1, colorIndex: 0)]
+        model.selectedSegmentID = model.segments[0].id
+        let window = showTimeline(of: model)
+        defer { window.close() }
+        func send(_ type: NSEvent.EventType, x: CGFloat) async throws {
+            try await self.send(type, at: CGPoint(x: x, y: 30), to: window)
+        }
+        try await send(.leftMouseDown, x: 400)
+        try await send(.leftMouseDragged, x: 440)
+        let end = model.segments[0].end
+        try #require(end > 1.05)
+
+        model.exportResult = .finished([source])
+        try await send(.leftMouseDragged, x: 500)
+        try await send(.leftMouseUp, x: 500)
+        #expect(model.segments[0].end == end)
+    }
+
     /// The colors near the top of the segments, between these positions.
     private func colors(_ range: ClosedRange<Int>, in image: NSBitmapImageRep) throws -> Set<NSColor> {
         Set(try range.map { try #require(image.colorAt(x: $0, y: 25)) })

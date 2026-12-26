@@ -380,7 +380,8 @@ struct CutTimeline: View {
                     let clicked = clickedSegment(at: value.startLocation, width: width, onHandle: handleOwner != nil)
                     clickTarget = clicked == handleOwner ? nil : clicked
                 }
-                guard draggedSession == model.editingSession else { return }
+                // A message may have opened during the drag.
+                guard draggedSession == model.editingSession, model.canEdit else { return }
                 // Stays a drag even if the pointer comes back.
                 if !Self.isClick(value.translation) { clickTarget = nil }
                 guard let kind = drag else { return }
