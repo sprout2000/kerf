@@ -6,3 +6,7 @@ build/
 
 # Local signing settings (see Config/Signing.xcconfig)
 /Config/Local.xcconfig
+
+# Instructions and local settings of Claude Code
+/CLAUDE.md
+/.claude/
