@@ -129,22 +129,24 @@ struct FrameStepper {
     /// How long before `time` the frame shown then starts, even if that is before the edit it's in.
     /// Nil if there's no frame.
     func age(ofFrameAt time: CMTime) -> CMTime? {
-        guard let edit = edits.last(where: { $0.target.containsTime(time) }), edit.source.duration > .zero,
-              let cursor = cursor(at: time, in: edit) else { return nil }
+        guard let (edit, cursor) = shownFrame(at: time), edit.source.duration > .zero else { return nil }
         let age = mediaTime(time, in: edit) - cursor.presentationTimeStamp
-        // Before the first frame, the cursor is already on it.
-        guard age >= .zero else { return nil }
         // At the speed of the edit.
         return CMTimeMultiplyByFloat64(age, multiplier: edit.target.duration.seconds / edit.source.duration.seconds)
     }
 
     /// The size of the data of the frame shown at `time`, in bytes. Nil if there's no frame.
     func dataSize(ofFrameAt time: CMTime) -> Int64? {
+        shownFrame(at: time)?.cursor.currentSampleStorageRange.length
+    }
+
+    /// A cursor on the frame shown at `time`, and the edit that shows it. Nil if there's no frame.
+    private func shownFrame(at time: CMTime) -> (edit: CMTimeMapping, cursor: AVSampleCursor)? {
         guard let edit = edits.last(where: { $0.target.containsTime(time) }),
               let cursor = cursor(at: time, in: edit),
               // Before the first frame, the cursor is already on it.
               cursor.presentationTimeStamp <= mediaTime(time, in: edit) else { return nil }
-        return cursor.currentSampleStorageRange.length
+        return (edit, cursor)
     }
 
     /// The start of the frame `count` frames after the one shown at `time`, or before it if
