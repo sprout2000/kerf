@@ -71,7 +71,7 @@ enum ExportError: LocalizedError {
         case .incompleteTimecodeOrChapters:
             return String(localized: "The timecode or chapters of this video are missing from its file, so it can't be exported in this format. Try MP4 instead, which leaves them out.")
         case .incompleteTimecode:
-            return String(localized: "The timecode of this video is missing from its file, so it can't be exported as it is. If you merge several segments with gaps between them into one file, it's exported without the timecode.")
+            return String(localized: "The timecode of this video is missing from its file, so it can't be exported as it is. If you merge several segments with gaps between them into one file, it's exported without the timecode. If that doesn't work, choose a precise cut or widen the gaps.")
         case .unreadableVideo(let name):
             return String(localized: "“\(name)” can no longer be played. Its disk may have been disconnected, or the file may be damaged.")
         }
