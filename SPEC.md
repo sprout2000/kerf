@@ -82,7 +82,7 @@ Missing and damaged parts are hatched on the timeline, with lines in opposite di
 
 - Times are shown as `HH:MM:SS.mmm`, such as `00:01:02.345`.
 - The content area is at least 960 × 600 points.
-- VoiceOver can read the playhead, segments, and missing and damaged parts of the timeline.
+- VoiceOver can read the playhead, segments, and missing and damaged parts of the timeline. It reads times in words, such as “1 minute, 2.345 seconds”, also in the control bar and the sidebar.
 
 ### Timeline
 

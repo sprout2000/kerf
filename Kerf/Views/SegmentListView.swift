@@ -125,6 +125,7 @@ struct SegmentListView: View {
                     // Not the length of the files: keyframe cuts can start earlier.
                     Text("Marked \(TimeFormat.string(total))",
                          comment: "Total length of the marked segments that will be exported, such as 00:01:05.250.")
+                        .accessibilityLabel(Text("Marked \(TimeFormat.spoken(total))"))
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
@@ -168,10 +169,13 @@ private struct SegmentRow: View {
                             .font(.callout.weight(.semibold))
                         Spacer()
                         Text(TimeFormat.string(segment.duration))
+                            .accessibilityLabel(TimeFormat.spoken(segment.duration))
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
                     Text(verbatim: "\(TimeFormat.string(segment.start)) → \(TimeFormat.string(segment.end))")
+                        // The checkbox tells whether it's exported.
+                        .accessibilityLabel(CutTimeline.spokenRange(from: segment.start, to: segment.end))
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(segment.isEnabled ? .primary : .tertiary)
                 }

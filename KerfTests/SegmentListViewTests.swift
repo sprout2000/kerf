@@ -82,4 +82,28 @@ struct SegmentListViewTests {
         #expect(ignored == [], "row \(row), checkbox \(checkbox)")
         #expect(!checkbox.isEmpty)
     }
+
+    @Test func voiceOverReadsTimesInWords() async throws {
+        let source = try await TestVideo.make(seconds: 3)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let model = EditorModel()
+        await model.load(source)
+        model.seek(to: 1.25)
+        model.setStart()
+        let segment = try #require(model.segments.first)
+        try #require(segment.start == 1.25)
+
+        let (window, table) = try showList(of: model)
+        defer { window.close() }
+
+        // The table's elements don't lead to the content of its rows.
+        let spoken = accessibilityTexts(in: try #require(window.contentView))
+            + subviews(under: table).flatMap { accessibilityTexts(in: $0) }
+        let length = TimeFormat.spoken(segment.duration)
+        #expect(spoken.contains(length), "\(spoken)")
+        #expect(spoken.contains { $0.contains(length) && $0 != length }, "The total: \(spoken)")
+        #expect(spoken.contains { $0.contains(TimeFormat.spoken(segment.start))
+            && $0.contains(TimeFormat.spoken(segment.end)) }, "\(spoken)")
+        #expect(!spoken.contains { $0.contains("00:") }, "\(spoken)")
+    }
 }
