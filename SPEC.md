@@ -237,7 +237,7 @@ Edits can't be undone and aren't saved, so Kerf asks before they are lost.
 | A disk is renamed | Editing and exporting continue with the new location, even if an export is running |
 | A disk doesn't respond | The app stays usable. Kerf stops waiting for a cancelled export after 5 seconds |
 | The destination folder is missing | A message says so before anything is exported |
-| Another disk has taken the place of the one with the destination folder | The same message, even if it has a folder with the same name |
+| Another disk has taken the place of the one with the destination folder | The same message, even if it has a folder with the same name. During an export, the remaining segments aren't exported |
 
 ### Known limitations
 
