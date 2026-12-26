@@ -1,6 +1,46 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Where this video was slowed down, the sound may play slightly too early." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Wo dieses Video verlangsamt wurde, ist der Ton möglicherweise etwas zu früh zu hören."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "En las partes ralentizadas de este vídeo, el sonido puede adelantarse ligeramente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aux endroits où cette vidéo a été ralentie, le son peut être légèrement en avance."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この動画の再生速度を遅くした部分では、音が少し早く出ることがあります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nas partes desaceleradas deste vídeo, o som pode tocar um pouco adiantado."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在此视频放慢速度的部分，声音可能会略微提前。"
+          }
+        }
+      }
+    },
     "“%@” can no longer be played. Its disk may have been disconnected, or the file may be damaged." : {
       "localizations" : {
         "de" : {

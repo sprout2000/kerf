@@ -257,6 +257,8 @@ final class EditorModel: ObservableObject {
     @Published private(set) var exportProgress: Double = 0
     @Published private(set) var exportStatus: String = ""
     @Published var exportResult: ExportResult?
+    /// Shown along with `exportResult`, if the sound of the saved files may be wrong.
+    private(set) var exportSoundNote: String?
 
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
@@ -1246,6 +1248,7 @@ final class EditorModel: ObservableObject {
         loadGeneration += 1
         loadingURL = nil
         renamedVolumes = []
+        exportSoundNote = nil
         isExporting = true
         exportProgress = 0
         // Not that of the last export until the folder's disk responds.
@@ -1259,6 +1262,7 @@ final class EditorModel: ObservableObject {
                 isCancellingExport = false
             }
             var outputs: [URL] = []
+            var savedRanges: [CMTimeRange] = []
             var earlyFrame: CMTime?
             var failures = ExportFailures()
             var isCancelled = false
@@ -1293,6 +1297,7 @@ final class EditorModel: ObservableObject {
                                 }
                             }
                             outputs.append(saved)
+                            savedRanges.append(range)
                             settledSegments.append(selected[i])
                         } catch where !Task.isCancelled && Exporter.mayOnlyAffectOneRange(error) {
                             failures.add(error.localizedDescription, segment: numbers[i])
@@ -1311,6 +1316,7 @@ final class EditorModel: ObservableObject {
                         }
                     }
                     outputs.append(saved.url)
+                    savedRanges = ranges
                     earlyFrame = saved.earlyFrame
                     // Otherwise they may have to be exported again, as separate files.
                     if earlyFrame == nil { settledSegments += selected }
@@ -1331,9 +1337,13 @@ final class EditorModel: ObservableObject {
                     renamedVolumes.removeFirst(last + 1)
                 }
             }
+            // Without files, a disk that doesn't respond isn't waited for.
+            if !savedRanges.isEmpty, await Exporter.mayHaveEarlySound(asset, in: savedRanges) {
+                exportSoundNote = String(localized: "Where this video was slowed down, the sound may play slightly too early.")
+            }
             if !failures.isEmpty {
-                reportError(failures.message(exported: outputs.count, of: ranges.count, isCancelled: isCancelled),
-                            savedFiles: outputs)
+                let message = failures.message(exported: outputs.count, of: ranges.count, isCancelled: isCancelled)
+                reportError([message, exportSoundNote].compactMap(\.self).joined(separator: "\n\n"), savedFiles: outputs)
             } else if !isCancelled {
                 exportResult = if let earlyFrame {
                     .finishedWithEarlyFrame(outputs[0], at: earlyFrame.seconds)

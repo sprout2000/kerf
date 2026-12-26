@@ -400,6 +400,23 @@ enum Exporter {
         return false
     }
 
+    /// Whether compressed sound may play too early in an export of these ranges, by up to about 0.2 s. The system
+    /// gets that wrong where the sound was slowed down, but not if it's uncompressed.
+    static func mayHaveEarlySound(_ asset: AVAsset, in ranges: [CMTimeRange]) async -> Bool {
+        for track in (try? await asset.loadTracks(withMediaType: .audio)) ?? [] {
+            guard let (segments, formats, isEnabled) = try? await track.load(.segments, .formatDescriptions, .isEnabled),
+                  isEnabled, formats.contains(where: { $0.mediaSubType != .linearPCM }) else { continue }
+            // The two lengths can be rounded to different time scales.
+            let slowed = segments.filter {
+                !$0.isEmpty && ($0.timeMapping.target.duration - $0.timeMapping.source.duration).seconds > 0.01
+            }.map(\.timeMapping.target)
+            if slowed.contains(where: { part in
+                ranges.contains { $0.intersection(part).duration > .zero }
+            }) { return true }
+        }
+        return false
+    }
+
     /// Throws if an exported composition of `source` shows other frames than it should.
     private static func checkFrames(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
         for track in try await videoTracks(of: output, composition: composition, source: source) {

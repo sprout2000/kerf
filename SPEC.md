@@ -192,6 +192,8 @@ Some MOV files, such as those from some camcorders, mark keyframes as partial: a
 
 macOS often exports the wrong pictures if a part of the video plays faster or slower than it was recorded. Kerf compares the pictures in the exported file with those of such a video before saving. If they differ, it tries another way to export them. If that doesn't work either, it saves nothing and says why. Segments that leave out the part can be exported.
 
+Only pictures are compared. Compressed sound, such as AAC, may play up to about 0.2 seconds too early where it was slowed down. The file is still saved, and a message says so.
+
 ### What is kept
 
 - All tracks are kept, including subtitles and alternate audio, unless the format can't hold them.

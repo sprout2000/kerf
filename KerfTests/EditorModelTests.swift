@@ -2738,6 +2738,36 @@ final class EditorModelTests {
         #expect(model.errorMessage == nil)
     }
 
+    /// The sound from 2 to 3 s lasts `factor` times as long.
+    private func makeWithSlowedSound(isCompressed: Bool, factor: Double, in folder: URL) async throws -> URL {
+        let video = try await TestVideo.makeWithSound(seconds: 4, compressed: isCompressed, in: folder)
+        let movie = AVMutableMovie(url: video)
+        // Only the sound, as the pictures could keep the video from being saved.
+        let track = try #require(try await movie.loadTracks(withMediaType: .audio).first)
+        track.scaleTimeRange(range(2, 3), toDuration: CMTime(seconds: factor, preferredTimescale: 600))
+        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
+        return video
+    }
+
+    /// The system lets compressed sound play too early where it was slowed down.
+    @Test(arguments: [(true, 2.0, true), (true, 0.5, false), (false, 2.0, false), (true, 1.0, false)])
+    func slowedSoundIsMentioned(isCompressed: Bool, factor: Double, isMentioned: Bool) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try #require(await model.load(try await makeWithSlowedSound(isCompressed: isCompressed, factor: factor, in: folder)))
+
+        // With and without the slower part.
+        for (end, isIncluded) in [(3.5, true), (1.5, false)] {
+            model.segments = [Segment(start: 0.5, end: end, colorIndex: 0)]
+            startExport(of: model, to: folder, mode: .separate)
+            try await wait(for: "the export") { !model.isExporting }
+            #expect(model.errorMessage == nil)
+            #expect(model.exportResult != nil)
+            #expect((model.exportSoundNote != nil) == (isMentioned && isIncluded))
+            model.exportResult = nil
+        }
+    }
+
     /// The list is only sorted at the end of a drag, but the export can begin before.
     @Test func errorsNameTheRowsOfTheSortedList() async throws {
         let long = try await TestVideo.make(seconds: 4)
@@ -2968,6 +2998,29 @@ final class EditorModelTests {
         #expect(files.map(\.lastPathComponent) == (try FileManager.default.contentsOfDirectory(atPath: folder.path)))
         #expect(files.count == 1)
         #expect(model.errorMessage == nil)
+    }
+
+    /// Also in a file that was saved before the export was cancelled.
+    @Test func slowedSoundIsMentionedAfterCancelling() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let output = try TestVideo.makeTemporaryFolder()
+        defer { [folder, output].forEach { try? FileManager.default.removeItem(at: $0) } }
+        try #require(await model.load(try await makeWithSlowedSound(isCompressed: true, factor: 2, in: folder)))
+        model.segments = [Segment(start: 0.5, end: 3.5, colorIndex: 0), Segment(start: 3.5, end: 4, colorIndex: 1)]
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        model.makeWorkFolder = { [model] url in
+            // The first file is saved by now.
+            if count.withLock({ $0 += 1; return $0 }) == 2 { DispatchQueue.main.sync { MainActor.assumeIsolated { model.cancelExport() } } }
+            return try WorkFolders().make(for: url)
+        }
+        startExport(of: model, to: output, mode: .separate)
+        try await wait(for: "the export") { !model.isExporting }
+        guard case .cancelled(let files, segmentCount: 2) = model.exportResult else {
+            Issue.record("Not reported as cancelled: \(String(describing: model.exportResult))")
+            return
+        }
+        #expect(files.count == 1)
+        #expect(model.exportSoundNote != nil)
     }
 
     @Test func editingWaitsForTheExport() async throws {
