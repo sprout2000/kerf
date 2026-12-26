@@ -159,10 +159,7 @@ struct CutTimelineTests {
     }
 
     @MainActor private func send(_ type: NSEvent.EventType, at location: CGPoint, to window: NSWindow) async throws {
-        window.sendEvent(try #require(NSEvent.mouseEvent(
-            with: type, location: location, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: 1)))
+        window.sendEvent(try mouseEvent(type, at: location, in: window))
         try await Task.sleep(for: .milliseconds(50))
     }
 

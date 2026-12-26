@@ -65,7 +65,7 @@ struct SegmentListView: View {
                     }
                     .listStyle(.inset)
                     // Not of the ID: clicking the selected segment in the timeline scrolls back to it.
-                    .onChange(of: model.selectionCount) {
+                    .onChange(of: model.revealCount) {
                         if let id = model.selectedSegmentID { list.scrollTo(id) }
                     }
                 }
