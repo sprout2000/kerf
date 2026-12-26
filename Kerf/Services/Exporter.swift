@@ -48,6 +48,8 @@ enum ExportError: LocalizedError {
     /// Only timecode to be exported is missing from the file, and the video doesn't fit MP4. Merges with gaps
     /// leave it out.
     case incompleteTimecode
+    /// The system exported the wrong frames, or none, as a part of the video plays at a changed speed.
+    case changedSpeed
     /// The file of the video with this name can't be read.
     case unreadableVideo(String)
 
@@ -72,6 +74,8 @@ enum ExportError: LocalizedError {
             return String(localized: "The timecode or chapters of this video are missing from its file, so it can't be exported in this format. Try MP4 instead, which leaves them out.")
         case .incompleteTimecode:
             return String(localized: "The timecode of this video is missing from its file, so it can't be exported as it is. If you merge several segments with gaps between them into one file, it's exported without the timecode. If that doesn't work, choose a precise cut or widen the gaps.")
+        case .changedSpeed:
+            return String(localized: "Part of this video plays faster or slower than it was recorded, and macOS can't export it correctly without re-encoding. Segments that leave out this part can still be exported.")
         case .unreadableVideo(let name):
             return String(localized: "“\(name)” can no longer be played. Its disk may have been disconnected, or the file may be damaged.")
         }
@@ -84,7 +88,7 @@ enum Exporter {
     static func mayOnlyAffectOneRange(_ error: Error) -> Bool {
         switch error {
         case ExportError.incompleteVideo, ExportError.incompleteTimecodeOrChapters, ExportError.incompleteTimecode,
-             ExportError.noPictureOrSound, ExportError.failed: return true
+             ExportError.noPictureOrSound, ExportError.changedSpeed, ExportError.failed: return true
         case let error as AVError: return error.code != .diskFull
         default: return false
         }
@@ -378,6 +382,88 @@ enum Exporter {
     /// In seconds.
     private static let longestIgnoredGap = 0.1
 
+    /// Whether some of the video plays faster or slower than it was recorded, or stands still. The system
+    /// often exports the wrong frames of such videos, without an error. False as well if this can't be found
+    /// out, as for a transport stream that was cut off: its export may still be fine. With `ranges`, only
+    /// looks there.
+    private static func hasChangedSpeed(_ asset: AVAsset, in ranges: [CMTimeRange]? = nil) async -> Bool {
+        for track in (try? await asset.loadTracks(withMediaType: .video)) ?? [] {
+            guard let segments = try? await track.load(.segments) else { continue }
+            // The two lengths can be rounded to different time scales.
+            let changed = segments.filter {
+                !$0.isEmpty && abs(($0.timeMapping.source.duration - $0.timeMapping.target.duration).seconds) > 0.01
+            }.map(\.timeMapping.target)
+            if changed.contains(where: { part in
+                ranges?.contains { $0.intersection(part).duration > .zero } ?? true
+            }) { return true }
+        }
+        return false
+    }
+
+    /// Throws if an exported composition of `source` shows other frames than it should.
+    private static func checkFrames(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
+        for track in try await videoTracks(of: output, composition: composition, source: source) {
+            let shown = track.composed.segments.filter { !$0.isEmpty }.map(\.timeMapping)
+            try await checkFrames(of: track.exported, in: output, shown: shown, of: track.original, in: source)
+        }
+    }
+
+    /// `shown` maps the parts of the original that should be shown to their place in the exported track.
+    private static func checkFrames(of exported: AVAssetTrack, in output: AVAsset, shown: [CMTimeMapping],
+                                    of original: AVAssetTrack, in source: AVAsset) async throws {
+        let exportedSource = try await FrameStepper.Source(exported, duration: output.load(.duration))
+        let originalSource = try await FrameStepper.Source(original, duration: source.load(.duration))
+        let end = exportedSource.segments.last { !$0.isEmpty }?.timeMapping.target.end ?? .zero
+        let expectedEnd = shown.last?.target.end ?? .zero
+        guard end.seconds <= expectedEnd.seconds + longestIgnoredGap else { throw WrongFrames() }
+        let isRight = try await BlockingIO.run { isCancelled in
+            showsSameFrames(exportedSource.frames(), shown: shown, of: originalSource.frames(),
+                            isCancelled: isCancelled)
+        }
+        guard isRight else { throw WrongFrames() }
+    }
+
+    /// Tells frames apart by the size of their data, which the export doesn't change. Their times alone
+    /// wouldn't do: at a constant frame rate, those of a wrong frame can be the same.
+    private static func showsSameFrames(_ exported: FrameStepper, shown: [CMTimeMapping], of source: FrameStepper,
+                                        isCancelled: () -> Bool) -> Bool {
+        // Shorter differences come from rounding.
+        let longestIgnored = CMTime(value: 20, timescale: 1000)
+        for part in shown {
+            let offset = part.target.start - part.source.start
+            var time = part.source.start
+            var wrong = CMTime.zero
+            while time < part.source.end, !isCancelled() {
+                let next = min(source.time(from: time, by: 1), part.source.end)
+                guard next > time else { break }
+                // Halfway, as rounding can move the start and the end.
+                let middle = time + CMTimeMultiplyByRatio(next - time, multiplier: 1, divisor: 2)
+                // The source may have gaps of its own.
+                if let size = source.dataSize(ofFrameAt: middle), size != exported.dataSize(ofFrameAt: middle + offset) {
+                    wrong = wrong + (next - time)
+                    if wrong > longestIgnored { return false }
+                } else {
+                    wrong = .zero
+                }
+                time = next
+            }
+        }
+        return true
+    }
+
+    /// The error to show for one from an export of these ranges of `asset`.
+    private static func explained(_ error: Error, in asset: AVAsset, ranges: [CMTimeRange]) async -> Error {
+        let isUnclear = switch error {
+        case is WrongFrames, ExportError.failed: true
+        // The system can't name this one either.
+        case let error as AVError: (error.userInfo[NSUnderlyingErrorKey] as? NSError)?.code == -16364
+        default: false
+        }
+        guard isUnclear, !Task.isCancelled else { return error }
+        if await hasChangedSpeed(asset, in: ranges) { return ExportError.changedSpeed }
+        return error is WrongFrames ? ExportError.failed : error
+    }
+
     /// Where the video in an exported composition of `source` first shows a later frame while the source
     /// still shows the one before; see `CutPlacement`. Nil if it doesn't.
     static func earlyFrame(in output: AVAsset, composition: AVComposition,
@@ -464,7 +550,7 @@ enum Exporter {
         // If there may be another attempt, each only fills half of what is left, so that the progress never
         // goes back.
         var progressStart = 0.0
-        let merged = try await exportFirstUsable(compositions) { composition, acceptsEarlyFrame in
+        func exportOnce(_ composition: AVMutableComposition, acceptsEarlyFrame: Bool) async throws -> MergedExport {
             let start = progressStart
             let share = compositions.count == 1 ? 1 : (1 - start) / 2
             progressStart += share
@@ -480,6 +566,9 @@ enum Exporter {
                                              progress: { progress(start + share * $0) }) { file in
                     let output = AVURLAsset(url: file)
                     try await checkForGaps(in: output, composition: composition, source: asset)
+                    if await hasChangedSpeed(asset) {
+                        try await checkFrames(in: output, composition: composition, source: asset)
+                    }
                     if hasCuts {
                         // The file is fine otherwise, so it's kept if this can't be found out.
                         early = try? await earlyFrame(in: output, composition: composition, source: asset)
@@ -493,12 +582,18 @@ enum Exporter {
                 throw await whatIsIncomplete(in: asset, source: source, ranges: ranges, fileType: fileType)
             }
         }
+        let merged: MergedExport
+        do {
+            merged = try await exportFirstUsable(compositions, export: exportOnce)
+        } catch {
+            throw await explained(error, in: asset, ranges: ranges)
+        }
         // The caller may have given up, and another export may be showing its progress.
         if !Task.isCancelled { progress(1) }
         return merged
     }
 
-    /// Exports the first attempt that has no gap and no early frame. If there's none, a frame that comes
+    /// Exports the first attempt that has no gap, no wrong frames, and no early frame. If there's none, a frame that comes
     /// too early is better than no video, even if a later attempt fails in another way.
     static func exportFirstUsable<Attempt>(
         _ attempts: [Attempt], export: (Attempt, _ acceptsEarlyFrame: Bool) async throws -> MergedExport)
@@ -509,20 +604,21 @@ enum Exporter {
                 return try await export(attempt, i == attempts.count - 1)
             } catch is FrameTooEarly {
                 withEarlyFrame = withEarlyFrame ?? attempt
-            } catch is UnexpectedGap {
+            } catch where error is UnexpectedGap || error is WrongFrames {
             } catch where withEarlyFrame != nil && !Task.isCancelled && mayOnlyAffectOneRange(error) {}
         }
         guard let withEarlyFrame else { throw ExportError.failed }
         do {
             // Its file wasn't kept, as the next attempt could have been better.
             return try await export(withEarlyFrame, true)
-        } catch is UnexpectedGap {
+        } catch where error is UnexpectedGap || error is WrongFrames {
             throw ExportError.failed
         }
     }
 
     struct FrameTooEarly: Error {}
     struct UnexpectedGap: Error {}
+    struct WrongFrames: Error {}
 
     private static func videoRanges(of composition: AVComposition) -> [[CMTimeRange]] {
         composition.tracks(withMediaType: .video).map { track in
@@ -753,6 +849,8 @@ enum Exporter {
                 let workFolder = try makeWorkFolder(url)
                 return (session, workFolder, FollowedItem(workFolder))
             }
+            // Leaves room for another attempt, so that the progress never goes back.
+            let mayTryAgain = if let timeRange { await hasChangedSpeed(asset, in: [timeRange]) } else { false }
             // It can be in the export folder, which may have been moved.
             @Sendable func removeWorkFolder() { WorkFolders().remove(workFolder, at: work.movedURL) }
             do {
@@ -761,9 +859,16 @@ enum Exporter {
                 session.shouldOptimizeForNetworkUse = false
                 if let timeRange { session.timeRange = timeRange }
                 if let metadata { session.metadata = metadata }
-                try await run(session, asset: asset, source: source, fileType: fileType, progress: progress)
+                try await run(session, asset: asset, source: source, fileType: fileType,
+                              progress: { progress(mayTryAgain ? $0 / 2 : $0) })
                 try await check(name, in: work) { file in
-                    if let timeRange { try await addPlainNames(of: asset, in: timeRange, to: file, fileType: fileType) }
+                    if let timeRange {
+                        if await hasChangedSpeed(asset) {
+                            let composition = try await makeComposition(asset: asset, ranges: [timeRange])
+                            try await checkFrames(in: AVURLAsset(url: file), composition: composition, source: asset)
+                        }
+                        try await addPlainNames(of: asset, in: timeRange, to: file, fileType: fileType)
+                    }
                     try await finish(file)
                 }
                 let saved = try await moveIntoPlace(name, from: work, to: folder, suffix: suffix)
@@ -777,7 +882,15 @@ enum Exporter {
                 if case ExportError.incompleteVideo = error, let timeRange {
                     throw await whatIsIncomplete(in: asset, source: source, ranges: [timeRange], fileType: fileType)
                 }
-                throw error
+                // Those of a merge are explained once no other way to join the segments is left.
+                guard let timeRange else { throw error }
+                let explanation = await explained(error, in: asset, ranges: [timeRange])
+                guard case ExportError.changedSpeed = explanation else { throw explanation }
+                // The system often gets the same range right if it comes from a composition.
+                return try await exportMerged(asset: asset, source: source, ranges: [timeRange], to: folder,
+                                              name: name, suffix: suffix, fileType: fileType,
+                                              checkFolder: checkFolder, makeWorkFolder: makeWorkFolder,
+                                              progress: { progress((1 + $0) / 2) }).url
             }
         }
     }

@@ -81,6 +81,46 @@
         }
       }
     },
+    "“%@” can't be opened because it seems to have no content. Recording or copying it may have failed, or its download may be incomplete." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "„%@“ kann nicht geöffnet werden, da die Datei anscheinend keinen Inhalt hat. Möglicherweise ist die Aufnahme oder das Kopieren fehlgeschlagen oder der Download unvollständig."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se puede abrir “%@” porque parece que no tiene contenido. Puede que la grabación o la copia haya fallado, o que la descarga esté incompleta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Impossible d’ouvrir « %@ », car le fichier semble ne pas avoir de contenu. L’enregistrement ou la copie a peut-être échoué, ou le téléchargement est peut-être incomplet."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”には中身がないようなので、開けません。録画またはコピーに失敗したか、ダウンロードが完了していない可能性があります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não é possível abrir “%@” porque o arquivo parece não ter conteúdo. A gravação ou a cópia pode ter falhado, ou o download pode estar incompleto."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "无法打开“%@”，因为文件似乎没有内容。录制或拷贝可能已失败，或者下载尚未完成。"
+          }
+        }
+      }
+    },
     "“%@” can't be opened. Kerf supports video files that macOS can play (MOV, MP4, M4V, TS)." : {
       "localizations" : {
         "de" : {
@@ -3651,6 +3691,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此视频文件缺少部分内容。文件可能已损坏，或下载中途停止。只能导出不包含缺失部分的片段。"
+          }
+        }
+      }
+    },
+    "Part of this video plays faster or slower than it was recorded, and macOS can't export it correctly without re-encoding. Segments that leave out this part can still be exported." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ein Teil dieses Videos wird schneller oder langsamer abgespielt, als er aufgenommen wurde. macOS kann ihn ohne Neucodierung nicht korrekt exportieren. Segmente ohne diesen Teil lassen sich weiterhin exportieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Una parte de este vídeo se reproduce más rápido o más lento de lo que se grabó, y macOS no puede exportarla correctamente sin volver a codificarla. Los segmentos que no incluyan esa parte se pueden seguir exportando."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Une partie de cette vidéo est lue plus vite ou plus lentement qu’elle n’a été enregistrée, et macOS ne peut pas l’exporter correctement sans réencodage. Les segments qui ne contiennent pas cette partie peuvent toujours être exportés."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この動画には再生速度を変更した部分があり、macOS では再エンコードなしに正しく書き出せません。その部分を含まないセグメントは書き出せます。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Parte deste vídeo é reproduzida mais rápido ou mais devagar do que foi gravada, e o macOS não consegue exportá-la corretamente sem recodificar. Os segmentos sem essa parte ainda podem ser exportados."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此视频的部分内容以更改后的速度播放，macOS 无法在不重新编码的情况下正确导出该部分。不包含该部分的片段仍可导出。"
           }
         }
       }

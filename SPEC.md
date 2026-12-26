@@ -46,7 +46,7 @@ Kerf opens videos that macOS can play, such as MOV, MP4, M4V, and TS files. A Fi
 
 ### Behavior
 
-- If several files are given, only the first video is opened, and a message says that the others were ignored.
+- If several files are given, only the first video is opened, and a message says that the others were ignored. If no name is that of a video, the first file that may be one, such as an alias, is opened.
 - If opening takes longer than 0.4 seconds, “Opening…” appears. After 5 more seconds, it also says why that may be.
 - The previous video can still be used in the meantime. If another video is opened, the latest one wins.
 - A newly opened video has one segment that covers all of it.
@@ -58,7 +58,7 @@ Kerf opens videos that macOS can play, such as MOV, MP4, M4V, and TS files. A Fi
 | Cause | Message |
 | --- | --- |
 | Unsupported format, no video track, or an invalid duration | Lists the supported formats |
-| The file is empty or contains only zeros | Says that it has no content |
+| The file is empty or contains only zeros | Says that it has no content. Of a large file, Kerf only checks parts, and says that it seems to have none |
 | Anything else | Shows the error from macOS |
 
 ### Scanning
@@ -187,6 +187,10 @@ Some MOV files, such as those from some camcorders, mark keyframes as partial: a
 - If segments overlap, the overlapping part plays once for each of them.
 - Before saving, Kerf checks the file for unexpected gaps and for later pictures that appear too early. If it finds any, it tries other ways to join the segments.
 - If an early picture can't be avoided, the file is still saved. Kerf shows the time and suggests exporting separate files.
+
+### Changed speed
+
+macOS often exports the wrong pictures if a part of the video plays faster or slower than it was recorded. Kerf compares the pictures in the exported file with those of such a video before saving. If they differ, it tries another way to export them. If that doesn't work either, it saves nothing and says why. Segments that leave out the part can be exported.
 
 ### What is kept
 
