@@ -367,9 +367,12 @@ final class EditorModel: ObservableObject {
     func open(_ urls: [URL]) -> Bool {
         // By name only, as reading the files could take long.
         func isVideo(_ url: URL) -> Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true }
-        // Aliases have no usable extension. The system doesn't know MKV, just like subtitles.
+        // Aliases have no usable extension: what the Finder adds to the name follows it, in some languages
+        // without a space, as in “movのエイリアス”. The system doesn't know MKV, just like subtitles.
         func mayBeVideo(_ url: URL) -> Bool {
-            isVideo(url) || UTType(filenameExtension: url.pathExtension) == nil || url.pathExtension.lowercased() == "mkv"
+            let ext = url.pathExtension
+            return isVideo(url) || UTType(filenameExtension: ext) == nil || ext.lowercased() == "mkv"
+                || !ext.allSatisfy(\.isASCII)
         }
         let files = urls.filter { !$0.hasDirectoryPath }
         guard let url = files.first(where: isVideo) ?? files.first(where: mayBeVideo) ?? files.first ?? urls.first else { return false }
@@ -1322,6 +1325,11 @@ final class EditorModel: ObservableObject {
             // The first ones may have been saved before the disk was renamed.
             if let folder = usedFolder?.lastKnownURL {
                 outputs = outputs.map { folder.appendingPathComponent($0.lastPathComponent) }
+                // Those up to the one that brought the folder there. An earlier one can be about another
+                // disk that had the same name.
+                if let last = renamedVolumes.lastIndex(where: { Self.isFile(folder, on: $0.new) }) {
+                    renamedVolumes.removeFirst(last + 1)
+                }
             }
             if !failures.isEmpty {
                 reportError(failures.message(exported: outputs.count, of: ranges.count, isCancelled: isCancelled),
