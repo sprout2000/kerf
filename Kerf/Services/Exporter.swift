@@ -430,8 +430,10 @@ enum Exporter {
         parts.contains { part in ranges.contains { $0.intersection(part).duration > .zero } }
     }
 
-    /// Throws if an exported composition of `source` shows other frames than it should.
-    private static func checkFrames(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
+    /// Throws if an exported composition of `source` shows other frames than it should. Early frames only count
+    /// if `acceptsEarlyFrames` is false, or if the changed speed may be what makes them wrong.
+    private static func checkFrames(in output: AVAsset, composition: AVComposition, source: AVAsset,
+                                    acceptsEarlyFrames: Bool) async throws {
         for track in try await videoTracks(of: output, composition: composition, source: source) {
             let exported = try await FrameStepper.Source(track.exported, duration: output.load(.duration))
             let original = try await FrameStepper.Source(track.original, duration: source.load(.duration))
@@ -441,10 +443,9 @@ enum Exporter {
             guard end.seconds <= expectedEnd.seconds + longestIgnoredGap else { throw WrongFrames() }
             let changed = parts(of: original.segments, where: isSpeedChange)
             let isRight = try await BlockingIO.run { isCancelled in
-                // A merge with an early frame can still be saved. But where the speed was changed, that is
-                // what makes the frame wrong.
-                let early = earlyFrames(in: exported.frames(), segments: shown, of: original.frames(),
-                                        isCancelled: isCancelled).filter { !overlap(changed, [$0.cutShort]) }
+                let early = !acceptsEarlyFrames ? []
+                    : earlyFrames(in: exported.frames(), segments: shown, of: original.frames(),
+                                  isCancelled: isCancelled).filter { !overlap(changed, $0.segments) }
                 return showsSameFrames(exported.frames(), shown: shown, of: original.frames(),
                                        early: early, isCancelled: isCancelled)
             }
@@ -520,12 +521,14 @@ enum Exporter {
     /// What a composed track shows, at the times where it is in the exported one.
     private static func partsAsExported(of composed: AVCompositionTrack,
                                         in exported: [AVAssetTrackSegment]) -> [CMTimeMapping] {
-        var parts = composed.segments.filter { !$0.isEmpty }.map(\.timeMapping)
-        // Rounding may shorten each range a little, which adds up.
+        let edits = composed.segments.enumerated().filter { !$0.element.isEmpty }
+        var parts = edits.map(\.element.timeMapping)
+        // Rounding may shorten each range and each gap a little, which adds up.
         let starts = exported.filter { !$0.isEmpty }.map(\.timeMapping.target.start)
         if starts.count == parts.count {
             // A larger difference would be a mistake of the export.
-            for i in parts.indices where abs((starts[i] - parts[i].target.start).seconds) <= Double(i) * 0.002 {
+            for (i, edit) in edits.enumerated()
+            where abs((starts[i] - parts[i].target.start).seconds) <= Double(edit.offset) * 0.002 {
                 parts[i].target.start = starts[i]
             }
         }
@@ -537,6 +540,9 @@ enum Exporter {
         var time: CMTime
         /// The frame that should still be shown, in the time of the source.
         var cutShort: CMTimeRange
+        /// What the segment with that frame shows of the source, and the earlier ones that the early frame may
+        /// have been written for.
+        var segments: [CMTimeRange]
     }
 
     private static func earlyFrames(in exported: FrameStepper, segments: [CMTimeMapping],
@@ -547,9 +553,11 @@ enum Exporter {
         // Until when a frame written for an earlier segment may appear. It keeps its distance from the end
         // of that one. The export only writes the next few frames, as others don't build on later ones.
         var limit = CMTime.zero
+        var earlier: [(source: CMTimeRange, limit: CMTime)] = []
         for segment in segments {
             let offset = segment.target.start - segment.source.start
             var time = segment.source.start
+            earlier.removeAll { $0.limit <= segment.target.start }
             while time + offset < limit, !isCancelled() {
                 let next = min(source.time(from: time, by: 1), segment.source.end)
                 guard next > time else { break }
@@ -563,12 +571,15 @@ enum Exporter {
                     if isEarly(at: next - margin) {
                         let start = isEarly(at: time + margin) ? time + offset
                             : exported.time(from: time + offset + margin, by: 1)
-                        found.append(EarlyFrame(time: start, cutShort: CMTimeRange(start: time, end: next)))
+                        found.append(EarlyFrame(time: start, cutShort: CMTimeRange(start: time, end: next),
+                                                segments: earlier.map(\.source) + [segment.source]))
                     }
                 }
                 time = next
             }
-            limit = max(limit, source.time(from: segment.source.end, by: 8) + offset)
+            let ownLimit = source.time(from: segment.source.end, by: 8) + offset
+            earlier.append((segment.source, ownLimit))
+            limit = max(limit, ownLimit)
         }
         return found
     }
@@ -622,7 +633,8 @@ enum Exporter {
                     let output = AVURLAsset(url: file)
                     try await checkForGaps(in: output, composition: composition, source: asset)
                     if await hasChangedSpeed(asset) {
-                        try await checkFrames(in: output, composition: composition, source: asset)
+                        try await checkFrames(in: output, composition: composition, source: asset,
+                                              acceptsEarlyFrames: hasCuts)
                     }
                     if hasCuts {
                         // The file is fine otherwise, so it's kept if this can't be found out.
@@ -920,7 +932,8 @@ enum Exporter {
                     if let timeRange {
                         if await hasChangedSpeed(asset) {
                             let composition = try await makeComposition(asset: asset, ranges: [timeRange])
-                            try await checkFrames(in: AVURLAsset(url: file), composition: composition, source: asset)
+                            try await checkFrames(in: AVURLAsset(url: file), composition: composition, source: asset,
+                                                  acceptsEarlyFrames: false)
                         }
                         try await addPlainNames(of: asset, in: timeRange, to: file, fileType: fileType)
                     }
