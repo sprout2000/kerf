@@ -194,6 +194,10 @@ macOS often exports the wrong pictures if a part of the video plays faster or sl
 
 Only pictures are compared. Where sound was slowed down, it may play up to about 0.3 seconds too early if it's compressed, such as AAC, or if it slows down in many short steps. The file is still saved, and a message says so.
 
+### Sound of TS files
+
+When a TS file with AAC sound is exported, macOS leaves out up to about 0.05 seconds of sound at the end of each separate file, or at the end of the first range in a merged file. The pictures aren't affected, and no message appears. The same video as a MOV file doesn't have this problem.
+
 ### What is kept
 
 - All tracks are kept, including subtitles and alternate audio, unless the format can't hold them.
