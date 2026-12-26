@@ -101,6 +101,10 @@ struct CutTimelineTests {
         #expect(spoken.contains(TimeFormat.spoken(1.25)), "\(spoken)")
         #expect(spoken.contains(TimeFormat.spoken(model.duration)), "\(spoken)")
         #expect(!spoken.contains { $0.contains("00:") }, "\(spoken)")
+
+        // Doesn't talk over the video all the time.
+        #expect(model.playhead.accessibilityTime(isPlaying: false) == 1.25)
+        #expect(model.playhead.accessibilityTime(isPlaying: true) == 1)
     }
 
     @Test func onlyTouchingSegmentsOfTheSameColorHaveASeam() {
