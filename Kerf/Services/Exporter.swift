@@ -45,6 +45,9 @@ enum ExportError: LocalizedError {
     case incompleteVideo
     /// Only timecode or chapters to be exported are missing from the file. MP4 files don't have these anyway.
     case incompleteTimecodeOrChapters
+    /// Only timecode to be exported is missing from the file, and the video doesn't fit MP4. Merges with gaps
+    /// leave it out.
+    case incompleteTimecode
     /// The file of the video with this name can't be read.
     case unreadableVideo(String)
 
@@ -67,6 +70,8 @@ enum ExportError: LocalizedError {
             return String(localized: "Part of this video is missing from its file, so it can't be exported. The file may be damaged, or its download may have stopped early. Segments that leave out the missing part can still be exported.")
         case .incompleteTimecodeOrChapters:
             return String(localized: "The timecode or chapters of this video are missing from its file, so it can't be exported in this format. Try MP4 instead, which leaves them out.")
+        case .incompleteTimecode:
+            return String(localized: "The timecode of this video is missing from its file, so it can't be exported as it is. If you merge several segments with gaps between them into one file, it's exported without the timecode.")
         case .unreadableVideo(let name):
             return String(localized: "“\(name)” can no longer be played. Its disk may have been disconnected, or the file may be damaged.")
         }
@@ -78,8 +83,8 @@ enum Exporter {
     /// Whether other ranges of the same video may still be exported to the same folder after this error.
     static func mayOnlyAffectOneRange(_ error: Error) -> Bool {
         switch error {
-        case ExportError.incompleteVideo, ExportError.incompleteTimecodeOrChapters, ExportError.noPictureOrSound,
-             ExportError.failed: return true
+        case ExportError.incompleteVideo, ExportError.incompleteTimecodeOrChapters, ExportError.incompleteTimecode,
+             ExportError.noPictureOrSound, ExportError.failed: return true
         case let error as AVError: return error.code != .diskFull
         default: return false
         }
@@ -526,13 +531,18 @@ enum Exporter {
     /// The error for an export of these ranges that failed as something is missing from the file.
     private static func whatIsIncomplete(in asset: AVAsset, source: FollowedItem?, ranges: [CMTimeRange],
                                          fileType: AVFileType) async -> ExportError {
+        func missesOnlyTimecodeOrChapters(includesTimecode: Bool) async -> Bool? {
+            try? await KeyframeScanner.missesOnlyTimecodeOrChapters(
+                asset, source: source?.currentURL, in: ranges, includesTimecode: includesTimecode)
+        }
         let includesTimecode = timecodeLoss(merging: ranges, fileType: fileType) == nil
         guard keepsChapters(in: fileType),
-              (try? await KeyframeScanner.missesOnlyTimecodeOrChapters(
-                asset, source: source?.currentURL, in: ranges, includesTimecode: includesTimecode)) == true,
-              await fitsMP4(asset)
+              await missesOnlyTimecodeOrChapters(includesTimecode: includesTimecode) == true
         else { return .incompleteVideo }
-        return .incompleteTimecodeOrChapters
+        if await fitsMP4(asset) { return .incompleteTimecodeOrChapters }
+        // Nothing leaves out chapters then.
+        return await missesOnlyTimecodeOrChapters(includesTimecode: false) == false
+            ? .incompleteTimecode : .incompleteVideo
     }
 
     /// Whether the video can be exported to MP4, which leaves out timecode and chapters.
