@@ -1925,6 +1925,97 @@ final class EditorModelTests {
         }
     }
 
+    /// Even one with the same name and folders.
+    @Test func nothingIsExportedToADiskInPlaceOfTheChosenOne() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let volume = folder.appendingPathComponent("volume")
+        defer {
+            if FileManager.default.fileExists(atPath: volume.path) { try? hdiutil("detach", volume.path, "-force") }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let exports = volume.appendingPathComponent("exports", isDirectory: true)
+        func attach(_ disk: URL) async throws {
+            try await BlockingIO.runToEnd {
+                if FileManager.default.fileExists(atPath: exports.path) { try hdiutil("detach", volume.path, "-force") }
+                try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+                try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+            }
+        }
+        func exportedFiles() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: exports.path)
+        }
+        let (chosen, other) = try await BlockingIO.runToEnd {
+            (try makeDisk("chosen", in: folder), try makeDisk("other", in: folder))
+        }
+        try #require(await model.load(source))
+        try await attach(chosen)
+        model.chosenExportFolder = exports
+        try await wait(for: "the disk") { model.exportDisk != nil }
+
+        try await attach(other)
+        // The disk of the video can still be renamed then, which doesn't change what was chosen.
+        model.volumeChanged(from: volume, to: nil)
+        model.volumeChanged(from: URL(fileURLWithPath: "/Volumes/a"), to: URL(fileURLWithPath: "/Volumes/b"))
+        try await Task.sleep(for: .milliseconds(200))
+        startExport(of: model, to: exports)
+        try await wait(for: "the message") { !model.isExporting }
+        #expect(model.errorMessage == ExportError.folderNotFound("exports").localizedDescription)
+        #expect(try exportedFiles().isEmpty)
+        model.dismissError()
+
+        // The chosen one is back.
+        try await attach(chosen)
+        startExport(of: model, to: exports)
+        try await wait(for: "the export") { !model.isExporting }
+        #expect(model.errorMessage == nil)
+        #expect(try exportedFiles().count == 1)
+
+        // Choosing the folder on the other disk is fine.
+        try await attach(other)
+        model.chosenExportFolder = exports
+        try await wait(for: "the other disk") { model.exportDisk != nil }
+        startExport(of: model, to: exports)
+        try await wait(for: "the export") { !model.isExporting }
+        #expect(model.errorMessage == nil)
+        #expect(try exportedFiles().count == 1)
+    }
+
+    /// The disk that was there before may respond only after the folder was chosen again.
+    @Test func aLateResponseDoesNotReplaceTheChosenDisk() async throws {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let response = DispatchSemaphore(value: 0)
+        model.findDisk = { _ in
+            guard count.withLock({ $0 += 1; return $0 }) == 1 else { return "new" }
+            response.wait()
+            return "old"
+        }
+        let folder = URL(fileURLWithPath: "/Volumes/Exports", isDirectory: true)
+        model.chosenExportFolder = folder
+        try await wait(for: "the first disk") { count.withLock { $0 } == 1 }
+        model.chosenExportFolder = folder
+        try await wait(for: "the new disk") { model.exportDisk == "new" }
+        response.signal()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(model.exportDisk == "new")
+    }
+
+    @Test func theDiskCanBeRenamedWhileItIsCompared() async throws {
+        let disk = try await BlockingIO.runToEnd { try RenamableDisk() }
+        defer { disk.remove() }
+        try #require(await model.load(source))
+        model.chosenExportFolder = disk.old
+        try await wait(for: "the disk") { model.exportDisk != nil }
+        model.findDisk = { folder in
+            // Only the first call does.
+            disk.rename()
+            return folder.diskUUID
+        }
+        startExport(of: model, to: disk.old)
+        try await wait(for: "the export") { !model.isExporting }
+        #expect(model.errorMessage == nil)
+        #expect(model.exportResult?.files.first?.deletingLastPathComponent().path == disk.new.path)
+    }
+
     /// Something else may have its old place, or it was renamed meanwhile.
     @Test func editingGoesOnIfTheDiskComesBackInAnotherPlace() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
