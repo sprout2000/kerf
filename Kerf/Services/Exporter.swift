@@ -389,7 +389,7 @@ enum Exporter {
     private static func hasChangedSpeed(_ asset: AVAsset, in ranges: [CMTimeRange]? = nil) async -> Bool {
         for track in (try? await asset.loadTracks(withMediaType: .video)) ?? [] {
             guard let segments = try? await track.load(.segments) else { continue }
-            let changed = parts(of: segments, where: isNoRoundingError)
+            let changed = parts(of: segments, where: isSpeedChange)
             if ranges.map({ overlap(changed, $0) }) ?? !changed.isEmpty { return true }
         }
         return false
@@ -404,7 +404,7 @@ enum Exporter {
                   isEnabled else { continue }
             let isCompressed = formats.contains { $0.mediaSubType != .linearPCM }
             early += parts(of: segments) { added, recorded in
-                added > 0 && isNoRoundingError(added, recorded) && (isCompressed || recorded + added < 0.1)
+                added > 0 && isSpeedChange(added, recorded) && (isCompressed || recorded + added < 0.1)
             }
         }
         return early
@@ -412,8 +412,8 @@ enum Exporter {
 
     /// The two lengths of a segment can be rounded to different time scales. A short step of a gradual change
     /// adds little too, so it's told from a rounding error by its speed.
-    private static func isNoRoundingError(_ added: Double, _ recorded: Double) -> Bool {
-        abs(added) > 0.01 || (abs(added) > 0.002 && abs(added) > recorded * 0.1)
+    private static func isSpeedChange(_ added: Double, _ recorded: Double) -> Bool {
+        abs(added) > min(0.01, max(0.002, recorded * 0.1))
     }
 
     /// Where the segments are shown whose speed was changed as asked for, by the seconds that this added to
