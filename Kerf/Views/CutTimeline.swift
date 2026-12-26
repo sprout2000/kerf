@@ -229,7 +229,7 @@ struct CutTimeline: View {
             .accessibilityValue(Self.spokenRange(from: range.lowerBound, to: range.upperBound))
     }
 
-    private static func spokenRange(from start: Double, to end: Double) -> Text {
+    static func spokenRange(from start: Double, to end: Double) -> Text {
         Text("\(TimeFormat.spoken(start)) to \(TimeFormat.spoken(end))", comment: "VoiceOver value of a segment: its start and end time, such as “5 seconds to 1 minute, 2 seconds”.")
     }
 

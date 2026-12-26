@@ -37,6 +37,25 @@ func mouseEvent(_ type: NSEvent.EventType, at location: CGPoint, in window: NSWi
         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
 }
 
+/// SwiftUI's elements don't declare the accessibility protocols, only their methods, and not all have each.
+@MainActor
+func accessibilityDescendants(of element: NSObject) -> [NSObject] {
+    guard element.responds(to: Selector(("accessibilityChildren"))) else { return [] }
+    return (element.value(forKey: "accessibilityChildren") as? [NSObject] ?? [])
+        .flatMap { [$0] + accessibilityDescendants(of: $0) }
+}
+
+/// The labels and values that VoiceOver reads inside `view`.
+@MainActor
+func accessibilityTexts(in view: NSView) -> [String] {
+    accessibilityDescendants(of: view).flatMap { element in
+        ["accessibilityLabel", "accessibilityValue"].compactMap { key in
+            guard element.responds(to: Selector((key))) else { return nil }
+            return element.value(forKey: key) as? String
+        }
+    }.filter { !$0.isEmpty }
+}
+
 /// All views inside `view`, at any depth.
 @MainActor
 func subviews(under view: NSView) -> [NSView] {
