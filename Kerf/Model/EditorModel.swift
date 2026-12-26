@@ -165,7 +165,8 @@ final class EditorModel: ObservableObject {
     // MARK: Segments
     @Published var segments: [Segment] = []
     @Published var selectedSegmentID: Segment.ID? { didSet { selectionCount += 1 } }
-    /// Also counts selecting the segment that already was. Not published: `selectedSegmentID` is each time.
+    /// Also counts selecting the segment that already was, and moves of its row. Not published:
+    /// `selectedSegmentID` or `segments` is each time.
     private(set) var selectionCount = 0
     private var nextColorIndex = 0
     /// The first segment as it was when the video was opened, and all that were exported since without a
@@ -946,6 +947,8 @@ final class EditorModel: ObservableObject {
     func sortSegments() {
         // Skip when already in order: sorting in place publishes a change even if nothing moved.
         guard zip(segments, segments.dropFirst()).contains(where: { $0.start > $1.start }) else { return }
+        // The list scrolls to the selected segment, whose row may move out of sight.
+        selectionCount += 1
         segments.sort { $0.start < $1.start }
     }
 
