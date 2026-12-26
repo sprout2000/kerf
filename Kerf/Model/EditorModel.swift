@@ -225,10 +225,9 @@ final class EditorModel: ObservableObject {
     /// Another disk may take the place of the one with the chosen folder then.
     private var isExportFolderDisconnected = false
     var exportFolder: URL? { chosenExportFolder ?? url?.deletingLastPathComponent() }
-    /// The UUID of the disk with `exportFolder`, as another one may take its place. Nil until it's known, and
-    /// for disks without one, such as network drives: the address of the same drive can change.
-    private(set) var exportDisk: String?
-    private var exportDiskTask: Task<Void, Never>?
+    /// Finds the UUID of the disk with `exportFolder`, as another one may take its place. Nil for disks
+    /// without one, such as network drives: the address of the same drive can change.
+    private(set) var exportDisk: Task<String?, Never>?
     private struct ErrorReport: Equatable {
         let message: String
         /// Files saved although an export failed, offered along with the message.
@@ -670,14 +669,9 @@ final class EditorModel: ObservableObject {
     }
 
     private func rememberExportDisk() {
-        exportDisk = nil
-        // The disk that was there before may respond only after this one.
-        exportDiskTask?.cancel()
-        guard let folder = exportFolder else { return }
-        exportDiskTask = Task { [weak self, findDisk] in
-            let disk = try? await BlockingIO.run { _ in findDisk(folder) }
-            guard !Task.isCancelled else { return }
-            self?.exportDisk = disk
+        exportDisk = exportFolder.map { folder in
+            // Never cancelled: an export may still wait for it after the disk was renamed.
+            Task { [findDisk] in try? await BlockingIO.runToEnd { findDisk(folder) } }
         }
     }
 
@@ -1226,13 +1220,7 @@ final class EditorModel: ObservableObject {
             }
         }
 
-        let disk = options.folder == exportFolder ? exportDisk : nil
-        /// Another disk may have a folder with the same name, and take the place even during the export.
-        let checkDisk = { [findDisk] (place: URL) in
-            guard disk == nil || findDisk(place) == disk else {
-                throw ExportError.folderNotFound(options.folder.shownName)
-            }
-        }
+        let findingDisk = options.folder == exportFolder ? exportDisk : nil
         loadGeneration += 1
         loadingURL = nil
         isExporting = true
@@ -1251,11 +1239,16 @@ final class EditorModel: ObservableObject {
             var usedFolder: FollowedItem?
             do {
                 // Their disks may be renamed during the export.
-                let (video, folder) = try await BlockingIO.run { _ in
-                    let folder = FollowedItem(options.folder)
-                    try folder.whereItIs(checkDisk)
-                    return (FollowedItem(url), folder)
+                let (video, folder) = try await BlockingIO.run { _ in (FollowedItem(url), FollowedItem(options.folder)) }
+                // It may not have responded yet. Cancelling ends the wait at once.
+                let disk = try await BlockingIO.run(givingUpAfter: .zero) { await findingDisk?.value }
+                /// Another disk may have a folder with the same name, and take the place even during the export.
+                let checkDisk = { [findDisk] (place: URL) in
+                    guard disk == nil || findDisk(place) == disk else {
+                        throw ExportError.folderNotFound(options.folder.shownName)
+                    }
                 }
+                try await BlockingIO.run { _ in try folder.whereItIs(checkDisk) }
                 usedFolder = folder
                 switch options.mode {
                 case .separate:
