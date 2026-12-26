@@ -210,6 +210,9 @@ final class EditorModel: ObservableObject {
     /// Tests replace these for the same reason.
     var makeWorkFolder: (URL) throws -> URL = WorkFolders().make(for:)
     var writeSnapshot: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+    /// Why the Mac doesn't go to sleep during an export, as `pmset -g assertions` shows it. Tests replace it to
+    /// tell their exports apart.
+    var exportActivityReason = "Exporting video"
     /// Tests replace it to get a merged file with a frame that appears too early.
     var cutPlacements = Exporter.CutPlacement.all
 
@@ -1227,8 +1230,11 @@ final class EditorModel: ObservableObject {
         exportProgress = 0
         // Not that of the last export until the folder's disk responds.
         exportStatus = String(localized: "Exporting…")
+        // Nobody may use the Mac during a long export. Its display can still turn off.
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: exportActivityReason)
         exportTask = Task {
             defer {
+                ProcessInfo.processInfo.endActivity(activity)
                 isExporting = false
                 isCancellingExport = false
             }
