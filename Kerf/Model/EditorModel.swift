@@ -1220,7 +1220,7 @@ final class EditorModel: ObservableObject {
             }
         }
 
-        let exportDisk = options.folder == exportFolder ? exportDisk : nil
+        let findingDisk = options.folder == exportFolder ? exportDisk : nil
         loadGeneration += 1
         loadingURL = nil
         isExporting = true
@@ -1238,20 +1238,17 @@ final class EditorModel: ObservableObject {
             var isCancelled = false
             var usedFolder: FollowedItem?
             do {
+                // Their disks may be renamed during the export.
+                let (video, folder) = try await BlockingIO.run { _ in (FollowedItem(url), FollowedItem(options.folder)) }
                 // It may not have responded yet. Cancelling ends the wait at once.
-                let disk = try await BlockingIO.run(givingUpAfter: .zero) { await exportDisk?.value }
+                let disk = try await BlockingIO.run(givingUpAfter: .zero) { await findingDisk?.value }
                 /// Another disk may have a folder with the same name, and take the place even during the export.
                 let checkDisk = { [findDisk] (place: URL) in
                     guard disk == nil || findDisk(place) == disk else {
                         throw ExportError.folderNotFound(options.folder.shownName)
                     }
                 }
-                // Their disks may be renamed during the export.
-                let (video, folder) = try await BlockingIO.run { _ in
-                    let folder = FollowedItem(options.folder)
-                    try folder.whereItIs(checkDisk)
-                    return (FollowedItem(url), folder)
-                }
+                try await BlockingIO.run { _ in try folder.whereItIs(checkDisk) }
                 usedFolder = folder
                 switch options.mode {
                 case .separate:
