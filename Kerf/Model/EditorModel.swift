@@ -1233,11 +1233,6 @@ final class EditorModel: ObservableObject {
                 throw ExportError.folderNotFound(options.folder.shownName)
             }
         }
-        // Called each time before anything is written.
-        let makeWorkFolder = { [makeWorkFolder] (url: URL) in
-            try checkDisk(url.deletingLastPathComponent())
-            return try makeWorkFolder(url)
-        }
         loadGeneration += 1
         loadingURL = nil
         isExporting = true
@@ -1271,10 +1266,10 @@ final class EditorModel: ObservableObject {
                         let name = try await freeName(in: folder, suffix: stamp)
                         let count = Double(ranges.count)
                         do {
-                            let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) {
+                            let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
                                 try await Exporter.export(asset: asset, source: video, timeRange: range, to: folder,
                                                           name: name, suffix: stamp, fileType: fileType,
-                                                          makeWorkFolder: makeWorkFolder) { p in
+                                                          checkFolder: checkDisk, makeWorkFolder: makeWorkFolder) { p in
                                     Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
                                 }
                             }
@@ -1288,11 +1283,11 @@ final class EditorModel: ObservableObject {
                     if selected.count > 1 { exportStatus = String(localized: "Merging \(selected.count) segments…") }
                     let suffix = "-cut"
                     let name = try await freeName(in: folder, suffix: suffix)
-                    let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [assetCopy, cutPlacements] in
+                    let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder, assetCopy, cutPlacements] in
                         try await Exporter.exportMerged(asset: asset, copy: assetCopy, source: video, ranges: ranges,
                                                         to: folder, name: name, suffix: suffix, fileType: fileType,
                                                         placements: cutPlacements,
-                                                        makeWorkFolder: makeWorkFolder) { p in
+                                                        checkFolder: checkDisk, makeWorkFolder: makeWorkFolder) { p in
                             Task { @MainActor in self.exportProgress = p }
                         }
                     }
