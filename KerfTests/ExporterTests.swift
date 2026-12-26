@@ -288,7 +288,7 @@ final class ExporterExportTests {
         let asset = AVURLAsset(url: still)
         let progress = ProgressRecorder()
         let count = try await exportCounting(asset, copy: asset, to: folder.appendingPathComponent("progress.mov"),
-                                             placements: [.unchanged, .frameEnd], progress: progress.record).count
+                                             placements: [.unchanged, .frameEnd], progress: { progress.record($0) }).count
         #expect(count == 2)
         #expect(progress.all == progress.all.sorted(), "\(progress.all)")
         // The second attempt starts at a half, and leaves room for another one. The video is too short to
@@ -968,9 +968,13 @@ final class ExporterExportTests {
             let tracks = try await merged.loadTracks(withMediaType: .audio)
             #expect(tracks.count == 2)
             var names: [String?] = []
-            for track in tracks { names.append(try await track.load(.metadata).first?.load(.stringValue)) }
+            var areAuxiliary: [Bool] = []
+            for track in tracks {
+                names.append(try await track.load(.metadata).first?.load(.stringValue))
+                areAuxiliary.append(try await track.load(.mediaCharacteristics).contains(.isAuxiliaryContent))
+            }
             #expect(names == ["Main", "Commentary"])
-            #expect(tracks.map { $0.hasMediaCharacteristic(.isAuxiliaryContent) } == [false, true])
+            #expect(areAuxiliary == [false, true])
             #expect(try await merged.loadMediaSelectionGroup(for: .audible)?.options.count == 2)
             #expect(try await merged.loadTracks(withMediaType: .video).count == 1)
             let duration = ranges.reduce(0) { $0 + $1.duration.seconds }
@@ -1204,7 +1208,7 @@ final class ExporterExportTests {
             if i > 0 { try await Task.sleep(nanoseconds: UInt64(i) * 100_000) }
             task.cancel()
             do {
-                try await task.value   // It may finish before the cancellation arrives.
+                _ = try await task.value   // It may finish before the cancellation arrives.
             } catch {
                 #expect(error is CancellationError)
                 #expect(!FileManager.default.fileExists(atPath: output.path))

@@ -2600,7 +2600,7 @@ final class EditorModelTests {
         let loading = Task { await model.load(other) }
         await Task.yield()
         model.presentExportSheet()
-        await loading.value
+        _ = await loading.value
         #expect(model.url == other)
         #expect(!model.isExportSheetPresented)
     }
@@ -2616,7 +2616,7 @@ final class EditorModelTests {
         let loading = Task { await model.load(other) }
         await Task.yield()
         startExport(of: model, to: folder)
-        await loading.value
+        _ = await loading.value
         #expect(model.url == source)
 
         try await wait(for: "export") { !model.isExporting }
