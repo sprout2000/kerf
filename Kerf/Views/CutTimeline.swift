@@ -380,7 +380,8 @@ struct CutTimeline: View {
                     let clicked = clickedSegment(at: value.startLocation, width: width, onHandle: handleOwner != nil)
                     clickTarget = clicked == handleOwner ? nil : clicked
                 }
-                guard draggedSession == model.editingSession else { return }
+                // A message may have opened during the drag.
+                guard draggedSession == model.editingSession, model.canEdit else { return }
                 // Stays a drag even if the pointer comes back.
                 if !Self.isClick(value.translation) { clickTarget = nil }
                 guard let kind = drag else { return }
@@ -388,8 +389,6 @@ struct CutTimeline: View {
                 case .scrub:
                     model.scrub(to: clickTime(at: value.location.x, width: width))
                 case .edge(var edgeDrag, let id):
-                    // A message may have opened during the drag.
-                    guard model.canEdit else { return }
                     let newTime = edgeDrag.newTime(pointerTime: unclampedTime(at: value.location.x, width: width),
                                                    translation: value.translation.width)
                     drag = .edge(edgeDrag, of: id)

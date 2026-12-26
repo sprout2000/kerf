@@ -357,23 +357,20 @@ final class KeyframeScannerTests {
         let keyframes = try await result(video).keyframes
         try #require(keyframes.count >= 4, "\(keyframes)")
         let asset = AVURLAsset(url: video), end = CMTime(value: 1700, timescale: 600)
+        let ext = fileType == .mov ? "mov" : "mp4"
         func expectSameFrames(in output: URL, at outputStart: Double, as start: Double) async throws {
             for offset in stride(from: 0.017, to: 0.4, by: 1.0 / 30) {
-                let time = CMTime(seconds: outputStart + offset, preferredTimescale: 600)
-                let original = CMTime(seconds: start + offset, preferredTimescale: 600)
-                let expected = try await TestVideo.grayLevel(of: video, at: original)
-                #expect(try await TestVideo.grayLevel(of: output, at: time) == expected, "\(start) + \(offset)")
+                try await expectSameFrame(in: output, at: outputStart + offset, as: video, at: start + offset)
             }
         }
         for (i, keyframe) in keyframes[1...2].enumerated() {
-            let output = folder.appendingPathComponent("cut-\(i)").appendingPathExtension(fileType == .mov ? "mov" : "mp4")
+            let output = folder.appendingPathComponent("cut-\(i).\(ext)")
             try await Exporter.export(asset: asset, timeRange: CMTimeRange(start: keyframe, end: end),
                                       to: output, fileType: fileType) { _ in }
             try await expectSameFrames(in: output, at: 0, as: keyframe.seconds)
         }
-        let merged = folder.appendingPathComponent("merged").appendingPathExtension(fileType == .mov ? "mov" : "mp4")
-        let first = CMTimeRange(start: .zero, duration: CMTime(value: 300, timescale: 600))
-        try await Exporter.exportMerged(asset: asset, ranges: [first, CMTimeRange(start: keyframes[2], end: end)],
+        let merged = folder.appendingPathComponent("merged.\(ext)")
+        try await Exporter.exportMerged(asset: asset, ranges: [range(0, 0.5), CMTimeRange(start: keyframes[2], end: end)],
                                         to: merged, fileType: fileType) { _ in }
         try await expectSameFrames(in: merged, at: 0.5, as: keyframes[2].seconds)
     }
