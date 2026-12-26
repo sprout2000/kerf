@@ -35,7 +35,7 @@ struct BlockingIOTests {
     @Test func aCancelledTaskReadsNothing() async {
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            try await BlockingIO.run { _ in Issue.record("Read after being cancelled") }
+            _ = try await BlockingIO.run { _ in Issue.record("Read after being cancelled") }
         }
         await #expect(throws: CancellationError.self) { try await task.value }
     }
