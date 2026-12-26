@@ -490,8 +490,9 @@ enum Exporter {
         default: false
         }
         guard isUnclear, !Task.isCancelled else { return error }
-        if await hasChangedSpeed(asset, in: ranges) { return ExportError.changedSpeed }
-        return error is WrongFrames ? ExportError.failed : error
+        // Frames are only compared if the speed changes somewhere. In these ranges, it may change too little to tell.
+        if error is WrongFrames { return ExportError.changedSpeed }
+        return await hasChangedSpeed(asset, in: ranges) ? ExportError.changedSpeed : error
     }
 
     /// Where the video in an exported composition of `source` first shows a later frame while the source
@@ -880,7 +881,7 @@ enum Exporter {
                 return (session, workFolder, FollowedItem(workFolder))
             }
             // Leaves room for another attempt, so that the progress never goes back.
-            let mayTryAgain = if let timeRange { await hasChangedSpeed(asset, in: [timeRange]) } else { false }
+            let mayTryAgain = timeRange == nil ? false : await hasChangedSpeed(asset)
             // It can be in the export folder, which may have been moved.
             @Sendable func removeWorkFolder() { WorkFolders().remove(workFolder, at: work.movedURL) }
             do {
