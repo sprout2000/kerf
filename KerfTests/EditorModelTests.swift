@@ -189,7 +189,7 @@ final class EditorModelTests {
     }
 
     /// Such as after a failed recording or copy.
-    @Test(arguments: ["ts", "mov", "mp4"], [0, 1880, 6_000_000])
+    @Test(arguments: ["ts", "mov", "mp4"], [0, 1880, 4_000_000, 6_000_000])
     func filesWithoutContentSaySo(pathExtension: String, size: Int) async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -197,7 +197,10 @@ final class EditorModelTests {
         try Data(count: size).write(to: file)
 
         #expect(await !model.load(file))
-        #expect(model.errorMessage == EditorError.noContent("blank.\(pathExtension)").localizedDescription)
+        // Only parts of the largest one are read.
+        let name = "blank.\(pathExtension)"
+        let error = size > 5_000_000 ? EditorError.probablyNoContent(name) : .noContent(name)
+        #expect(model.errorMessage == error.localizedDescription)
         #expect(model.loadingURL == nil)
         #expect(model.url == source)
     }
@@ -220,7 +223,7 @@ final class EditorModelTests {
         let volume = StuckVolume()
         defer { volume.release() }
         model.checkLimit = .milliseconds(100)
-        model.checkForNoContent = { _, _ in volume.block(); return true }
+        model.checkContent = { _, _ in volume.block(); return .none }
 
         #expect(await !model.load(damaged))
         #expect(volume.wasAsked && !volume.hasAnswered)
@@ -327,6 +330,21 @@ final class EditorModelTests {
         try await wait(for: "message") { model.errorMessage != nil }
         #expect(model.errorMessage == String(localized: "Only one video can be open at a time. The others were ignored."))
         #expect(model.url == source)
+    }
+
+    /// Without the name of a video among the files, one that may be a video is tried.
+    @Test func anAliasAmongOtherFilesIsOpened() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let notes = folder.appendingPathComponent("notes.txt")
+        try Data("other".utf8).write(to: notes)
+        let alias = folder.appendingPathComponent("holiday.mov alias")
+        try URL.writeBookmarkData(source.bookmarkData(options: .suitableForBookmarkFile), to: alias)
+        let editingSession = model.editingSession
+
+        #expect(model.open([notes, alias]))
+        try await wait(for: "the video") { model.loadingURL == nil && model.editingSession != editingSession }
+        #expect(model.errorMessage == nil)
     }
 
     @Test(arguments: ["Notes", "Clips.mov"])
@@ -2311,6 +2329,21 @@ final class EditorModelTests {
         #expect(model.url?.path == "/Volumes/Renamed/holiday.mov")
     }
 
+    /// The message about them doesn't change while it's open.
+    @Test func exportedFilesAreFoundAfterTheirDiskIsRenamed() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        startExport(of: model, to: folder)
+        try await wait(for: "the export") { !model.isExporting }
+        let files = try #require(model.exportResult?.files)
+        #expect(model.currentPlaces(of: files) == files)
+
+        let names = ["Renamed", "Again"].map { URL(fileURLWithPath: "/Volumes/\($0)", isDirectory: true) }
+        model.volumeChanged(from: folder, to: names[0])
+        model.volumeChanged(from: names[0], to: names[1])
+        #expect(model.currentPlaces(of: files).map(\.path) == files.map { "/Volumes/Again/\($0.lastPathComponent)" })
+    }
+
     @Test func theChosenFolderIsNotFollowedToAnotherDisk() {
         let (disk, renamed) = (URL(fileURLWithPath: "/Volumes/A"), URL(fileURLWithPath: "/Volumes/B"))
         let folder = disk.appendingPathComponent("exports", isDirectory: true)
@@ -2690,6 +2723,24 @@ final class EditorModelTests {
         #expect(!model.isExporting)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
         #expect(model.errorMessage == nil)
+    }
+
+    /// The list is only sorted at the end of a drag, but the export can begin before.
+    @Test func errorsNameTheRowsOfTheSortedList() async throws {
+        let long = try await TestVideo.make(seconds: 4)
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer {
+            try? FileManager.default.removeItem(at: long)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try await loadIncompleteVideo(from: long, in: folder)
+        let missing = try #require(model.missingRanges.first?.lowerBound)
+        model.segments = [Segment(start: 0, end: 4, colorIndex: 0), Segment(start: 0.5, end: 1, colorIndex: 1)]
+        model.moveEdge(of: model.segments[0].id, start: missing)
+        startExport(of: model, to: folder, mode: .separate)
+        try await wait(for: "export") { !model.isExporting }
+        #expect(model.segments.map(\.colorIndex) == [1, 0])
+        #expect(model.errorMessage?.contains("#2") == true, "\(model.errorMessage ?? "")")
     }
 
     /// One segment that includes a missing part doesn't keep the others from being exported.

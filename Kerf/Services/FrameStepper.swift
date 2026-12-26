@@ -138,6 +138,15 @@ struct FrameStepper {
         return CMTimeMultiplyByFloat64(age, multiplier: edit.target.duration.seconds / edit.source.duration.seconds)
     }
 
+    /// The size of the data of the frame shown at `time`, in bytes. Nil if there's no frame.
+    func dataSize(ofFrameAt time: CMTime) -> Int64? {
+        guard let edit = edits.last(where: { $0.target.containsTime(time) }),
+              let cursor = cursor(at: time, in: edit),
+              // Before the first frame, the cursor is already on it.
+              cursor.presentationTimeStamp <= mediaTime(time, in: edit) else { return nil }
+        return cursor.currentSampleStorageRange.length
+    }
+
     /// The start of the frame `count` frames after the one shown at `time`, or before it if
     /// negative. The last step forward leads to the end of the video.
     func time(from time: CMTime, by count: Int) -> CMTime {
