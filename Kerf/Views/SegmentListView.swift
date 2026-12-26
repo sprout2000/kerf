@@ -103,6 +103,8 @@ struct SegmentListView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                        // All of it, as with many sound tracks.
+                        .help(model.mediaSummary)
                 }
                 Group {
                     if model.isScanningKeyframes {
@@ -175,12 +177,19 @@ private struct SegmentRow: View {
                 }
             }
             .padding(.vertical, 3)
-            .contentShape(Rectangle())
-            // The list reports only a changed selection. Not on the checkbox, which doesn't seek.
-            .simultaneousGesture(TapGesture().onEnded {
-                guard segment.id == model.selectedSegmentID else { return }
-                model.selectSegment(segment.id, seek: true)
-            })
+            // Clicks go to the background.
+            .allowsHitTesting(false)
+        }
+        .background {
+            // The list reports only a changed selection. Behind the checkbox, which doesn't seek.
+            Color.clear
+                .contentShape(Rectangle())
+                // Up to the next rows.
+                .padding(.vertical, -4)
+                .simultaneousGesture(TapGesture().onEnded {
+                    guard segment.id == model.selectedSegmentID else { return }
+                    model.selectSegment(segment.id, seek: true)
+                })
         }
     }
 }
