@@ -550,6 +550,11 @@ final class EditorModelTests {
         #expect(!isFocused(NSWindow()))
     }
 
+    /// Not the default on macOS.
+    @Test func theDisplayStaysAwakeDuringPlayback() {
+        #expect(model.player.preventsDisplaySleepDuringVideoPlayback)
+    }
+
     @Test func webLinksAreRefused() throws {
         #expect(!model.open(try #require(URL(string: "https://example.invalid/a.mp4"))))
         #expect(beepCount == 1)

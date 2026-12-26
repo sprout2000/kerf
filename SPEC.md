@@ -106,6 +106,7 @@ Missing and damaged parts are hatched on the timeline, with lines in opposite di
 
 - The playhead can move by a frame, a second, or a keyframe. This pauses playback, but going to the start or end of the video doesn't.
 - Playing from the end starts again from the beginning.
+- The display stays awake during playback.
 - Frame steps use the actual times of the frames, so they also work with variable frame rates.
 - Kerf beeps if there is no previous or next keyframe.
 
