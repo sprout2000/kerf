@@ -223,7 +223,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# Stamp CFBundleVersion with the build date (YYYYMMDD, local time). A second version on the same day\n# has a number such as 20261226.1 in the project, which is kept.\nBUILD_NUMBER=\"$(date +%Y%m%d)\"\ncase \"${CURRENT_PROJECT_VERSION}\" in\n  \"${BUILD_NUMBER}\".*) BUILD_NUMBER=\"${CURRENT_PROJECT_VERSION}\" ;;\nesac\nPLIST=\"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\"\n/usr/libexec/PlistBuddy -c \"Set :CFBundleVersion ${BUILD_NUMBER}\" \"${PLIST}\"\necho \"CFBundleVersion = ${BUILD_NUMBER}\"\n";
+			shellScript = "# Stamp CFBundleVersion with the build date (YYYYMMDD, local time).\n# Keep a number from the project with a suffix from the same day, such as 20261226.1.\nBUILD_NUMBER=\"$(date +%Y%m%d)\"\ncase \"${CURRENT_PROJECT_VERSION}\" in\n  \"${BUILD_NUMBER}\".*) BUILD_NUMBER=\"${CURRENT_PROJECT_VERSION}\" ;;\nesac\nPLIST=\"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\"\n/usr/libexec/PlistBuddy -c \"Set :CFBundleVersion ${BUILD_NUMBER}\" \"${PLIST}\"\necho \"CFBundleVersion = ${BUILD_NUMBER}\"\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */
