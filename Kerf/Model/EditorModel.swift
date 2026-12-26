@@ -101,7 +101,12 @@ final class EditorModel: ObservableObject {
     private(set) var asset: AVURLAsset?
     /// For merged exports; see `Exporter.secondCopy`.
     private var assetCopy: AVURLAsset?
-    @Published private(set) var url: URL? { didSet { isURLDisconnected = false } }
+    @Published private(set) var url: URL? {
+        didSet {
+            isURLDisconnected = false
+            rememberExportDisk()
+        }
+    }
     /// Another disk may take the place of the one that `url` is on then. That can be a link to another disk.
     private var isURLDisconnected = false
     @Published private(set) var duration: Double = 0
@@ -208,10 +213,18 @@ final class EditorModel: ObservableObject {
     // MARK: UI state
     @Published var isExportSheetPresented = false
     /// Kept until another video is loaded. Without one, exports go next to the video.
-    @Published var chosenExportFolder: URL? { didSet { isExportFolderDisconnected = false } }
+    @Published var chosenExportFolder: URL? {
+        didSet {
+            isExportFolderDisconnected = false
+            rememberExportDisk()
+        }
+    }
     /// Another disk may take the place of the one with the chosen folder then.
     private var isExportFolderDisconnected = false
     var exportFolder: URL? { chosenExportFolder ?? url?.deletingLastPathComponent() }
+    /// The UUID of the disk with `exportFolder`, as another one may take its place. Nil until it's known, and
+    /// for disks without one, such as network drives.
+    private(set) var exportDisk: String?
     private struct ErrorReport: Equatable {
         let message: String
         /// Files saved although an export failed, offered along with the message.
@@ -650,6 +663,16 @@ final class EditorModel: ObservableObject {
         // The player itself doesn't notice: its time goes on without a picture.
         releaseVideo()
         reportUnplayable(url)
+    }
+
+    private func rememberExportDisk() {
+        exportDisk = nil
+        guard let folder = exportFolder else { return }
+        Task { [weak self] in
+            let disk = try? await BlockingIO.run { _ in folder.diskUUID }
+            guard let self, self.exportFolder == folder else { return }
+            self.exportDisk = disk
+        }
     }
 
     /// Whether a file or folder is on the disk that is or was mounted at `volume`.
@@ -1197,6 +1220,7 @@ final class EditorModel: ObservableObject {
             }
         }
 
+        let disk = options.folder == exportFolder ? exportDisk : nil
         loadGeneration += 1
         loadingURL = nil
         isExporting = true
@@ -1216,7 +1240,12 @@ final class EditorModel: ObservableObject {
             do {
                 // Their disks may be renamed during the export.
                 let (video, folder) = try await BlockingIO.run { _ in
-                    (FollowedItem(url), FollowedItem(options.folder))
+                    let folder = FollowedItem(options.folder)
+                    // Another disk may have a folder with the same name.
+                    if let disk, folder.url.diskUUID != disk {
+                        throw ExportError.folderNotFound(options.folder.shownName)
+                    }
+                    return (FollowedItem(url), folder)
                 }
                 usedFolder = folder
                 switch options.mode {
