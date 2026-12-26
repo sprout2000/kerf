@@ -3,6 +3,7 @@ import AVFoundation
 import Carbon.HIToolbox
 import Combine
 import Foundation
+import IOKit.pwr_mgt
 import os
 import Testing
 import UniformTypeIdentifiers
@@ -2482,6 +2483,38 @@ final class EditorModelTests {
 
         try await stopExport(of: model)
         #expect(model.open(source))
+    }
+
+    /// Whether it finishes or is cancelled.
+    @Test(arguments: [false, true])
+    func theMacDoesNotGoToSleepDuringAnExport(isCancelled: Bool) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try #require(await model.load(source))
+        model.exportActivityReason = "kerf-test-\(UUID().uuidString)"
+        func preventsSleep() throws -> Bool {
+            var result: Unmanaged<CFDictionary>?
+            try #require(IOPMCopyAssertionsByProcess(&result) == kIOReturnSuccess)
+            let processes = try #require(result?.takeRetainedValue() as? [Int: [[String: Any]]])
+            return (processes[Int(getpid())] ?? []).contains {
+                $0[kIOPMAssertionNameKey] as? String == model.exportActivityReason
+                    && $0[kIOPMAssertionTypeKey] as? String == kIOPMAssertPreventUserIdleSystemSleep
+            }
+        }
+        let volume = StuckVolume()
+        defer { volume.release() }
+        model.findUniqueURL = { folder, baseName, suffix, ext in
+            volume.block()
+            return Exporter.uniqueURL(in: folder, baseName: baseName, suffix: suffix, ext: ext)
+        }
+        #expect(try !preventsSleep())
+        startExport(of: model, to: folder)
+        try await wait(for: "the export to start") { volume.wasAsked }
+        #expect(try preventsSleep())
+        if isCancelled { model.cancelExport() } else { volume.release() }
+        try await wait(for: "the end") { !model.isExporting }
+        #expect((model.exportResult == nil) == isCancelled)
+        #expect(try !preventsSleep())
     }
 
     @Test func cancellingShowsUntilTheExportHasStopped() async throws {
