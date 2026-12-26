@@ -231,7 +231,7 @@ struct CutTimelineTests {
         #expect(model.currentTime > model.duration * 0.45)
     }
 
-    /// Such as when saving a snapshot failed. The message may name segments by their numbers.
+    /// One that opens during the drag. It may name segments by their numbers.
     @MainActor @Test func aDragDoesNotEditBehindAMessage() async throws {
         let source = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: source) }

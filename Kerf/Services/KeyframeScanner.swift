@@ -125,11 +125,12 @@ enum KeyframeScanner {
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
                 lastRead = sample.decodeTimeStamp.isValid ? sample.decodeTimeStamp : sample.presentationTimeStamp
 
-                let isSync = isKeyframe(sample)
+                let attachments = sample.sampleAttachments.first
+                let isSync = isKeyframe(attachments)
                 if isSync { hasKeyframes = true }
                 damage.add(sample)
                 // Only decoded to reach later frames; an edit list hides it.
-                let isHidden = sample.sampleAttachments.first?[.doNotDisplay] as? Bool ?? false
+                let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
                 if isSync, !isHidden {
                     let t = sample.outputPresentationTimeStamp
                     if t.isNumeric { times.append(t) }
@@ -154,9 +155,8 @@ enum KeyframeScanner {
     }
 
     /// Decoding can also start at a partial sync frame, but not show the frames stored after it and shown before.
-    private static func isKeyframe(_ sample: CMSampleBuffer) -> Bool {
-        let attachments = sample.sampleAttachments.first
-        return !(attachments?[.notSync] as? Bool ?? false) || attachments?[.partialSync] as? Bool ?? false
+    private static func isKeyframe(_ attachments: CMSampleBuffer.PerSampleAttachmentsDictionary?) -> Bool {
+        !(attachments?[.notSync] as? Bool ?? false) || attachments?[.partialSync] as? Bool ?? false
     }
 
     /// Collects the parts of a track that need damaged frames, from its frames in decoding order.
@@ -176,7 +176,7 @@ enum KeyframeScanner {
             if start < latestStart { isReordered = true }
             latestStart = max(latestStart, start)
             let attachments = sample.sampleAttachments.first
-            let isSync = isKeyframe(sample)
+            let isSync = isKeyframe(attachments)
             // Until the next keyframe, it makes no difference whether more are damaged.
             let isDamaged = (isSync || !isOngoing) && FrameChecker.isDamaged(sample)
             if isDamaged {
