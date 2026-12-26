@@ -589,6 +589,8 @@ final class ExporterExportTests {
         try FileManager.default.moveItem(at: made, to: video)
         let movie = AVMutableMovie(url: video)
         let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        // Fine enough for short steps.
+        movie.timescale = 24000
         change(track)
         try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
         return AVURLAsset(url: video, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -616,12 +618,15 @@ final class ExporterExportTests {
     }
 
     /// Each step of a gradual change adds too little time to be noticed by itself.
-    @Test(arguments: [false, true])
-    func wrongFramesInShortStepsAreNotSaved(merged: Bool) async throws {
-        // Slower from 3 to 6 s.
-        let asset = try await makeWithChangedSpeed { TestVideo.slowDownInShortSteps($0, from: 3, count: 120) }
+    @Test(arguments: [false, true], [(60, 14), (240, 12)])
+    func wrongFramesInShortStepsAreNotSaved(merged: Bool, steps: (perSecond: Int64, tenths: Int64)) async throws {
+        // 2 s are slower, from 3 s.
+        let asset = try await makeWithChangedSpeed {
+            TestVideo.slowDownInShortSteps($0, from: 3, count: 2 * steps.perSecond,
+                                           perSecond: steps.perSecond, tenths: steps.tenths)
+        }
         await #expect {
-            try await self.export(asset, range(3.5, 5.5), merged: merged, to: "speed.mov")
+            try await self.export(asset, range(0.5, 6), merged: merged, to: "speed.mov")
         } throws: { error in
             if case ExportError.changedSpeed = error { true } else { false }
         }

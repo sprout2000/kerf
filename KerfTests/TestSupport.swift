@@ -411,13 +411,16 @@ enum TestVideo {
         try data.write(to: video)
     }
 
-    /// Like a gradual change of speed: each of these steps of 1/60 s is shown for about 1/40 s.
-    static func slowDownInShortSteps(_ track: AVMutableMovieTrack, from start: Int64, count: Int64) {
+    /// Like a gradual change of speed: each of `count` steps is shown for `tenths` to
+    /// `tenths` + 2 tenths of its length.
+    static func slowDownInShortSteps(_ track: AVMutableMovieTrack, from start: Int64, count: Int64,
+                                     perSecond: Int64 = 60, tenths: Int64 = 14) {
+        let length = 24000 / perSecond
         // From the last to the first, which leaves the times of the others alone. Equal ones would be joined.
         for i in (0..<count).reversed() {
-            let step = CMTimeRange(start: CMTime(value: start * 600 + i * 10, timescale: 600),
-                                   duration: CMTime(value: 10, timescale: 600))
-            track.scaleTimeRange(step, toDuration: CMTime(value: 14 + i % 3, timescale: 600))
+            let step = CMTimeRange(start: CMTime(value: start * 24000 + i * length, timescale: 24000),
+                                   duration: CMTime(value: length, timescale: 24000))
+            track.scaleTimeRange(step, toDuration: CMTime(value: length * (tenths + i % 3) / 10, timescale: 24000))
         }
     }
 

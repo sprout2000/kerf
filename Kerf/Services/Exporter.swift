@@ -413,7 +413,7 @@ enum Exporter {
     /// The two lengths of a segment can be rounded to different time scales. A short step of a gradual change
     /// adds little too, so it's told from a rounding error by its speed.
     private static func isSpeedChange(_ added: Double, _ recorded: Double) -> Bool {
-        abs(added) > min(0.01, max(0.002, recorded * 0.1))
+        abs(added) > min(0.01, max(0.0002, recorded * 0.05))
     }
 
     /// Where the segments are shown whose speed was changed as asked for, by the seconds that this added to
