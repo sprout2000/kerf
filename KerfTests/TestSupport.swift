@@ -333,6 +333,40 @@ enum TestVideo {
         withExtendedLifetime(assets) {}
     }
 
+    /// An HEVC video of 3 s in which some frames are stored after a keyframe and shown before it. All keyframes
+    /// but the first are marked as partial.
+    static func makeWithPartialKeyframes(in folder: URL) async throws -> URL {
+        let original = try await make(seconds: 3, frameTimes: (0..<90).map { $0 * 20 }, codec: .hevc)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let samples = try await samples(of: original, .video)
+        let keyframes = samples.indices.dropFirst().filter {
+            !(samples[$0].sampleAttachments[0][.notSync] as? Bool ?? false)
+        }
+        try #require(keyframes.count >= 3)
+        try #require(keyframes.contains { index in
+            samples[index...].contains { $0.presentationTimeStamp < samples[index].presentationTimeStamp }
+        })
+        for index in keyframes {
+            samples[index].sampleAttachments[0][.notSync] = true
+            samples[index].sampleAttachments[0][.partialSync] = true
+        }
+        let url = folder.appendingPathComponent("partial.mov")
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: nil,
+                                       sourceFormatHint: samples[0].formatDescription)
+        writer.add(input)
+        guard writer.startWriting() else { throw TestSupportError.writerFailed(writer.error) }
+        writer.startSession(atSourceTime: .zero)
+        for sample in samples {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
+            input.append(sample)
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw TestSupportError.writerFailed(writer.error) }
+        return url
+    }
+
     /// Makes the file end before the group of frames, or of sound in another track, that `pick` returns for the number of groups.
     static func moveFramesPastTheEnd(of video: URL, track: Int = 0, pick: (Int) -> Int) throws {
         var data = try Data(contentsOf: video)

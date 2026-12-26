@@ -350,6 +350,45 @@ final class KeyframeScannerTests {
         #expect(isApproximately(try #require(parts.first).end.seconds, 0.9))
     }
 
+    /// Otherwise a keyframe cut could start at the beginning of the video.
+    @Test(arguments: [AVFileType.mov, .mp4])
+    func cutsCanStartAtPartialSyncFrames(fileType: AVFileType) async throws {
+        let video = try await TestVideo.makeWithPartialKeyframes(in: folder)
+        let keyframes = try await result(video).keyframes
+        try #require(keyframes.count >= 4, "\(keyframes)")
+        let asset = AVURLAsset(url: video), end = CMTime(value: 1700, timescale: 600)
+        func expectSameFrames(in output: URL, at outputStart: Double, as start: Double) async throws {
+            for offset in stride(from: 0.017, to: 0.4, by: 1.0 / 30) {
+                let time = CMTime(seconds: outputStart + offset, preferredTimescale: 600)
+                let original = CMTime(seconds: start + offset, preferredTimescale: 600)
+                let expected = try await TestVideo.grayLevel(of: video, at: original)
+                #expect(try await TestVideo.grayLevel(of: output, at: time) == expected, "\(start) + \(offset)")
+            }
+        }
+        for (i, keyframe) in keyframes[1...2].enumerated() {
+            let output = folder.appendingPathComponent("cut-\(i)").appendingPathExtension(fileType == .mov ? "mov" : "mp4")
+            try await Exporter.export(asset: asset, timeRange: CMTimeRange(start: keyframe, end: end),
+                                      to: output, fileType: fileType) { _ in }
+            try await expectSameFrames(in: output, at: 0, as: keyframe.seconds)
+        }
+        let merged = folder.appendingPathComponent("merged").appendingPathExtension(fileType == .mov ? "mov" : "mp4")
+        let first = CMTimeRange(start: .zero, duration: CMTime(value: 300, timescale: 600))
+        try await Exporter.exportMerged(asset: asset, ranges: [first, CMTimeRange(start: keyframes[2], end: end)],
+                                        to: merged, fileType: fileType) { _ in }
+        try await expectSameFrames(in: merged, at: 0.5, as: keyframes[2].seconds)
+    }
+
+    @Test func partialSyncFramesAreFoundInIncompleteVideos() async throws {
+        let original = try await TestVideo.makeWithPartialKeyframes(in: folder)
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        let keyframes = try await scan(video)
+        try #require(keyframes.count >= 4, "\(keyframes)")
+        try TestVideo.keepFrames(0.7, of: video)
+        let incomplete = try await incompleteVideo(video)
+        #expect(incomplete.found.keyframes.count >= 2)
+        expectKeyframes(of: incomplete, among: keyframes)
+    }
+
     @Test func damageDoesNotSpreadFromAFrameThatNoOthersNeed() async throws {
         let video = try copyOfSource()
         try await TestVideo.damage(video, 0.7..<0.73)
