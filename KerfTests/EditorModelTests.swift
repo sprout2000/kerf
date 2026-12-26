@@ -1934,7 +1934,7 @@ final class EditorModelTests {
         try #require(await model.load(source))
         try await attach(disks.chosen)
         model.chosenExportFolder = exports
-        try await wait(for: "the disk") { model.exportDisk != nil }
+        #expect(await model.exportDisk?.value != nil)
 
         try await attach(disks.other)
         // The disk of the video can still be renamed then, which doesn't change what was chosen.
@@ -1957,7 +1957,7 @@ final class EditorModelTests {
         // Choosing the folder on the other disk is fine.
         try await attach(disks.other)
         model.chosenExportFolder = exports
-        try await wait(for: "the other disk") { model.exportDisk != nil }
+        #expect(await model.exportDisk?.value != nil)
         startExport(of: model, to: exports)
         try await wait(for: "the export") { !model.isExporting }
         #expect(model.errorMessage == nil)
@@ -1976,7 +1976,7 @@ final class EditorModelTests {
             model.splitSelectedSegment()
         }
         model.chosenExportFolder = disks.exports
-        try await wait(for: "the disk") { model.exportDisk != nil }
+        #expect(await model.exportDisk?.value != nil)
         let count = OSAllocatedUnfairLock(initialState: 0)
         // Called before each segment.
         model.findUniqueURL = { folder, baseName, suffix, ext in
@@ -2006,10 +2006,48 @@ final class EditorModelTests {
         model.chosenExportFolder = folder
         try await wait(for: "the first disk") { count.withLock { $0 } == 1 }
         model.chosenExportFolder = folder
-        try await wait(for: "the new disk") { model.exportDisk == "new" }
+        #expect(await model.exportDisk?.value == "new")
         response.signal()
         try await Task.sleep(for: .milliseconds(200))
-        #expect(model.exportDisk == "new")
+        #expect(await model.exportDisk?.value == "new")
+    }
+
+    /// Such as one that was asleep when the folder was chosen. Another one may take its place by then.
+    @Test func anExportWaitsUntilTheChosenDiskIsKnown() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try #require(await model.load(source))
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let response = DispatchSemaphore(value: 0)
+        model.findDisk = { _ in
+            guard count.withLock({ $0 += 1; return $0 }) == 1 else { return "other" }
+            response.wait()
+            return "chosen"
+        }
+        model.chosenExportFolder = folder
+        startExport(of: model, to: folder)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(model.isExporting)
+        response.signal()
+        try await wait(for: "the message") { !model.isExporting }
+        #expect(model.errorMessage == ExportError.folderNotFound(folder.lastPathComponent).localizedDescription)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
+    @Test func anExportCanBeCancelledBeforeTheChosenDiskIsKnown() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try #require(await model.load(source))
+        let response = DispatchSemaphore(value: 0)
+        defer { response.signal() }
+        model.findDisk = { _ in response.wait(); return "chosen" }
+        model.chosenExportFolder = folder
+        startExport(of: model, to: folder)
+        try await Task.sleep(for: .milliseconds(200))
+        try await stopExport(of: model)
+        #expect(model.errorMessage == nil)
+        #expect(model.exportResult == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
     @Test func theDiskCanBeRenamedWhileItIsCompared() async throws {
@@ -2017,7 +2055,7 @@ final class EditorModelTests {
         defer { disk.remove() }
         try #require(await model.load(source))
         model.chosenExportFolder = disk.old
-        try await wait(for: "the disk") { model.exportDisk != nil }
+        #expect(await model.exportDisk?.value != nil)
         model.findDisk = { folder in
             // Only the first call does.
             disk.rename()
