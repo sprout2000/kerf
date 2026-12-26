@@ -92,8 +92,8 @@ KERF_BUNDLE_IDENTIFIER = com.example.Kerf
 
 The build number (`CFBundleVersion`) is set to the build date (`YYYYMMDD`)
 by the *Set Build Number to Date* run script phase on every build.
-To tell versions from the same day apart, set a number with a suffix, such as
-`20261226.1`, in the project. Builds from that day keep it.
+Archives keep the number from the project instead if it has a suffix, such as
+`20261226.1`, so that each version has its own.
 
 ## 🧪 Testing
 
