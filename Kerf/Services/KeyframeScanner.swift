@@ -242,7 +242,6 @@ enum KeyframeScanner {
             }
             var files = FileSizes(of: file)
             var missing: [CMTimeRange] = []
-            let usualDuration = track.makeSampleCursorAtFirstSampleInDecodeOrder()?.currentSampleDuration
             repeat {
                 if isCancelled() { throw CancellationError() }
                 // Uncompressed sound has tens of thousands of samples per second, and there can be hours of
@@ -273,9 +272,8 @@ enum KeyframeScanner {
                     var start = sample.presentationTimeStamp
                     if track.mediaType == .audio {
                         // Compressed sound also needs the packet before it. If an edit list shifts the sound,
-                        // exports read a little more than two packets after their end, too. The last packet can be
-                        // shorter than the others.
-                        let packet = max(duration, usualDuration ?? duration)
+                        // exports read a little more than two packets after their end, too.
+                        let packet = packetDuration(of: sample) ?? duration
                         end = end + packet
                         start = start - CMTimeMultiply(packet, multiplier: 3)
                     }
@@ -285,6 +283,14 @@ enum KeyframeScanner {
             } while sample.stepInDecodeOrder(byCount: -1) == -1
             return shown(missing, edits: edits)
         }
+    }
+
+    /// How long packets of this sound usually are. A single one can be shorter, as at the end, or last longer if
+    /// there's a gap after it. Nil if the format doesn't say.
+    private static func packetDuration(of sample: AVSampleCursor) -> CMTime? {
+        guard let format = sample.copyCurrentSampleFormatDescription().audioStreamBasicDescription,
+              format.mFramesPerPacket > 0, format.mSampleRate >= 1 else { return nil }
+        return CMTime(value: CMTimeValue(format.mFramesPerPacket), timescale: CMTimeScale(format.mSampleRate))
     }
 
     /// The asset's own file. It may not stay at its URL: the asset doesn't notice if the disk is renamed, or
