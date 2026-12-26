@@ -411,6 +411,16 @@ enum TestVideo {
         try data.write(to: video)
     }
 
+    /// Like a gradual change of speed: each of these steps of 1/60 s is shown for about 1/40 s.
+    static func slowDownInShortSteps(_ track: AVMutableMovieTrack, from start: Int64, count: Int64) {
+        // From the last to the first, which leaves the times of the others alone. Equal ones would be joined.
+        for i in (0..<count).reversed() {
+            let step = CMTimeRange(start: CMTime(value: start * 600 + i * 10, timescale: 600),
+                                   duration: CMTime(value: 10, timescale: 600))
+            track.scaleTimeRange(step, toDuration: CMTime(value: 14 + i % 3, timescale: 600))
+        }
+    }
+
     /// Makes the file claim that the video lasts this many seconds. Not more than 2^53: AVFoundation
     /// writes a wrong duration then.
     static func claimDuration(_ seconds: Int64, of video: URL) async throws {
