@@ -1925,6 +1925,57 @@ final class EditorModelTests {
         }
     }
 
+    /// Even one with the same name and folders.
+    @Test func nothingIsExportedToADiskInPlaceOfTheChosenOne() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let volume = folder.appendingPathComponent("volume")
+        defer {
+            if FileManager.default.fileExists(atPath: volume.path) { try? hdiutil("detach", volume.path, "-force") }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let exports = volume.appendingPathComponent("exports", isDirectory: true)
+        func attach(_ disk: URL) async throws {
+            try await BlockingIO.runToEnd {
+                if FileManager.default.fileExists(atPath: exports.path) { try hdiutil("detach", volume.path, "-force") }
+                try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+                try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+            }
+        }
+        func exportedFiles() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: exports.path)
+        }
+        let (chosen, other) = try await BlockingIO.runToEnd {
+            (try makeDisk("chosen", in: folder), try makeDisk("other", in: folder))
+        }
+        try #require(await model.load(source))
+        try await attach(chosen)
+        model.chosenExportFolder = exports
+        try await wait(for: "the disk") { model.exportDisk != nil }
+
+        try await attach(other)
+        startExport(of: model, to: exports)
+        try await wait(for: "the message") { !model.isExporting }
+        #expect(model.errorMessage == ExportError.folderNotFound("exports").localizedDescription)
+        #expect(try exportedFiles().isEmpty)
+        model.dismissError()
+
+        // The chosen one is back.
+        try await attach(chosen)
+        startExport(of: model, to: exports)
+        try await wait(for: "the export") { !model.isExporting }
+        #expect(model.errorMessage == nil)
+        #expect(try exportedFiles().count == 1)
+
+        // Choosing the folder on the other disk is fine.
+        try await attach(other)
+        model.chosenExportFolder = exports
+        try await wait(for: "the other disk") { model.exportDisk != nil }
+        startExport(of: model, to: exports)
+        try await wait(for: "the export") { !model.isExporting }
+        #expect(model.errorMessage == nil)
+        #expect(try exportedFiles().count == 1)
+    }
+
     /// Something else may have its old place, or it was renamed meanwhile.
     @Test func editingGoesOnIfTheDiskComesBackInAnotherPlace() async throws {
         let folder = try TestVideo.makeTemporaryFolder()

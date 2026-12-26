@@ -113,6 +113,13 @@ extension statfs {
 }
 
 extension URL {
+    /// Of the disk with an existing file or folder, or with what a link leads to. Can block for long.
+    var diskUUID: String? {
+        // A new URL, as they remember their values.
+        let item = URL(fileURLWithPath: resolvingSymlinksInPath().path)
+        return try? item.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+    }
+
     /// The path of an existing file or folder within its volume. Nil on the startup disk, which doesn't move.
     var pathOnVolume: String? {
         // Both in the same form: one could start with /private, and the other without.
