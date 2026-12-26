@@ -1980,6 +1980,42 @@ final class EditorModelTests {
         #expect(try exportedFiles().count == 1)
     }
 
+    /// The disk that was there before may respond only after the folder was chosen again.
+    @Test func aLateResponseDoesNotReplaceTheChosenDisk() async throws {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let response = DispatchSemaphore(value: 0)
+        model.findDisk = { _ in
+            guard count.withLock({ $0 += 1; return $0 }) == 1 else { return "new" }
+            response.wait()
+            return "old"
+        }
+        let folder = URL(fileURLWithPath: "/Volumes/Exports", isDirectory: true)
+        model.chosenExportFolder = folder
+        try await wait(for: "the first disk") { count.withLock { $0 } == 1 }
+        model.chosenExportFolder = folder
+        try await wait(for: "the new disk") { model.exportDisk == "new" }
+        response.signal()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(model.exportDisk == "new")
+    }
+
+    @Test func theDiskCanBeRenamedWhileItIsCompared() async throws {
+        let disk = try await BlockingIO.runToEnd { try RenamableDisk() }
+        defer { disk.remove() }
+        try #require(await model.load(source))
+        model.chosenExportFolder = disk.old
+        try await wait(for: "the disk") { model.exportDisk != nil }
+        model.findDisk = { folder in
+            // Only the first call does.
+            disk.rename()
+            return folder.diskUUID
+        }
+        startExport(of: model, to: disk.old)
+        try await wait(for: "the export") { !model.isExporting }
+        #expect(model.errorMessage == nil)
+        #expect(model.exportResult?.files.first?.deletingLastPathComponent().path == disk.new.path)
+    }
+
     /// Something else may have its old place, or it was renamed meanwhile.
     @Test func editingGoesOnIfTheDiskComesBackInAnotherPlace() async throws {
         let folder = try TestVideo.makeTemporaryFolder()

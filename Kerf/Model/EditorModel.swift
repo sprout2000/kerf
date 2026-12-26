@@ -202,6 +202,8 @@ final class EditorModel: ObservableObject {
     var checkForNoContent: (URL, _ isCancelled: () -> Bool) throws -> Bool = EditorModel.hasNoContent
     /// How long looking for the reason of an error may hold it up.
     var checkLimit = Duration.seconds(2)
+    /// Tests replace it to act like a disk that responds late or is renamed meanwhile.
+    var findDisk: (URL) -> String? = { $0.diskUUID }
     /// Tests replace it to act like a folder that doesn't respond.
     var findUniqueURL: (_ folder: URL, _ baseName: String, _ suffix: String, _ ext: String) -> URL
         = Exporter.uniqueURL(in:baseName:suffix:ext:)
@@ -226,6 +228,7 @@ final class EditorModel: ObservableObject {
     /// The UUID of the disk with `exportFolder`, as another one may take its place. Nil until it's known, and
     /// for disks without one, such as network drives: the address of the same drive can change.
     private(set) var exportDisk: String?
+    private var exportDiskTask: Task<Void, Never>?
     private struct ErrorReport: Equatable {
         let message: String
         /// Files saved although an export failed, offered along with the message.
@@ -668,11 +671,13 @@ final class EditorModel: ObservableObject {
 
     private func rememberExportDisk() {
         exportDisk = nil
+        // The disk that was there before may respond only after this one.
+        exportDiskTask?.cancel()
         guard let folder = exportFolder else { return }
-        Task { [weak self] in
-            let disk = try? await BlockingIO.run { _ in folder.diskUUID }
-            guard let self, self.exportFolder == folder else { return }
-            self.exportDisk = disk
+        exportDiskTask = Task { [weak self, findDisk] in
+            let disk = try? await BlockingIO.run { _ in findDisk(folder) }
+            guard !Task.isCancelled else { return }
+            self?.exportDisk = disk
         }
     }
 
@@ -1240,11 +1245,13 @@ final class EditorModel: ObservableObject {
             var usedFolder: FollowedItem?
             do {
                 // Their disks may be renamed during the export.
-                let (video, folder) = try await BlockingIO.run { _ in
+                let (video, folder) = try await BlockingIO.run { [findDisk] _ in
                     let folder = FollowedItem(options.folder)
                     // Another disk may have a folder with the same name.
-                    if let disk, folder.url.diskUUID != disk {
-                        throw ExportError.folderNotFound(options.folder.shownName)
+                    try folder.whereItIs { place in
+                        guard disk == nil || findDisk(place) == disk else {
+                            throw ExportError.folderNotFound(options.folder.shownName)
+                        }
                     }
                     return (FollowedItem(url), folder)
                 }
