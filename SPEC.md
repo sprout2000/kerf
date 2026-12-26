@@ -178,6 +178,8 @@ Both end where marked. A keyframe cut also starts exactly where marked in these 
 - There is no usable keyframe before the start.
 - In a merge, moving the start back would play the same frames twice.
 
+Some MOV files, such as those from some camcorders, mark keyframes as partial: a few frames shown just before one also need it. Kerf cuts there too, but the file then contains some hidden frames from before the cut, as with a precise cut.
+
 ### Merging
 
 - The included segments are joined in order of their start times.

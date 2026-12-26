@@ -1,7 +1,8 @@
 import AVFoundation
 
 /// Finds the presentation times of all sync samples (keyframes) in a video track
-/// by reading the compressed samples without decoding them.
+/// by reading the compressed samples without decoding them. Partial sync samples count too: some
+/// videos have only one other keyframe, at their start.
 ///
 /// Finds none if an edit list hides them all, as in a short precise cut. Fails if there are none
 /// at all, or if the file ends before some of its frames or sound, as after a download that stopped early.
@@ -124,12 +125,11 @@ enum KeyframeScanner {
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
                 lastRead = sample.decodeTimeStamp.isValid ? sample.decodeTimeStamp : sample.presentationTimeStamp
 
-                let attachments = sample.sampleAttachments.first
-                let isSync = !(attachments?[.notSync] as? Bool ?? false)
+                let isSync = isKeyframe(sample)
                 if isSync { hasKeyframes = true }
                 damage.add(sample)
                 // Only decoded to reach later frames; an edit list hides it.
-                let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
+                let isHidden = sample.sampleAttachments.first?[.doNotDisplay] as? Bool ?? false
                 if isSync, !isHidden {
                     let t = sample.outputPresentationTimeStamp
                     if t.isNumeric { times.append(t) }
@@ -153,6 +153,12 @@ enum KeyframeScanner {
         }
     }
 
+    /// Decoding can also start at a partial sync frame, but not show the frames stored after it and shown before.
+    private static func isKeyframe(_ sample: CMSampleBuffer) -> Bool {
+        let attachments = sample.sampleAttachments.first
+        return !(attachments?[.notSync] as? Bool ?? false) || attachments?[.partialSync] as? Bool ?? false
+    }
+
     /// Collects the parts of a track that need damaged frames, from its frames in decoding order.
     struct Damage {
         private(set) var parts: [CMTimeRange] = []
@@ -170,9 +176,7 @@ enum KeyframeScanner {
             if start < latestStart { isReordered = true }
             latestStart = max(latestStart, start)
             let attachments = sample.sampleAttachments.first
-            // Decoding can also start at a partial sync frame, but not show all frames after it.
-            let isSync = !(attachments?[.notSync] as? Bool ?? false)
-                || attachments?[.partialSync] as? Bool ?? false
+            let isSync = isKeyframe(sample)
             // Until the next keyframe, it makes no difference whether more are damaged.
             let isDamaged = (isSync || !isOngoing) && FrameChecker.isDamaged(sample)
             if isDamaged {
@@ -222,6 +226,8 @@ enum KeyframeScanner {
                     $0.start < shown.start ? CMTimeRange(start: $0.start, end: shown.start) : nil
                 }
             } else {
+                // Exports from a partial sync frame also contain frames before it, so those can't be missing.
+                if frame.currentSampleSyncInfo.sampleIsPartialSync.boolValue { keyframes.append(shown) }
                 dependent = dependent?.union(shown) ?? shown
             }
         } while (frame.decodeTimeStamp > lastRead || !missing.isEmpty) && frame.stepInDecodeOrder(byCount: -1) == -1
