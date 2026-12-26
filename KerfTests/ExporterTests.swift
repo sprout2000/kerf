@@ -578,6 +578,53 @@ final class ExporterExportTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), 11, tolerance: 0.1))
     }
 
+    /// 10 s, of which this part is changed to last 5 s.
+    private func makeWithChangedSpeed(_ part: CMTimeRange) async throws -> AVURLAsset {
+        let made = try await TestVideo.make(seconds: 10, frameTimes: (0..<300).map { $0 * 20 }, keepsFrameOrder: true)
+        let video = folder.appendingPathComponent("source.mov")
+        try FileManager.default.moveItem(at: made, to: video)
+        let movie = AVMutableMovie(url: video)
+        let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        track.scaleTimeRange(part, toDuration: CMTime(value: 5, timescale: 1))
+        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
+        return AVURLAsset(url: video, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+    }
+
+    /// The system saves such exports with wrong or missing frames, and reports no error.
+    @Test func wrongFramesAtAChangedSpeedAreNotSaved() async throws {
+        // Slower from 3 to 8 s.
+        let asset = try await makeWithChangedSpeed(range(3, 5))
+        let output = folder.appendingPathComponent("speed.mov")
+        do {
+            try await Exporter.exportMerged(asset: asset, ranges: [range(0.5, 1.5), range(5, 7)], to: output,
+                                            fileType: .mov) { _ in }
+            Issue.record("Saved")
+        } catch ExportError.changedSpeed {
+            #expect(Exporter.mayOnlyAffectOneRange(ExportError.changedSpeed))
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["source.mov"])
+
+        // The parts at the original speed can still be exported.
+        try await Exporter.exportMerged(asset: asset, ranges: [range(0.5, 1.5), range(9, 10)], to: output,
+                                        fileType: .mov) { _ in }
+        try await expectSameFrame(in: output, at: 0.51, as: asset.url, at: 1.01)
+        try await expectSameFrame(in: output, at: 1.51, as: asset.url, at: 9.51)
+    }
+
+    /// Without a composition, the system exports wrong frames of this one.
+    @Test func aRangeAtAChangedSpeedIsExportedInAnotherWay() async throws {
+        let asset = try await makeWithChangedSpeed(range(0, 10))
+        let output = folder.appendingPathComponent("speed.mov")
+        let progress = ProgressRecorder()
+        try await Exporter.export(asset: asset, timeRange: range(2, 3), to: output, fileType: .mov) { progress.record($0) }
+        for time in [0.01, 0.51, 0.91] {
+            try await expectSameFrame(in: output, at: time, as: asset.url, at: 2 + time)
+        }
+        #expect(isApproximately(try await TestVideo.duration(of: output), 1, tolerance: 0.05))
+        #expect(progress.all == progress.all.sorted(), "\(progress.all)")
+        #expect(progress.last == 1)
+    }
+
     @Test func mergedExportKeepsEveryTrackAndTheMetadata() async throws {
         let rich = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: rich) }
