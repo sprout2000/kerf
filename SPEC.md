@@ -178,6 +178,8 @@ Both end where marked. A keyframe cut also starts exactly where marked in these 
 - There is no usable keyframe before the start.
 - In a merge, moving the start back would play the same frames twice.
 
+Some MOV files, such as those from some camcorders, mark keyframes as partial: a few frames shown just before one also need it. Kerf cuts there too, but the file then contains some hidden frames from before the cut, as with a precise cut.
+
 ### Merging
 
 - The included segments are joined in order of their start times.
@@ -207,6 +209,7 @@ Both end where marked. A keyframe cut also starts exactly where marked in these 
 ### Progress, cancelling, and errors
 
 - The progress is shown during an export, and nothing can be edited.
+- The Mac doesn't go to sleep on its own during an export, but its display can turn off.
 - Files are written to a temporary folder and moved to their destination when complete, so unfinished files never appear there.
 - Cancelling discards the unfinished file and keeps those already completed.
 - If only some of the separate files fail, the others are still exported. A message then lists the failed segments and the reasons. Problems that affect all segments, such as a full disk, end the export.
