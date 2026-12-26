@@ -35,7 +35,7 @@ enum TimeFormat {
         guard seconds.isFinite else { return "" }
         return Duration.seconds(max(0, seconds)).formatted(
             .units(allowed: [.hours, .minutes, .seconds], width: .wide,
-                   fractionalPart: .init(lengthLimits: 0...3))
+                   fractionalPart: .init(lengthLimits: 0...3, roundingRule: .toNearestOrAwayFromZero))
             .locale(locale))
     }
 
