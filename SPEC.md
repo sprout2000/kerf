@@ -1,6 +1,6 @@
 # Kerf Specification
 
-This document describes how Kerf 0.1.0, a video cutter for macOS, currently behaves.
+This document describes how Kerf 0.1.1, a video cutter for macOS, currently behaves.
 See [README.md](README.md) for how to build and test it.
 
 ## 1. Overview
