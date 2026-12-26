@@ -1953,6 +1953,10 @@ final class EditorModelTests {
         try await wait(for: "the disk") { model.exportDisk != nil }
 
         try await attach(other)
+        // The disk of the video can still be renamed then, which doesn't change what was chosen.
+        model.volumeChanged(from: volume, to: nil)
+        model.volumeChanged(from: URL(fileURLWithPath: "/Volumes/a"), to: URL(fileURLWithPath: "/Volumes/b"))
+        try await Task.sleep(for: .milliseconds(200))
         startExport(of: model, to: exports)
         try await wait(for: "the message") { !model.isExporting }
         #expect(model.errorMessage == ExportError.folderNotFound("exports").localizedDescription)
