@@ -5,6 +5,14 @@ import Testing
 
 @MainActor
 struct SegmentListViewTests {
+    private func showList(of model: EditorModel) throws -> (window: NSWindow, table: NSTableView) {
+        let (window, view) = makeWindow(showing: SegmentListView().environmentObject(model), width: 300, height: 400)
+        // The list isn't updated while its window is hidden.
+        window.orderFront(nil)
+        view.layoutSubtreeIfNeeded()
+        return (window, try #require(subviews(under: view).compactMap { $0 as? NSTableView }.first))
+    }
+
     @Test func theListScrollsToASegmentSelectedElsewhere() async throws {
         let source = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: source) }
@@ -16,13 +24,8 @@ struct SegmentListViewTests {
         }
         model.selectSegment(model.segments[0].id, seek: false)
 
-        let (window, view) = makeWindow(showing: SegmentListView().environmentObject(model), width: 300, height: 400)
+        let (window, table) = try showList(of: model)
         defer { window.close() }
-        // The list isn't updated while its window is hidden.
-        window.orderFront(nil)
-        view.layoutSubtreeIfNeeded()
-
-        let table = try #require(subviews(under: view).compactMap { $0 as? NSTableView }.first)
         try #require(table.numberOfRows == 20)
         func isVisible(_ row: Int) -> Bool { table.visibleRect.contains(table.rect(ofRow: row)) }
         #expect(isVisible(0) && !isVisible(19))
@@ -42,5 +45,41 @@ struct SegmentListViewTests {
         model.splitSelectedSegment()
         try #require(model.segments.count == 21)
         try await wait(for: "scroll to the new row") { table.numberOfRows == 21 && isVisible(20) }
+
+        // Its row moves up with its start.
+        model.seek(to: 0)
+        model.setStart()
+        let moved = try #require(model.selectedIndex)
+        try #require(moved != 20)
+        try await wait(for: "scroll to the moved row") { isVisible(moved) }
+    }
+
+    /// Everywhere but on the checkbox, even if the segment is selected already.
+    @Test(.timeLimit(.minutes(1))) func clickingARowMovesToTheStart() async throws {
+        let source = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let model = EditorModel()
+        await model.load(source)
+        let (window, table) = try showList(of: model)
+        defer { window.close() }
+        let row = table.convert(table.rect(ofRow: 0), to: nil)
+
+        var ignored: [CGPoint] = [], checkbox: [CGPoint] = []
+        // The list itself has margins on both sides, mostly outside of the selection's color.
+        let points = stride(from: row.minX + 17, to: row.maxX - 16, by: 6).map { CGPoint(x: $0, y: row.midY) }
+            + [row.minY + 1, row.maxY - 1].map { CGPoint(x: row.midX, y: $0) }
+        for point in points {
+            model.seek(to: 1)
+            model.segments[0].isEnabled = true
+            // Both in the queue: the table itself waits for the button to be released.
+            NSApp.postEvent(try mouseEvent(.leftMouseDown, at: point, in: window), atStart: false)
+            NSApp.postEvent(try mouseEvent(.leftMouseUp, at: point, in: window), atStart: false)
+            for _ in 0..<20 where model.segments[0].isEnabled && model.currentTime != 0 {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            if !model.segments[0].isEnabled { checkbox.append(point) } else if model.currentTime != 0 { ignored.append(point) }
+        }
+        #expect(ignored == [], "row \(row), checkbox \(checkbox)")
+        #expect(!checkbox.isEmpty)
     }
 }
