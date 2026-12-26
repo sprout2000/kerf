@@ -2700,6 +2700,7 @@ final class EditorModelTests {
 
     @Test(arguments: [(ExportError.incompleteVideo, true), (ExportError.failed, true),
                       (ExportError.incompleteTimecodeOrChapters, true),
+                      (ExportError.incompleteTimecode, true),
                       (ExportError.folderNotFound("a"), false), (ExportError.unreadableVideo("a"), false),
                       (ExportError.unsupportedFileType(.mp4), false),
                       (AVError(.unknown), true), (AVError(.diskFull), false),
