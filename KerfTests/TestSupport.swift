@@ -40,7 +40,7 @@ func mouseEvent(_ type: NSEvent.EventType, at location: CGPoint, in window: NSWi
 /// SwiftUI's elements don't declare the accessibility protocols, only their methods, and not all have each.
 @MainActor
 func accessibilityDescendants(of element: NSObject) -> [NSObject] {
-    guard element.responds(to: Selector(("accessibilityChildren"))) else { return [] }
+    guard element.responds(to: #selector(NSAccessibilityProtocol.accessibilityChildren)) else { return [] }
     return (element.value(forKey: "accessibilityChildren") as? [NSObject] ?? [])
         .flatMap { [$0] + accessibilityDescendants(of: $0) }
 }
