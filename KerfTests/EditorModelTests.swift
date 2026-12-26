@@ -324,7 +324,7 @@ final class EditorModelTests {
         #expect(model.url == video)
     }
 
-    @Test(arguments: ["other.mkv", "other.mov alias", "other"])
+    @Test(arguments: ["other.mkv", "other.mov alias", "other.movのエイリアス", "other"])
     func ignoredFilesThatMayBeVideosAreMentioned(name: String) async throws {
         #expect(model.open([source.deletingLastPathComponent().appendingPathComponent(name), source]))
         try await wait(for: "message") { model.errorMessage != nil }
@@ -333,12 +333,13 @@ final class EditorModelTests {
     }
 
     /// Without the name of a video among the files, one that may be a video is tried.
-    @Test func anAliasAmongOtherFilesIsOpened() async throws {
+    @Test(arguments: ["holiday.mov alias", "holiday.movのエイリアス", "holiday.mov的替身"])
+    func anAliasAmongOtherFilesIsOpened(name: String) async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let notes = folder.appendingPathComponent("notes.txt")
         try Data("other".utf8).write(to: notes)
-        let alias = folder.appendingPathComponent("holiday.mov alias")
+        let alias = folder.appendingPathComponent(name)
         try URL.writeBookmarkData(source.bookmarkData(options: .suitableForBookmarkFile), to: alias)
         let editingSession = model.editingSession
 
@@ -2342,6 +2343,18 @@ final class EditorModelTests {
         model.volumeChanged(from: folder, to: names[0])
         model.volumeChanged(from: names[0], to: names[1])
         #expect(model.currentPlaces(of: files).map(\.path) == files.map { "/Volumes/Again/\($0.lastPathComponent)" })
+    }
+
+    /// Another disk had the name before, and was renamed first.
+    @Test func exportedFilesAreNotLookedForOnAnotherDisk() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        startExport(of: model, to: folder)
+        model.volumeChanged(from: folder, to: URL(fileURLWithPath: "/Volumes/Other", isDirectory: true))
+        model.volumeChanged(from: URL(fileURLWithPath: "/Volumes/Old", isDirectory: true), to: folder)
+        try await wait(for: "the export") { !model.isExporting }
+        let files = try #require(model.exportResult?.files)
+        #expect(model.currentPlaces(of: files) == files)
     }
 
     @Test func theChosenFolderIsNotFollowedToAnotherDisk() {

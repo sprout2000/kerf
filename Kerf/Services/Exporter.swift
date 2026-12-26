@@ -849,6 +849,8 @@ enum Exporter {
                 let workFolder = try makeWorkFolder(url)
                 return (session, workFolder, FollowedItem(workFolder))
             }
+            // Leaves room for another attempt, so that the progress never goes back.
+            let mayTryAgain = if let timeRange { await hasChangedSpeed(asset, in: [timeRange]) } else { false }
             // It can be in the export folder, which may have been moved.
             @Sendable func removeWorkFolder() { WorkFolders().remove(workFolder, at: work.movedURL) }
             do {
@@ -857,7 +859,8 @@ enum Exporter {
                 session.shouldOptimizeForNetworkUse = false
                 if let timeRange { session.timeRange = timeRange }
                 if let metadata { session.metadata = metadata }
-                try await run(session, asset: asset, source: source, fileType: fileType, progress: progress)
+                try await run(session, asset: asset, source: source, fileType: fileType,
+                              progress: { progress(mayTryAgain ? $0 / 2 : $0) })
                 try await check(name, in: work) { file in
                     if let timeRange {
                         if await hasChangedSpeed(asset) {
@@ -881,7 +884,13 @@ enum Exporter {
                 }
                 // Those of a merge are explained once no other way to join the segments is left.
                 guard let timeRange else { throw error }
-                throw await explained(error, in: asset, ranges: [timeRange])
+                let explanation = await explained(error, in: asset, ranges: [timeRange])
+                guard case ExportError.changedSpeed = explanation else { throw explanation }
+                // The system often gets the same range right if it comes from a composition.
+                return try await exportMerged(asset: asset, source: source, ranges: [timeRange], to: folder,
+                                              name: name, suffix: suffix, fileType: fileType,
+                                              checkFolder: checkFolder, makeWorkFolder: makeWorkFolder,
+                                              progress: { progress((1 + $0) / 2) }).url
             }
         }
     }
