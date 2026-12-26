@@ -32,6 +32,9 @@ struct TimeFormatTests {
         // A frame at 240 fps apart.
         #expect(TimeFormat.spoken(1, locale: english) != TimeFormat.spoken(1 + 1.0 / 240, locale: english))
         #expect(TimeFormat.spoken(.nan, locale: english) == "")
+        // Halves are rounded like those on screen, as at 240 fps.
+        #expect(TimeFormat.string(0.0125) == "00:00:00.013")
+        #expect(TimeFormat.spoken(0.0125, locale: english) == "0.013 seconds")
     }
 
     @Test func theShortestSpokenTimeIsNotZero() {

@@ -14,12 +14,7 @@ enum MediaSummary {
             switch track.mediaType {
             case .video:
                 let rect = CGRect(origin: .zero, size: size).applying(transform)
-                var part = "\(codec) \(Int(abs(rect.width)))×\(Int(abs(rect.height)))"
-                if let fps = try? await FrameStepper.frameRate(of: track) {
-                    // Three digits tell 23.976 from 24.
-                    part += " \(fps.formatted(.number.precision(.fractionLength(0...3)))) fps"
-                }
-                parts.append(part)
+                parts.append(picture(codec: codec, size: rect.size, fps: try? await FrameStepper.frameRate(of: track)))
             case .audio:
                 parts.append(codec)
             default:
@@ -29,7 +24,15 @@ enum MediaSummary {
         return parts.joined(separator: " · ")
     }
 
-    private static func codecName(_ code: FourCharCode) -> String {
+    static func picture(codec: String, size: CGSize, fps: Double?) -> String {
+        // Fractional if the pixels aren't square.
+        let text = "\(codec) \(Int(abs(size.width).rounded()))×\(Int(abs(size.height).rounded()))"
+        // Three digits tell 23.976 from 24. Less would be shown as 0, such as one frame an hour.
+        guard let fps, fps >= 0.001 else { return text }
+        return text + " \(fps.formatted(.number.precision(.fractionLength(0...3)))) fps"
+    }
+
+    static func codecName(_ code: FourCharCode) -> String {
         switch code {
         case kCMVideoCodecType_H264: return "H.264"
         case kCMVideoCodecType_HEVC, kCMVideoCodecType_HEVCWithAlpha: return "HEVC"
@@ -43,7 +46,9 @@ enum MediaSummary {
         case kAudioFormatEnhancedAC3: return "E-AC-3"
         default:
             let bytes = [24, 16, 8, 0].map { UInt8((code >> $0) & 0xFF) }
-            return (String(bytes: bytes, encoding: .ascii) ?? "?").trimmingCharacters(in: .whitespaces)
+            // Some old codecs have numbers instead of letters.
+            guard bytes.allSatisfy((0x20...0x7E).contains) else { return "?" }
+            return String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
         }
     }
 }

@@ -23,9 +23,11 @@ enum KeyboardLayout {
         if let character = characters(in: latin, keyCode: event.keyCode, modifiers: shift),
            isLetterOrBracket(character) { return character }
         // If the Latin layout types the same, it's the selected one, and the key means what it says.
-        // Caps Lock is tried either way, as the event may or may not reflect it.
-        let isLatin = [shift, shift.union(.capsLock)].contains {
-            typed == characters(in: latin, keyCode: event.keyCode, modifiers: $0, deadKeysTypeNothing: true)
+        // Caps Lock is tried either way, as the event may or may not reflect it. So are dead keys.
+        let isLatin = [shift, shift.union(.capsLock)].contains { modifiers in
+            [true, false].contains {
+                typed == characters(in: latin, keyCode: event.keyCode, modifiers: modifiers, deadKeysTypeNothing: $0)
+            }
         }
         if isLatin { return typed }
         // Many Latin layouts, such as the German one, have no keys for brackets alone.
