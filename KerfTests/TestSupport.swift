@@ -342,11 +342,11 @@ enum TestVideo {
             table = try #require(data.range(of: Data("stco".utf8), in: table..<data.count)).upperBound
         }
         table += 4
-        let count = data[table..<table + 4].reduce(0) { $0 << 8 | Int($1) }
+        let count = Int(data.number(at: table))
         let group = pick(count)
         try #require(group < count)
         let entry = table + 4 + group * 4
-        withUnsafeBytes(of: UInt32(data.count + 1000).bigEndian) { data.replaceSubrange(entry..<entry + 4, with: $0) }
+        data.replaceSubrange(entry..<entry + 4, with: Data(bigEndian: UInt32(data.count + 1000)))
         try data.write(to: video)
     }
 
@@ -354,28 +354,26 @@ enum TestVideo {
     /// must be at the end of the file, as it gets longer.
     static func shortenLastPacket(of video: URL, to length: UInt32) throws {
         var data = try Data(contentsOf: video)
-        func number(at index: Int) -> UInt32 { data[index..<index + 4].reduce(0) { $0 << 8 | UInt32($1) } }
-        func bytes(_ number: UInt32) -> Data { withUnsafeBytes(of: number.bigEndian) { Data($0) } }
         func add(_ change: Int, at index: Int) {
-            data.replaceSubrange(index..<index + 4, with: bytes(UInt32(Int(number(at: index)) + change)))
+            data.replaceSubrange(index..<index + 4, with: Data(bigEndian: UInt32(Int(data.number(at: index)) + change)))
         }
         // How many packets have which length: a version, the number of entries, and the entries.
-        let packet = bytes(1024)
+        let packet = Data(bigEndian: 1024)
         var table = data.startIndex
         repeat {
             table = try #require(data.range(of: Data("stts".utf8), in: table..<data.count)).upperBound
-        } while data[table + 12..<table + 16] != packet || number(at: table + 4) != 1
+        } while data[table + 12..<table + 16] != packet || data.number(at: table + 4) != 1
         // The parts of the header that contain it all get longer.
         for part in ["moov", "trak", "mdia", "minf", "stbl", "stts"] {
             let name = try #require(data.range(of: Data(part.utf8), options: .backwards, in: 0..<table))
             if part == "moov" {
-                try #require(name.lowerBound - 4 + Int(number(at: name.lowerBound - 4)) == data.count)
+                try #require(name.lowerBound - 4 + Int(data.number(at: name.lowerBound - 4)) == data.count)
             }
             add(8, at: name.lowerBound - 4)
         }
         add(1, at: table + 4)
         add(-1, at: table + 8)
-        data.insert(contentsOf: bytes(1) + bytes(length), at: table + 16)
+        data.insert(contentsOf: Data(bigEndian: 1) + Data(bigEndian: length), at: table + 16)
         try data.write(to: video)
     }
 
@@ -512,6 +510,15 @@ enum TestVideo {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }
+}
+
+private extension Data {
+    init(bigEndian number: UInt32) {
+        self = Swift.withUnsafeBytes(of: number.bigEndian) { Data($0) }
+    }
+
+    /// The big-endian number at this index, as in the header of a movie.
+    func number(at index: Int) -> UInt32 { self[index..<index + 4].reduce(0) { $0 << 8 | UInt32($1) } }
 }
 
 func isApproximately(_ a: Double, _ b: Double, tolerance: Double = 0.01) -> Bool {

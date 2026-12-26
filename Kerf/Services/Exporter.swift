@@ -449,6 +449,7 @@ enum Exporter {
                              suffix: String = "",
                              fileType: AVFileType,
                              placements: [CutPlacement] = CutPlacement.all,
+                             checkFolder: @escaping (URL) throws -> Void = { _ in },
                              makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
                              progress: @escaping @Sendable (Double) -> Void) async throws -> MergedExport {
         let hasCuts = hasGapsOrOverlaps(ranges)
@@ -474,7 +475,8 @@ enum Exporter {
                 // A composition has no metadata of its own.
                 let saved = try await export(asset: composition, source: source, timeRange: nil,
                                              metadata: asset.load(.metadata), to: folder, name: name, suffix: suffix,
-                                             fileType: fileType, makeWorkFolder: makeWorkFolder,
+                                             fileType: fileType, checkFolder: checkFolder,
+                                             makeWorkFolder: makeWorkFolder,
                                              progress: { progress(start + share * $0) }) { file in
                     let output = AVURLAsset(url: file)
                     try await checkForGaps(in: output, composition: composition, source: asset)
@@ -531,18 +533,15 @@ enum Exporter {
     /// The error for an export of these ranges that failed as something is missing from the file.
     private static func whatIsIncomplete(in asset: AVAsset, source: FollowedItem?, ranges: [CMTimeRange],
                                          fileType: AVFileType) async -> ExportError {
-        func missesOnlyTimecodeOrChapters(includesTimecode: Bool) async -> Bool? {
-            try? await KeyframeScanner.missesOnlyTimecodeOrChapters(
-                asset, source: source?.currentURL, in: ranges, includesTimecode: includesTimecode)
-        }
         let includesTimecode = timecodeLoss(merging: ranges, fileType: fileType) == nil
         guard keepsChapters(in: fileType),
-              await missesOnlyTimecodeOrChapters(includesTimecode: includesTimecode) == true
+              let missing = try? await KeyframeScanner.missingTimecodeOrChapters(
+                asset, source: source?.currentURL, in: ranges, includesTimecode: includesTimecode),
+              !missing.isEmpty
         else { return .incompleteVideo }
         if await fitsMP4(asset) { return .incompleteTimecodeOrChapters }
         // Nothing leaves out chapters then.
-        return await missesOnlyTimecodeOrChapters(includesTimecode: false) == false
-            ? .incompleteTimecode : .incompleteVideo
+        return missing == [.timecode] ? .incompleteTimecode : .incompleteVideo
     }
 
     /// Whether the video can be exported to MP4, which leaves out timecode and chapters.
@@ -708,7 +707,7 @@ enum Exporter {
     /// saved. The asset's own metadata is kept unless `metadata` replaces it. `source` is the file of the
     /// video, if it may not be at the asset's URL anymore, as when its disk was renamed. `finish` can change
     /// the exported file before it's moved to `folder`. It's called again if the disk is renamed meanwhile, as
-    /// it may not have found the file.
+    /// it may not have found the file. `checkFolder` can refuse the place of `folder` before anything is written there.
     ///
     /// When cancelled or failed, this first cleans up, which may take forever if the volume doesn't respond.
     @discardableResult
@@ -720,6 +719,7 @@ enum Exporter {
                        name: String,
                        suffix: String = "",
                        fileType: AVFileType,
+                       checkFolder: @escaping (URL) throws -> Void = { _ in },
                        makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
                        progress: @escaping @Sendable (Double) -> Void,
                        finish: (URL) async throws -> Void = { _ in }) async throws -> URL {
@@ -743,7 +743,9 @@ enum Exporter {
                 guard session.supportedFileTypes.contains(fileType) else {
                     throw ExportError.unsupportedFileType(fileType)
                 }
-                let url = folder.url.appendingPathComponent(name)
+                let place = folder.url
+                try checkFolder(place)
+                let url = place.appendingPathComponent(name)
                 try checkCanCreateFile(at: url)
                 // Write to a private folder on the same volume and move the finished file into place.
                 // A cancelled session can still create its file late, and `url` may have been taken by

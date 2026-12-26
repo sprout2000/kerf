@@ -112,6 +112,16 @@ final class KeyframeScannerTests {
         expect(incomplete.found.keyframes.map(\.seconds), toMatch: left)
     }
 
+    /// Also with ends a little earlier.
+    private func exportUpTo(_ start: CMTime, of video: URL) async throws {
+        for milliseconds in [0, 5, 10, 20, 30, 40] as [Int64] {
+            let end = start - CMTime(value: milliseconds, timescale: 1000)
+            try await Exporter.export(asset: AVURLAsset(url: video), timeRange: CMTimeRange(start: .zero, end: end),
+                                      to: folder.appendingPathComponent("start-\(milliseconds).mov"),
+                                      fileType: .mov) { _ in }
+        }
+    }
+
     private func expectExportToFail(of video: URL, in timeRange: CMTimeRange) async {
         let output = folder.appendingPathComponent("fails.mov")
         await #expect(throws: ExportError.self) {
@@ -560,12 +570,7 @@ final class KeyframeScannerTests {
         try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 / 2 }
         let start = try #require(try await missingRanges(of: video).first).start
         #expect(start.seconds > 0.5)
-        for milliseconds in [0, 5, 10, 20, 30] as [Int64] {
-            let end = start - CMTime(value: milliseconds, timescale: 1000)
-            try await Exporter.export(asset: AVURLAsset(url: video), timeRange: CMTimeRange(start: .zero, end: end),
-                                      to: folder.appendingPathComponent("start-\(milliseconds).mov"),
-                                      fileType: .mov) { _ in }
-        }
+        try await exportUpTo(start, of: video)
     }
 
     /// The last packet of sound can be shorter than the others. What the export reads isn't.
@@ -579,12 +584,7 @@ final class KeyframeScannerTests {
         try TestVideo.shortenLastPacket(of: video, to: 100)
         try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 - 1 }
         let start = try #require(try await missingRanges(of: video).first).start
-        for milliseconds in [0, 20, 40] as [Int64] {
-            let end = start - CMTime(value: milliseconds, timescale: 1000)
-            try await Exporter.export(asset: AVURLAsset(url: video), timeRange: CMTimeRange(start: .zero, end: end),
-                                      to: folder.appendingPathComponent("start-\(milliseconds).mov"),
-                                      fileType: .mov) { _ in }
-        }
+        try await exportUpTo(start, of: video)
     }
 
     /// The frames of a reference movie are in other files. Only the first one was cut off.

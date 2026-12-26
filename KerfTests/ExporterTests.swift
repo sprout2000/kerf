@@ -725,8 +725,9 @@ final class ExporterExportTests {
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
         try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
         for includesTimecode in [true, false] {
-            #expect(try await KeyframeScanner.missesOnlyTimecodeOrChapters(
-                AVURLAsset(url: video), in: [range(0.5, 1)], includesTimecode: includesTimecode) == includesTimecode)
+            #expect(try await KeyframeScanner.missingTimecodeOrChapters(
+                AVURLAsset(url: video), in: [range(0.5, 1)], includesTimecode: includesTimecode)
+                == (includesTimecode ? [.timecode] : []))
         }
     }
 
