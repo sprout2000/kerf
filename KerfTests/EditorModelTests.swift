@@ -3114,22 +3114,26 @@ final class EditorModelTests {
         }
     }
 
-    /// Such as "ü" and "+" on a German keyboard, or the French key for accents, which types nothing.
+    /// Such as "ü" and "+" on a German keyboard, or the French key for accents. That one types nothing,
+    /// but the event may still tell the accent.
     @Test(arguments: ["US", "German", "French", "British-PC", "Kurdish-Kurmanji", "Dvorak"],
           [[], .shift, .capsLock, [.shift, .capsLock]] as [NSEvent.ModifierFlags])
     func keysOfLatinLayoutsMeanWhatTheyType(name: String, modifiers: NSEvent.ModifierFlags) throws {
         let layout = try #require(KeyboardLayout.layout(named: name))
         for keyCode in UInt16(0)..<128 {
-            let event = try #require(keyEvent(in: layout, keyCode: keyCode, modifiers: modifiers))
-            #expect(KeyboardLayout.shortcutCharacters(for: event, latin: layout) == event.charactersIgnoringModifiers)
+            for deadKeysTypeNothing in [true, false] {
+                let event = try #require(keyEvent(in: layout, keyCode: keyCode, modifiers: modifiers,
+                                                  deadKeysTypeNothing: deadKeysTypeNothing))
+                #expect(KeyboardLayout.shortcutCharacters(for: event, latin: layout) == event.charactersIgnoringModifiers)
+            }
         }
     }
 
     /// The event for a key while `layout` is selected.
     private func keyEvent(in layout: TISInputSource, keyCode: UInt16,
-                          modifiers: NSEvent.ModifierFlags = []) -> NSEvent? {
+                          modifiers: NSEvent.ModifierFlags = [], deadKeysTypeNothing: Bool = true) -> NSEvent? {
         keyEvent(KeyboardLayout.characters(in: layout, keyCode: keyCode, modifiers: modifiers,
-                                           deadKeysTypeNothing: true) ?? "",
+                                           deadKeysTypeNothing: deadKeysTypeNothing) ?? "",
                  keyCode: keyCode, modifiers: modifiers)
     }
 
