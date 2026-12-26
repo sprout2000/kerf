@@ -237,11 +237,13 @@ Edits can't be undone and aren't saved, so Kerf asks before they are lost.
 | A disk is renamed | Editing and exporting continue with the new location, even if an export is running |
 | A disk doesn't respond | The app stays usable. Kerf stops waiting for a cancelled export after 5 seconds |
 | The destination folder is missing | A message says so before anything is exported |
+| Another disk has taken the place of the one with the destination folder | The same message, even if it has a folder with the same name |
 
 ### Known limitations
 
 - Renaming the disk during a keyframe scan can make it fail.
 - If a chosen folder is on a separate disk that is disconnected, connected again, and then renamed, the folder has to be chosen again.
+- Kerf can't tell network drives, and other disks without a UUID, from others that take their place.
 
 ## 9. Code structure
 
