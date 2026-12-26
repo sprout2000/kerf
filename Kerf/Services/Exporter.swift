@@ -430,10 +430,11 @@ enum Exporter {
         parts.contains { part in ranges.contains { $0.intersection(part).duration > .zero } }
     }
 
-    /// Throws if an exported composition of `source` shows other frames than it should.
+    /// Throws if an exported composition of `source` shows other frames than it should. Doesn't count those that
+    /// `earlyFrame` finds, except where the speed was changed.
     private static func checkFrames(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
         for track in try await videoTracks(of: output, composition: composition, source: source) {
-            let shown = track.composed.segments.filter { !$0.isEmpty }.map(\.timeMapping)
+            let shown = try await partsAsExported(of: track.composed, in: track.exported)
             try await checkFrames(of: track.exported, in: output, shown: shown, of: track.original, in: source)
         }
     }
@@ -446,9 +447,12 @@ enum Exporter {
         let end = exportedSource.segments.last { !$0.isEmpty }?.timeMapping.target.end ?? .zero
         let expectedEnd = shown.last?.target.end ?? .zero
         guard end.seconds <= expectedEnd.seconds + longestIgnoredGap else { throw WrongFrames() }
+        let changed = try await parts(of: original.load(.segments), where: isSpeedChange)
         let isRight = try await BlockingIO.run { isCancelled in
-            showsSameFrames(exportedSource.frames(), shown: shown, of: originalSource.frames(),
-                            isCancelled: isCancelled)
+            let early = earlyFrames(in: exportedSource.frames(), segments: shown, of: originalSource.frames(),
+                                    isCancelled: isCancelled).filter { !overlap(changed, [$0.instead]) }
+            return showsSameFrames(exportedSource.frames(), shown: shown, of: originalSource.frames(),
+                                   early: early, isCancelled: isCancelled)
         }
         guard isRight else { throw WrongFrames() }
     }
@@ -456,7 +460,7 @@ enum Exporter {
     /// Tells frames apart by the size of their data, which the export doesn't change. Their times alone
     /// wouldn't do: at a constant frame rate, those of a wrong frame can be the same.
     private static func showsSameFrames(_ exported: FrameStepper, shown: [CMTimeMapping], of source: FrameStepper,
-                                        isCancelled: () -> Bool) -> Bool {
+                                        early: [EarlyFrame], isCancelled: () -> Bool) -> Bool {
         // Shorter differences come from rounding.
         let longestIgnored = CMTime(value: 20, timescale: 1000)
         for part in shown {
@@ -466,11 +470,15 @@ enum Exporter {
             while time < part.source.end, !isCancelled() {
                 let next = min(source.time(from: time, by: 1), part.source.end)
                 guard next > time else { break }
+                // An early frame only cuts this one short.
+                let end = early.first {
+                    $0.instead.start == time && $0.time >= time + offset && $0.time < next + offset
+                }.map { $0.time - offset } ?? next
                 // Halfway, as rounding can move the start and the end.
-                let middle = time + CMTimeMultiplyByRatio(next - time, multiplier: 1, divisor: 2)
+                let middle = time + CMTimeMultiplyByRatio(end - time, multiplier: 1, divisor: 2)
                 // The source may have gaps of its own.
-                if let size = source.dataSize(ofFrameAt: middle), size != exported.dataSize(ofFrameAt: middle + offset) {
-                    wrong = wrong + (next - time)
+                if end > time, let size = source.dataSize(ofFrameAt: middle), size != exported.dataSize(ofFrameAt: middle + offset) {
+                    wrong = wrong + (end - time)
                     if wrong > longestIgnored { return false }
                 } else {
                     wrong = .zero
@@ -502,23 +510,41 @@ enum Exporter {
         for track in try await videoTracks(of: output, composition: composition, source: source) {
             let exported = try await FrameStepper.Source(track.exported, duration: output.load(.duration))
             let original = try await FrameStepper.Source(track.original, duration: source.load(.duration))
-            var segments = track.composed.segments.filter { !$0.isEmpty }.map(\.timeMapping)
-            // Rounding may shorten each range a little, which adds up.
-            let starts = exported.segments.filter { !$0.isEmpty }.map(\.timeMapping.target.start)
-            if starts.count == segments.count {
-                for i in segments.indices { segments[i].target.start = starts[i] }
+            let segments = try await partsAsExported(of: track.composed, in: track.exported)
+            let early = try await BlockingIO.run { isCancelled in
+                earlyFrames(in: exported.frames(), segments: segments, of: original.frames(),
+                            isCancelled: isCancelled)
             }
-            let time = try await BlockingIO.run { [segments] isCancelled in
-                earlyFrame(in: exported.frames(), segments: segments, of: original.frames(),
-                           isCancelled: isCancelled)
-            }
-            if let time { return time }
+            if let first = early.first { return first.time }
         }
         return nil
     }
 
-    private static func earlyFrame(in exported: FrameStepper, segments: [CMTimeMapping],
-                                   of source: FrameStepper, isCancelled: () -> Bool) -> CMTime? {
+    /// What a composed track shows, at the times where it is in the exported one.
+    private static func partsAsExported(of composed: AVCompositionTrack,
+                                        in exported: AVAssetTrack) async throws -> [CMTimeMapping] {
+        var parts = composed.segments.filter { !$0.isEmpty }.map(\.timeMapping)
+        // Rounding may shorten each range a little, which adds up.
+        let starts = try await exported.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target.start)
+        if starts.count == parts.count {
+            // A larger difference would be a mistake of the export.
+            for i in parts.indices where abs((starts[i] - parts[i].target.start).seconds) <= Double(i) * 0.002 {
+                parts[i].target.start = starts[i]
+            }
+        }
+        return parts
+    }
+
+    private struct EarlyFrame {
+        /// In the exported track.
+        var time: CMTime
+        /// When the source still shows the frame before, in its own time.
+        var instead: CMTimeRange
+    }
+
+    private static func earlyFrames(in exported: FrameStepper, segments: [CMTimeMapping],
+                                    of source: FrameStepper, isCancelled: () -> Bool) -> [EarlyFrame] {
+        var found: [EarlyFrame] = []
         // Leaves room for rounding, and for frames that are too short to notice.
         let margin = CMTime(value: 20, timescale: 1000)
         // Until when a frame written for an earlier segment may appear. It keeps its distance from the end
@@ -538,15 +564,16 @@ enum Exporter {
                     }
                     // Another frame may have come at any time until then, or even before the segment.
                     if isEarly(at: next - margin) {
-                        return isEarly(at: time + margin) ? time + offset
+                        let start = isEarly(at: time + margin) ? time + offset
                             : exported.time(from: time + offset + margin, by: 1)
+                        found.append(EarlyFrame(time: start, instead: CMTimeRange(start: time, end: next)))
                     }
                 }
                 time = next
             }
             limit = max(limit, source.time(from: segment.source.end, by: 8) + offset)
         }
-        return nil
+        return found
     }
 
     struct MergedExport {
