@@ -86,6 +86,11 @@ struct ExportFailures {
 @MainActor
 final class Playhead: ObservableObject {
     @Published fileprivate(set) var time: Double = 0
+
+    /// Whole seconds during playback, so VoiceOver doesn't talk over the video all the time.
+    func accessibilityTime(isPlaying: Bool) -> Double {
+        isPlaying ? time.rounded(.down) : time
+    }
 }
 
 @MainActor

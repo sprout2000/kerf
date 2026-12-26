@@ -119,8 +119,7 @@ private struct CurrentTimeLabel: View {
             .overlay(alignment: .topLeading) {
                 Text(TimeFormat.string(playhead.time)).fixedSize()
                     .accessibilityLabel("Playhead")
-                    // Whole seconds during playback, as on the timeline.
-                    .accessibilityValue(TimeFormat.spoken(isPlaying ? playhead.time.rounded(.down) : playhead.time))
+                    .accessibilityValue(TimeFormat.spoken(playhead.accessibilityTime(isPlaying: isPlaying)))
             }
     }
 }

@@ -175,7 +175,7 @@ private struct SegmentRow: View {
                     }
                     Text(verbatim: "\(TimeFormat.string(segment.start)) → \(TimeFormat.string(segment.end))")
                         // The checkbox tells whether it's exported.
-                        .accessibilityLabel(CutTimeline.spokenRange(from: segment.start, to: segment.end))
+                        .accessibilityLabel(TimeFormat.spokenRange(from: segment.start, to: segment.end))
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(segment.isEnabled ? .primary : .tertiary)
                 }
