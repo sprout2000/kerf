@@ -568,6 +568,25 @@ final class KeyframeScannerTests {
         }
     }
 
+    /// The last packet of sound can be shorter than the others. What the export reads isn't.
+    @Test(arguments: [7.1, 7.5])
+    func aShortLastPacketDoesNotHideMissingSound(end: Double) async throws {
+        let original = try await TestVideo.makeWithSound(seconds: 8, compressed: true, in: folder)
+        let composition = try await Exporter.makeComposition(asset: AVURLAsset(url: original),
+                                                             ranges: [range(0.31, 3), range(4.17, end)])
+        let video = folder.appendingPathComponent("cut.mov")
+        try await Exporter.export(asset: composition, timeRange: nil, to: video, fileType: .mov) { _ in }
+        try TestVideo.shortenLastPacket(of: video, to: 100)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 - 1 }
+        let start = try #require(try await missingRanges(of: video).first).start
+        for milliseconds in [0, 20, 40] as [Int64] {
+            let end = start - CMTime(value: milliseconds, timescale: 1000)
+            try await Exporter.export(asset: AVURLAsset(url: video), timeRange: CMTimeRange(start: .zero, end: end),
+                                      to: folder.appendingPathComponent("start-\(milliseconds).mov"),
+                                      fileType: .mov) { _ in }
+        }
+    }
+
     /// The frames of a reference movie are in other files. Only the first one was cut off.
     @Test func framesMissingInOneOfSeveralFilesAreNoticed() async throws {
         let movie = AVMutableMovie()

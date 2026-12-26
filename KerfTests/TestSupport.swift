@@ -350,6 +350,35 @@ enum TestVideo {
         try data.write(to: video)
     }
 
+    /// Makes the last packet of compressed sound last for only this many samples, as some tools do. The header
+    /// must be at the end of the file, as it gets longer.
+    static func shortenLastPacket(of video: URL, to length: UInt32) throws {
+        var data = try Data(contentsOf: video)
+        func number(at index: Int) -> UInt32 { data[index..<index + 4].reduce(0) { $0 << 8 | UInt32($1) } }
+        func bytes(_ number: UInt32) -> Data { withUnsafeBytes(of: number.bigEndian) { Data($0) } }
+        func add(_ change: Int, at index: Int) {
+            data.replaceSubrange(index..<index + 4, with: bytes(UInt32(Int(number(at: index)) + change)))
+        }
+        // How many packets have which length: a version, the number of entries, and the entries.
+        let packet = bytes(1024)
+        var table = data.startIndex
+        repeat {
+            table = try #require(data.range(of: Data("stts".utf8), in: table..<data.count)).upperBound
+        } while data[table + 12..<table + 16] != packet || number(at: table + 4) != 1
+        // The parts of the header that contain it all get longer.
+        for part in ["moov", "trak", "mdia", "minf", "stbl", "stts"] {
+            let name = try #require(data.range(of: Data(part.utf8), options: .backwards, in: 0..<table))
+            if part == "moov" {
+                try #require(name.lowerBound - 4 + Int(number(at: name.lowerBound - 4)) == data.count)
+            }
+            add(8, at: name.lowerBound - 4)
+        }
+        add(1, at: table + 4)
+        add(-1, at: table + 8)
+        data.insert(contentsOf: bytes(1) + bytes(length), at: table + 16)
+        try data.write(to: video)
+    }
+
     /// Makes the file claim that the video lasts this many seconds. Not more than 2^53: AVFoundation
     /// writes a wrong duration then.
     static func claimDuration(_ seconds: Int64, of video: URL) async throws {
