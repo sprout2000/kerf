@@ -350,9 +350,9 @@ enum TestVideo {
         try data.write(to: video)
     }
 
-    /// Makes the last packet of compressed sound last for only this many samples, as some tools do. The header
-    /// must be at the end of the file, as it gets longer.
-    static func shortenLastPacket(of video: URL, to length: UInt32) throws {
+    /// Makes the first or last packet of compressed sound last for this many samples. The header must be at the
+    /// end of the file, as it gets longer.
+    static func changePacket(isFirst: Bool, of video: URL, to length: UInt32) throws {
         var data = try Data(contentsOf: video)
         func add(_ change: Int, at index: Int) {
             data.replaceSubrange(index..<index + 4, with: Data(bigEndian: UInt32(Int(data.number(at: index)) + change)))
@@ -373,7 +373,7 @@ enum TestVideo {
         }
         add(1, at: table + 4)
         add(-1, at: table + 8)
-        data.insert(contentsOf: Data(bigEndian: 1) + Data(bigEndian: length), at: table + 16)
+        data.insert(contentsOf: Data(bigEndian: 1) + Data(bigEndian: length), at: table + (isFirst ? 8 : 16))
         try data.write(to: video)
     }
 
