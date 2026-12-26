@@ -2750,6 +2750,29 @@ final class EditorModelTests {
         return video
     }
 
+    /// The steps of a gradual change are too short to add much each. The system gets them wrong even if the
+    /// sound isn't compressed.
+    @Test(arguments: [true, false])
+    func soundSlowedInShortStepsIsMentioned(isCompressed: Bool) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = try await TestVideo.makeWithSound(seconds: 4, compressed: isCompressed, in: folder)
+        let movie = AVMutableMovie(url: video)
+        let track = try #require(try await movie.loadTracks(withMediaType: .audio).first)
+        // From the last to the first, which leaves the times of the others alone. Equal ones would be joined.
+        for i in (0..<20).reversed() {
+            let step = CMTimeRange(start: CMTime(value: 1200 + Int64(i) * 10, timescale: 600),
+                                   duration: CMTime(value: 10, timescale: 600))
+            track.scaleTimeRange(step, toDuration: CMTime(value: 14 + Int64(i % 3), timescale: 600))
+        }
+        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
+        try #require(await model.load(video))
+        startExport(of: model, to: folder, mode: .separate)
+        try await wait(for: "the export") { !model.isExporting }
+        #expect(model.exportResult != nil)
+        #expect(model.exportSoundNote != nil)
+    }
+
     /// The system lets compressed sound play too early where it was slowed down.
     @Test(arguments: [(true, 2.0, true), (true, 0.5, false), (false, 2.0, false), (true, 1.0, false)])
     func slowedSoundIsMentioned(isCompressed: Bool, factor: Double, isMentioned: Bool) async throws {

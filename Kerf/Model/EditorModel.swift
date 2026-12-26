@@ -1263,7 +1263,7 @@ final class EditorModel: ObservableObject {
             }
             var outputs: [URL] = []
             var savedRanges: [CMTimeRange] = []
-            var slowedSound: [CMTimeRange] = []
+            var earlySound: [CMTimeRange] = []
             var earlyFrame: CMTime?
             var failures = ExportFailures()
             var isCancelled = false
@@ -1282,8 +1282,8 @@ final class EditorModel: ObservableObject {
                 try await BlockingIO.run { _ in try folder.whereItIs(checkDisk) }
                 usedFolder = folder
                 // Not after the export: the video's disk may no longer respond by then.
-                slowedSound = try await BlockingIO.run(givingUpAfter: .zero) {
-                    await Exporter.slowedCompressedSound(in: asset)
+                earlySound = try await BlockingIO.run(givingUpAfter: .zero) {
+                    await Exporter.soundThatMayPlayEarly(in: asset)
                 }
                 switch options.mode {
                 case .separate:
@@ -1342,7 +1342,7 @@ final class EditorModel: ObservableObject {
                     renamedVolumes.removeFirst(last + 1)
                 }
             }
-            if Exporter.overlap(slowedSound, savedRanges) {
+            if Exporter.overlap(earlySound, savedRanges) {
                 exportSoundNote = String(localized: "Where this video was slowed down, the sound may play slightly too early.")
             }
             if !failures.isEmpty {

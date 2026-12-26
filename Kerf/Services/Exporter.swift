@@ -389,32 +389,39 @@ enum Exporter {
     private static func hasChangedSpeed(_ asset: AVAsset, in ranges: [CMTimeRange]? = nil) async -> Bool {
         for track in (try? await asset.loadTracks(withMediaType: .video)) ?? [] {
             guard let segments = try? await track.load(.segments) else { continue }
-            let changed = parts(of: segments) { abs($0) > longestRoundingError }
+            let changed = parts(of: segments) { added, _ in abs(added) > longestRoundingError }
             if ranges.map({ overlap(changed, $0) }) ?? !changed.isEmpty { return true }
         }
         return false
     }
 
-    /// Where compressed sound was slowed down. The system lets it play too early there in an export, by up to
-    /// about 0.2 s, but not if it's uncompressed.
-    static func slowedCompressedSound(in asset: AVAsset) async -> [CMTimeRange] {
-        var slowed: [CMTimeRange] = []
+    /// Where sound was slowed down in a way that lets it play too early in an export, by up to about 0.3 s. The
+    /// system gets that wrong for compressed sound, and for any sound that slows down in many short steps.
+    static func soundThatMayPlayEarly(in asset: AVAsset) async -> [CMTimeRange] {
+        var early: [CMTimeRange] = []
         for track in (try? await asset.loadTracks(withMediaType: .audio)) ?? [] {
             guard let (segments, formats, isEnabled) = try? await track.load(.segments, .formatDescriptions, .isEnabled),
-                  isEnabled, formats.contains(where: { $0.mediaSubType != .linearPCM }) else { continue }
-            slowed += parts(of: segments) { $0 > longestRoundingError }
+                  isEnabled else { continue }
+            let isCompressed = formats.contains { $0.mediaSubType != .linearPCM }
+            early += parts(of: segments) { added, recorded in
+                // A short step adds little, so it's told from a rounding error by its speed.
+                let isSlowed = added > longestRoundingError || (added > 0.002 && added > recorded * 0.1)
+                return isSlowed && (isCompressed || recorded + added < 0.1)
+            }
         }
-        return slowed
+        return early
     }
 
     /// In seconds. The two lengths of a segment can be rounded to different time scales.
     private static let longestRoundingError = 0.01
 
-    /// Where the segments are shown whose speed was changed as asked for, by the seconds that this added.
+    /// Where the segments are shown whose speed was changed as asked for, by the seconds that this added to
+    /// those recorded.
     private static func parts(of segments: [AVAssetTrackSegment],
-                              where isChanged: (_ secondsAdded: Double) -> Bool) -> [CMTimeRange] {
+                              where isChanged: (_ added: Double, _ recorded: Double) -> Bool) -> [CMTimeRange] {
         segments.filter {
-            !$0.isEmpty && isChanged(($0.timeMapping.target.duration - $0.timeMapping.source.duration).seconds)
+            let (recorded, shown) = ($0.timeMapping.source.duration, $0.timeMapping.target.duration)
+            return !$0.isEmpty && isChanged((shown - recorded).seconds, recorded.seconds)
         }.map(\.timeMapping.target)
     }
 
