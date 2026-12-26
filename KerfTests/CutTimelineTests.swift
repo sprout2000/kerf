@@ -86,6 +86,27 @@ struct CutTimelineTests {
         #expect(size.width <= available, "\(size.width) of \(available)")
     }
 
+    @MainActor @Test func voiceOverReadsTheTimesOfTheControlBarInWords() async throws {
+        let source = try await TestVideo.make(seconds: 3)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let model = EditorModel()
+        await model.load(source)
+        model.seek(to: 1.25)
+
+        let (window, view) = makeWindow(showing: ControlBar().environmentObject(model), width: 960, height: 60)
+        defer { window.close() }
+        view.layoutSubtreeIfNeeded()
+
+        let spoken = accessibilityTexts(in: view)
+        #expect(spoken.contains(TimeFormat.spoken(1.25)), "\(spoken)")
+        #expect(spoken.contains(TimeFormat.spoken(model.duration)), "\(spoken)")
+        #expect(!spoken.contains { $0.contains("00:") }, "\(spoken)")
+
+        // Doesn't talk over the video all the time.
+        #expect(model.playhead.accessibilityTime(isPlaying: false) == 1.25)
+        #expect(model.playhead.accessibilityTime(isPlaying: true) == 1)
+    }
+
     @Test func onlyTouchingSegmentsOfTheSameColorHaveASeam() {
         func seams(_ spans: (color: Color, startX: CGFloat, endX: CGFloat)...) -> [CGFloat] {
             CutTimeline.seams(between: spans)
@@ -388,7 +409,7 @@ struct CutTimelineTests {
         defer { window.close() }
         view.layoutSubtreeIfNeeded()
 
-        let elements = descendants(of: view)
+        let elements = accessibilityDescendants(of: view)
         func withRole(_ role: NSAccessibility.Role) -> [NSObject] {
             elements.filter { $0.value(forKey: "accessibilityRole") as? String == role.rawValue }
         }
@@ -411,11 +432,5 @@ struct CutTimelineTests {
         _ = segments[1].perform(#selector(NSAccessibilityProtocol.accessibilityPerformPress))
         #expect(model.selectedSegmentID == model.segments[1].id)
         #expect(model.currentTime == model.segments[1].start)
-    }
-
-    /// SwiftUI's elements don't declare the accessibility protocols, only their methods.
-    @MainActor private func descendants(of element: NSObject) -> [NSObject] {
-        (element.value(forKey: "accessibilityChildren") as? [NSObject] ?? [])
-            .flatMap { [$0] + descendants(of: $0) }
     }
 }

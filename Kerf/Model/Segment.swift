@@ -39,6 +39,10 @@ enum TimeFormat {
             .locale(locale))
     }
 
+    static func spokenRange(from start: Double, to end: Double) -> Text {
+        Text("\(spoken(start)) to \(spoken(end))", comment: "VoiceOver value of a segment: its start and end time, such as “5 seconds to 1 minute, 2 seconds”.")
+    }
+
     /// `spoken` rounds anything less to 0 seconds.
     static let shortestSpoken = 0.0005
 

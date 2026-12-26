@@ -16,9 +16,11 @@ struct ControlBar: View {
         HStack(spacing: 16) {
             // Time
             VStack(alignment: .leading, spacing: 2) {
-                CurrentTimeLabel(playhead: model.playhead)
+                CurrentTimeLabel(playhead: model.playhead, isPlaying: model.isPlaying)
                     .font(.system(.title3, design: .monospaced).weight(.medium))
                 Text("/ " + TimeFormat.string(model.duration))
+                    .accessibilityLabel(Text("Duration", comment: "VoiceOver label of the length of the video."))
+                    .accessibilityValue(TimeFormat.spoken(model.duration))
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
@@ -109,12 +111,15 @@ struct ControlBar: View {
 /// again, which takes most of the CPU time during playback.
 private struct CurrentTimeLabel: View {
     @ObservedObject var playhead: Playhead
+    let isPlaying: Bool
 
     var body: some View {
         Text(TimeFormat.string(0))
             .hidden()
             .overlay(alignment: .topLeading) {
                 Text(TimeFormat.string(playhead.time)).fixedSize()
+                    .accessibilityLabel("Playhead")
+                    .accessibilityValue(TimeFormat.spoken(playhead.accessibilityTime(isPlaying: isPlaying)))
             }
     }
 }

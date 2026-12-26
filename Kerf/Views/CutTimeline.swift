@@ -172,8 +172,7 @@ struct CutTimeline: View {
 
     /// Stands in for the drawing, which VoiceOver can't see into. Never shown.
     private func accessibilityElements(in size: CGSize) -> some View {
-        // Whole seconds during playback, so VoiceOver doesn't talk over the video all the time.
-        let time = model.isPlaying ? playhead.time.rounded(.down) : playhead.time
+        let time = playhead.accessibilityTime(isPlaying: model.isPlaying)
         return ZStack(alignment: .topLeading) {
             if model.duration > 0 {
                 // On the ruler, so it doesn't overlap the segments.
@@ -226,15 +225,11 @@ struct CutTimeline: View {
             // Below the segments, so it doesn't overlap them.
             .offset(x: startX, y: size.height - 4)
             .accessibilityElement()
-            .accessibilityValue(Self.spokenRange(from: range.lowerBound, to: range.upperBound))
-    }
-
-    private static func spokenRange(from start: Double, to end: Double) -> Text {
-        Text("\(TimeFormat.spoken(start)) to \(TimeFormat.spoken(end))", comment: "VoiceOver value of a segment: its start and end time, such as “5 seconds to 1 minute, 2 seconds”.")
+            .accessibilityValue(TimeFormat.spokenRange(from: range.lowerBound, to: range.upperBound))
     }
 
     private static func spokenRange(of segment: Segment) -> Text {
-        guard !segment.isEnabled else { return spokenRange(from: segment.start, to: segment.end) }
+        guard !segment.isEnabled else { return TimeFormat.spokenRange(from: segment.start, to: segment.end) }
         let start = TimeFormat.spoken(segment.start)
         let end = TimeFormat.spoken(segment.end)
         return Text("\(start) to \(end), excluded from export", comment: "VoiceOver value of a segment that won't be exported: its start and end time.")
