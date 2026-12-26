@@ -248,6 +248,8 @@ final class EditorModel: ObservableObject {
 
     init() {
         player.actionAtItemEnd = .pause
+        // Not the default on macOS.
+        player.preventsDisplaySleepDuringVideoPlayback = true
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
                 guard let self, self.pendingSeek == nil else { return }
