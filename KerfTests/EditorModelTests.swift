@@ -2759,12 +2759,7 @@ final class EditorModelTests {
         let video = try await TestVideo.makeWithSound(seconds: 4, compressed: isCompressed, in: folder)
         let movie = AVMutableMovie(url: video)
         let track = try #require(try await movie.loadTracks(withMediaType: .audio).first)
-        // From the last to the first, which leaves the times of the others alone. Equal ones would be joined.
-        for i in (0..<20).reversed() {
-            let step = CMTimeRange(start: CMTime(value: 1200 + Int64(i) * 10, timescale: 600),
-                                   duration: CMTime(value: 10, timescale: 600))
-            track.scaleTimeRange(step, toDuration: CMTime(value: 14 + Int64(i % 3), timescale: 600))
-        }
+        TestVideo.slowDownInShortSteps(track, from: 2, count: 20)
         try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
         try #require(await model.load(video))
         startExport(of: model, to: folder, mode: .separate)

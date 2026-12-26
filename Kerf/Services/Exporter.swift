@@ -389,7 +389,7 @@ enum Exporter {
     private static func hasChangedSpeed(_ asset: AVAsset, in ranges: [CMTimeRange]? = nil) async -> Bool {
         for track in (try? await asset.loadTracks(withMediaType: .video)) ?? [] {
             guard let segments = try? await track.load(.segments) else { continue }
-            let changed = parts(of: segments) { added, _ in abs(added) > longestRoundingError }
+            let changed = parts(of: segments, where: isSpeedChange)
             if ranges.map({ overlap(changed, $0) }) ?? !changed.isEmpty { return true }
         }
         return false
@@ -404,16 +404,17 @@ enum Exporter {
                   isEnabled else { continue }
             let isCompressed = formats.contains { $0.mediaSubType != .linearPCM }
             early += parts(of: segments) { added, recorded in
-                // A short step adds little, so it's told from a rounding error by its speed.
-                let isSlowed = added > longestRoundingError || (added > 0.002 && added > recorded * 0.1)
-                return isSlowed && (isCompressed || recorded + added < 0.1)
+                added > 0 && isSpeedChange(added, recorded) && (isCompressed || recorded + added < 0.1)
             }
         }
         return early
     }
 
-    /// In seconds. The two lengths of a segment can be rounded to different time scales.
-    private static let longestRoundingError = 0.01
+    /// The two lengths of a segment can be rounded to different time scales. A short step of a gradual change
+    /// adds little too, so it's told from a rounding error by its speed.
+    private static func isSpeedChange(_ added: Double, _ recorded: Double) -> Bool {
+        abs(added) > min(0.01, max(0.0002, recorded * 0.05))
+    }
 
     /// Where the segments are shown whose speed was changed as asked for, by the seconds that this added to
     /// those recorded.
@@ -489,8 +490,9 @@ enum Exporter {
         default: false
         }
         guard isUnclear, !Task.isCancelled else { return error }
-        if await hasChangedSpeed(asset, in: ranges) { return ExportError.changedSpeed }
-        return error is WrongFrames ? ExportError.failed : error
+        // Frames are only compared if the speed changes somewhere. In these ranges, it may change too little to tell.
+        if error is WrongFrames { return ExportError.changedSpeed }
+        return await hasChangedSpeed(asset, in: ranges) ? ExportError.changedSpeed : error
     }
 
     /// Where the video in an exported composition of `source` first shows a later frame while the source
@@ -879,7 +881,7 @@ enum Exporter {
                 return (session, workFolder, FollowedItem(workFolder))
             }
             // Leaves room for another attempt, so that the progress never goes back.
-            let mayTryAgain = if let timeRange { await hasChangedSpeed(asset, in: [timeRange]) } else { false }
+            let mayTryAgain = timeRange == nil ? false : await hasChangedSpeed(asset)
             // It can be in the export folder, which may have been moved.
             @Sendable func removeWorkFolder() { WorkFolders().remove(workFolder, at: work.movedURL) }
             do {
