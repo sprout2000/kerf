@@ -242,6 +242,7 @@ enum KeyframeScanner {
             }
             var files = FileSizes(of: file)
             var missing: [CMTimeRange] = []
+            let usualDuration = track.makeSampleCursorAtFirstSampleInDecodeOrder()?.currentSampleDuration
             repeat {
                 if isCancelled() { throw CancellationError() }
                 // Uncompressed sound has tens of thousands of samples per second, and there can be hours of
@@ -272,9 +273,11 @@ enum KeyframeScanner {
                     var start = sample.presentationTimeStamp
                     if track.mediaType == .audio {
                         // Compressed sound also needs the packet before it. If an edit list shifts the sound,
-                        // exports read a little more than two packets after their end, too.
-                        end = end + duration
-                        start = start - CMTimeMultiply(duration, multiplier: 3)
+                        // exports read a little more than two packets after their end, too. The last packet can be
+                        // shorter than the others.
+                        let packet = max(duration, usualDuration ?? duration)
+                        end = end + packet
+                        start = start - CMTimeMultiply(packet, multiplier: 3)
                     }
                     add(CMTimeRange(start: start, end: end), to: &missing)
                 }
