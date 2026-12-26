@@ -725,8 +725,9 @@ final class ExporterExportTests {
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
         try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { _ in 0 }
         for includesTimecode in [true, false] {
-            #expect(try await KeyframeScanner.missesOnlyTimecodeOrChapters(
-                AVURLAsset(url: video), in: [range(0.5, 1)], includesTimecode: includesTimecode) == includesTimecode)
+            #expect(try await KeyframeScanner.missingTimecodeOrChapters(
+                AVURLAsset(url: video), in: [range(0.5, 1)], includesTimecode: includesTimecode)
+                == (includesTimecode ? [.timecode] : []))
         }
     }
 
@@ -739,6 +740,18 @@ final class ExporterExportTests {
         do {
             try await export(AVURLAsset(url: video), range(0.5, 0.8), merged: false, to: "prores.mov")
             Issue.record("Exported without the timecode")
+        } catch ExportError.incompleteTimecode {}
+    }
+
+    /// Unlike timecode, merges with gaps keep them.
+    @Test func missingChaptersDoNotSuggestAMergeForProRes() async throws {
+        let original = try await TestVideo.make(seconds: 1, withTimecode: true, withChapters: true, codec: .proRes422)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        for track in [1, 2] { try TestVideo.moveFramesPastTheEnd(of: video, track: track) { _ in 0 } }
+        do {
+            try await export(AVURLAsset(url: video), range(0.5, 0.8), merged: false, to: "prores.mov")
+            Issue.record("Exported without the chapters")
         } catch ExportError.incompleteVideo {}
     }
 

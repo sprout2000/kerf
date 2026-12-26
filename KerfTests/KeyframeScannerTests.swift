@@ -112,6 +112,16 @@ final class KeyframeScannerTests {
         expect(incomplete.found.keyframes.map(\.seconds), toMatch: left)
     }
 
+    /// Also with ends a little earlier.
+    private func exportUpTo(_ start: CMTime, of video: URL) async throws {
+        for milliseconds in [0, 5, 10, 20, 30, 40] as [Int64] {
+            let end = start - CMTime(value: milliseconds, timescale: 1000)
+            try await Exporter.export(asset: AVURLAsset(url: video), timeRange: CMTimeRange(start: .zero, end: end),
+                                      to: folder.appendingPathComponent("start-\(milliseconds).mov"),
+                                      fileType: .mov) { _ in }
+        }
+    }
+
     private func expectExportToFail(of video: URL, in timeRange: CMTimeRange) async {
         let output = folder.appendingPathComponent("fails.mov")
         await #expect(throws: ExportError.self) {
@@ -560,12 +570,37 @@ final class KeyframeScannerTests {
         try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 / 2 }
         let start = try #require(try await missingRanges(of: video).first).start
         #expect(start.seconds > 0.5)
-        for milliseconds in [0, 5, 10, 20, 30] as [Int64] {
-            let end = start - CMTime(value: milliseconds, timescale: 1000)
-            try await Exporter.export(asset: AVURLAsset(url: video), timeRange: CMTimeRange(start: .zero, end: end),
-                                      to: folder.appendingPathComponent("start-\(milliseconds).mov"),
-                                      fileType: .mov) { _ in }
+        try await exportUpTo(start, of: video)
+    }
+
+    /// The first packet lasts longer if there is a gap in the sound after it.
+    @Test func aLongFirstPacketDoesNotMakeMoreSoundMissing() async throws {
+        let original = try await TestVideo.makeWithSound(seconds: 8, compressed: true, in: folder)
+        let video = folder.appendingPathComponent("long.mov")
+        var starts: [Double] = []
+        for length in [1024, 10_240] as [UInt32] {
+            try? FileManager.default.removeItem(at: video)
+            try await Exporter.export(asset: AVURLAsset(url: original), timeRange: nil, to: video, fileType: .mov) { _ in }
+            try TestVideo.changePacket(isFirst: true, of: video, to: length)
+            try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 / 2 }
+            starts.append(try #require(try await missingRanges(of: video).first).start.seconds)
         }
+        // All later packets come later by as much.
+        #expect(isApproximately(starts[1] - starts[0], 9216.0 / 44_100, tolerance: 0.001), "\(starts)")
+    }
+
+    /// The last packet of sound can be shorter than the others. What the export reads isn't.
+    @Test(arguments: [7.1, 7.5])
+    func aShortLastPacketDoesNotHideMissingSound(end: Double) async throws {
+        let original = try await TestVideo.makeWithSound(seconds: 8, compressed: true, in: folder)
+        let composition = try await Exporter.makeComposition(asset: AVURLAsset(url: original),
+                                                             ranges: [range(0.31, 3), range(4.17, end)])
+        let video = folder.appendingPathComponent("cut.mov")
+        try await Exporter.export(asset: composition, timeRange: nil, to: video, fileType: .mov) { _ in }
+        try TestVideo.changePacket(isFirst: false, of: video, to: 100)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 - 1 }
+        let start = try #require(try await missingRanges(of: video).first).start
+        try await exportUpTo(start, of: video)
     }
 
     /// The frames of a reference movie are in other files. Only the first one was cut off.

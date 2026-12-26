@@ -57,11 +57,11 @@ enum KeyframeScanner {
         }
     }
 
-    /// Whether the file ends before timecode or chapters in these ranges, but has all their frames,
-    /// sound and other data. Missing timecode doesn't count unless the export `includesTimecode`.
+    /// Which of timecode and chapters, as `.timecode` and `.text`, the file ends before in these ranges. Nil if
+    /// frames, sound or other data are missing, too. Timecode doesn't count unless the export `includesTimecode`.
     /// `source` is where the file is now, if that may have changed since the asset was loaded.
-    static func missesOnlyTimecodeOrChapters(_ asset: AVAsset, source: URL? = nil, in ranges: [CMTimeRange],
-                                             includesTimecode: Bool) async throws -> Bool {
+    static func missingTimecodeOrChapters(_ asset: AVAsset, source: URL? = nil, in ranges: [CMTimeRange],
+                                          includesTimecode: Bool) async throws -> Set<AVMediaType>? {
         let file = SourceFile(of: asset, at: source)
         func isIncomplete(_ track: AVAssetTrack) async throws -> Bool {
             try await missingParts(of: track, file: file).contains { part in
@@ -70,16 +70,16 @@ enum KeyframeScanner {
         }
         let timecodeAndChapters = try await timecodeAndChapters(of: asset)
         // These first: they have few samples, while going through all frames can take a while.
-        var missesAny = false
-        for track in timecodeAndChapters where !missesAny && (includesTimecode || track.mediaType != .timecode) {
-            missesAny = try await isIncomplete(track)
+        var missing: Set<AVMediaType> = []
+        for track in timecodeAndChapters where includesTimecode || track.mediaType != .timecode {
+            if try await isIncomplete(track) { missing.insert(track.mediaType) }
         }
-        guard missesAny else { return false }
+        guard !missing.isEmpty else { return [] }
         let ids = timecodeAndChapters.map(\.trackID)
         for track in try await asset.load(.tracks) where !ids.contains(track.trackID) {
-            if try await isIncomplete(track) { return false }
+            if try await isIncomplete(track) { return nil }
         }
-        return true
+        return missing
     }
 
     /// What the file ends before in each of the other tracks that miss something, as far as they can be read.
@@ -273,8 +273,9 @@ enum KeyframeScanner {
                     if track.mediaType == .audio {
                         // Compressed sound also needs the packet before it. If an edit list shifts the sound,
                         // exports read a little more than two packets after their end, too.
-                        end = end + duration
-                        start = start - CMTimeMultiply(duration, multiplier: 3)
+                        let packet = packetDuration(of: sample) ?? duration
+                        end = end + packet
+                        start = start - CMTimeMultiply(packet, multiplier: 3)
                     }
                     add(CMTimeRange(start: start, end: end), to: &missing)
                 }
@@ -282,6 +283,14 @@ enum KeyframeScanner {
             } while sample.stepInDecodeOrder(byCount: -1) == -1
             return shown(missing, edits: edits)
         }
+    }
+
+    /// How long packets of this sound usually are. A single one can be shorter, as at the end, or last longer if
+    /// there's a gap after it. Nil if the format doesn't say.
+    private static func packetDuration(of sample: AVSampleCursor) -> CMTime? {
+        guard let format = sample.copyCurrentSampleFormatDescription().audioStreamBasicDescription,
+              format.mFramesPerPacket > 0, format.mSampleRate >= 1 else { return nil }
+        return CMTime(value: CMTimeValue(format.mFramesPerPacket), timescale: CMTimeScale(format.mSampleRate))
     }
 
     /// The asset's own file. It may not stay at its URL: the asset doesn't notice if the disk is renamed, or

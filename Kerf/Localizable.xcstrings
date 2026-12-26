@@ -5667,6 +5667,46 @@
         }
       }
     },
+    "The timecode of this video is missing from its file, so it can't be exported as it is. If you merge several segments with gaps between them into one file, it's exported without the timecode." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Der Timecode dieses Videos fehlt in der Datei, daher kann es so nicht exportiert werden. Wenn du mehrere Segmente mit Lücken dazwischen zu einer Datei zusammenfügst, wird es ohne den Timecode exportiert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Falta el código de tiempo de este vídeo en su archivo, por lo que no se puede exportar tal cual. Si unes en un solo archivo varios segmentos con huecos entre ellos, se exporta sin el código de tiempo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Le timecode de cette vidéo est absent de son fichier. Elle ne peut donc pas être exportée telle quelle. Si vous fusionnez en un seul fichier plusieurs segments séparés par des intervalles, elle est exportée sans le timecode."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この動画は、タイムコードのデータがファイルから欠けているため、このままでは書き出せません。間を空けた複数のセグメントを1つに結合すると、タイムコードなしで書き出せます。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O timecode deste vídeo está ausente do arquivo, por isso ele não pode ser exportado como está. Se você unir em um só arquivo vários segmentos com intervalos entre eles, ele será exportado sem o timecode."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此视频文件中缺少时间码的数据，因此无法直接导出。如果将多个彼此有间隔的片段合并为一个文件，则可以在不含时间码的情况下导出。"
+          }
+        }
+      }
+    },
     "There are no enabled segments to export." : {
       "localizations" : {
         "de" : {

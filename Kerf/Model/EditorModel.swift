@@ -1227,6 +1227,12 @@ final class EditorModel: ObservableObject {
         }
 
         let disk = options.folder == exportFolder ? exportDisk : nil
+        /// Another disk may have a folder with the same name, and take the place even during the export.
+        let checkDisk = { [findDisk] (place: URL) in
+            guard disk == nil || findDisk(place) == disk else {
+                throw ExportError.folderNotFound(options.folder.shownName)
+            }
+        }
         loadGeneration += 1
         loadingURL = nil
         isExporting = true
@@ -1245,14 +1251,9 @@ final class EditorModel: ObservableObject {
             var usedFolder: FollowedItem?
             do {
                 // Their disks may be renamed during the export.
-                let (video, folder) = try await BlockingIO.run { [findDisk] _ in
+                let (video, folder) = try await BlockingIO.run { _ in
                     let folder = FollowedItem(options.folder)
-                    // Another disk may have a folder with the same name.
-                    try folder.whereItIs { place in
-                        guard disk == nil || findDisk(place) == disk else {
-                            throw ExportError.folderNotFound(options.folder.shownName)
-                        }
-                    }
+                    try folder.whereItIs(checkDisk)
                     return (FollowedItem(url), folder)
                 }
                 usedFolder = folder
@@ -1268,7 +1269,7 @@ final class EditorModel: ObservableObject {
                             let saved = try await BlockingIO.run(givingUpAfter: cancelLimit) { [makeWorkFolder] in
                                 try await Exporter.export(asset: asset, source: video, timeRange: range, to: folder,
                                                           name: name, suffix: stamp, fileType: fileType,
-                                                          makeWorkFolder: makeWorkFolder) { p in
+                                                          checkFolder: checkDisk, makeWorkFolder: makeWorkFolder) { p in
                                     Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
                                 }
                             }
@@ -1286,7 +1287,7 @@ final class EditorModel: ObservableObject {
                         try await Exporter.exportMerged(asset: asset, copy: assetCopy, source: video, ranges: ranges,
                                                         to: folder, name: name, suffix: suffix, fileType: fileType,
                                                         placements: cutPlacements,
-                                                        makeWorkFolder: makeWorkFolder) { p in
+                                                        checkFolder: checkDisk, makeWorkFolder: makeWorkFolder) { p in
                             Task { @MainActor in self.exportProgress = p }
                         }
                     }
