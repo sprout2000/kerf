@@ -389,32 +389,37 @@ enum Exporter {
     private static func hasChangedSpeed(_ asset: AVAsset, in ranges: [CMTimeRange]? = nil) async -> Bool {
         for track in (try? await asset.loadTracks(withMediaType: .video)) ?? [] {
             guard let segments = try? await track.load(.segments) else { continue }
-            // The two lengths can be rounded to different time scales.
-            let changed = segments.filter {
-                !$0.isEmpty && abs(($0.timeMapping.source.duration - $0.timeMapping.target.duration).seconds) > 0.01
-            }.map(\.timeMapping.target)
-            if changed.contains(where: { part in
-                ranges?.contains { $0.intersection(part).duration > .zero } ?? true
-            }) { return true }
+            let changed = parts(of: segments) { abs($0) > longestRoundingError }
+            if ranges.map({ overlap(changed, $0) }) ?? !changed.isEmpty { return true }
         }
         return false
     }
 
-    /// Whether compressed sound may play too early in an export of these ranges, by up to about 0.2 s. The system
-    /// gets that wrong where the sound was slowed down, but not if it's uncompressed.
-    static func mayHaveEarlySound(_ asset: AVAsset, in ranges: [CMTimeRange]) async -> Bool {
+    /// Where compressed sound was slowed down. The system lets it play too early there in an export, by up to
+    /// about 0.2 s, but not if it's uncompressed.
+    static func slowedCompressedSound(in asset: AVAsset) async -> [CMTimeRange] {
+        var slowed: [CMTimeRange] = []
         for track in (try? await asset.loadTracks(withMediaType: .audio)) ?? [] {
             guard let (segments, formats, isEnabled) = try? await track.load(.segments, .formatDescriptions, .isEnabled),
                   isEnabled, formats.contains(where: { $0.mediaSubType != .linearPCM }) else { continue }
-            // The two lengths can be rounded to different time scales.
-            let slowed = segments.filter {
-                !$0.isEmpty && ($0.timeMapping.target.duration - $0.timeMapping.source.duration).seconds > 0.01
-            }.map(\.timeMapping.target)
-            if slowed.contains(where: { part in
-                ranges.contains { $0.intersection(part).duration > .zero }
-            }) { return true }
+            slowed += parts(of: segments) { $0 > longestRoundingError }
         }
-        return false
+        return slowed
+    }
+
+    /// In seconds. The two lengths of a segment can be rounded to different time scales.
+    private static let longestRoundingError = 0.01
+
+    /// Where the segments are shown whose speed was changed as asked for, by the seconds that this added.
+    private static func parts(of segments: [AVAssetTrackSegment],
+                              where isChanged: (_ secondsAdded: Double) -> Bool) -> [CMTimeRange] {
+        segments.filter {
+            !$0.isEmpty && isChanged(($0.timeMapping.target.duration - $0.timeMapping.source.duration).seconds)
+        }.map(\.timeMapping.target)
+    }
+
+    static func overlap(_ parts: [CMTimeRange], _ ranges: [CMTimeRange]) -> Bool {
+        parts.contains { part in ranges.contains { $0.intersection(part).duration > .zero } }
     }
 
     /// Throws if an exported composition of `source` shows other frames than it should.

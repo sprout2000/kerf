@@ -2479,8 +2479,9 @@ final class EditorModelTests {
     }
 
     /// Exports two segments, running `action` just before the second one starts.
-    private func exportTwoSegments(to folder: URL, beforeSecond action: @escaping () -> Void) async throws {
-        model.seek(to: 1)
+    private func exportTwoSegments(to folder: URL, splitAt time: Double = 1,
+                                   beforeSecond action: @escaping () -> Void) async throws {
+        model.seek(to: time)
         model.splitSelectedSegment()
         // After the first two, the status changes once per segment, just before its export starts.
         var started = 0
@@ -3006,15 +3007,8 @@ final class EditorModelTests {
         let output = try TestVideo.makeTemporaryFolder()
         defer { [folder, output].forEach { try? FileManager.default.removeItem(at: $0) } }
         try #require(await model.load(try await makeWithSlowedSound(isCompressed: true, factor: 2, in: folder)))
-        model.segments = [Segment(start: 0.5, end: 3.5, colorIndex: 0), Segment(start: 3.5, end: 4, colorIndex: 1)]
-        let count = OSAllocatedUnfairLock(initialState: 0)
-        model.makeWorkFolder = { [model] url in
-            // The first file is saved by now.
-            if count.withLock({ $0 += 1; return $0 }) == 2 { DispatchQueue.main.sync { MainActor.assumeIsolated { model.cancelExport() } } }
-            return try WorkFolders().make(for: url)
-        }
-        startExport(of: model, to: output, mode: .separate)
-        try await wait(for: "the export") { !model.isExporting }
+        try await exportTwoSegments(to: output, splitAt: 3.5) { [model] in model.cancelExport() }
+
         guard case .cancelled(let files, segmentCount: 2) = model.exportResult else {
             Issue.record("Not reported as cancelled: \(String(describing: model.exportResult))")
             return

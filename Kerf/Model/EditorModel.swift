@@ -1263,6 +1263,7 @@ final class EditorModel: ObservableObject {
             }
             var outputs: [URL] = []
             var savedRanges: [CMTimeRange] = []
+            var slowedSound: [CMTimeRange] = []
             var earlyFrame: CMTime?
             var failures = ExportFailures()
             var isCancelled = false
@@ -1280,6 +1281,10 @@ final class EditorModel: ObservableObject {
                 }
                 try await BlockingIO.run { _ in try folder.whereItIs(checkDisk) }
                 usedFolder = folder
+                // Not after the export: the video's disk may no longer respond by then.
+                slowedSound = try await BlockingIO.run(givingUpAfter: .zero) {
+                    await Exporter.slowedCompressedSound(in: asset)
+                }
                 switch options.mode {
                 case .separate:
                     for (i, range) in ranges.enumerated() {
@@ -1337,13 +1342,12 @@ final class EditorModel: ObservableObject {
                     renamedVolumes.removeFirst(last + 1)
                 }
             }
-            // Without files, a disk that doesn't respond isn't waited for.
-            if !savedRanges.isEmpty, await Exporter.mayHaveEarlySound(asset, in: savedRanges) {
+            if Exporter.overlap(slowedSound, savedRanges) {
                 exportSoundNote = String(localized: "Where this video was slowed down, the sound may play slightly too early.")
             }
             if !failures.isEmpty {
                 let message = failures.message(exported: outputs.count, of: ranges.count, isCancelled: isCancelled)
-                reportError([message, exportSoundNote].compactMap(\.self).joined(separator: "\n\n"), savedFiles: outputs)
+                reportError(withSoundNote(message), savedFiles: outputs)
             } else if !isCancelled {
                 exportResult = if let earlyFrame {
                     .finishedWithEarlyFrame(outputs[0], at: earlyFrame.seconds)
@@ -1354,6 +1358,11 @@ final class EditorModel: ObservableObject {
                 exportResult = .cancelled(outputs, segmentCount: ranges.count)
             }
         }
+    }
+
+    /// The message about an export, with `exportSoundNote` if there is one.
+    func withSoundNote(_ message: String) -> String {
+        [message, exportSoundNote].compactMap(\.self).joined(separator: "\n\n")
     }
 
     func cancelExport() {
