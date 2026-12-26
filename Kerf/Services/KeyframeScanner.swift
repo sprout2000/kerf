@@ -286,11 +286,12 @@ enum KeyframeScanner {
     }
 
     /// How long packets of this sound usually are. A single one can be shorter, as at the end, or last longer if
-    /// there's a gap after it. Nil if the format doesn't say.
+    /// there's a gap after it. Nil if the format doesn't say. A damaged file can claim any sample rate.
     private static func packetDuration(of sample: AVSampleCursor) -> CMTime? {
         guard let format = sample.copyCurrentSampleFormatDescription().audioStreamBasicDescription,
-              format.mFramesPerPacket > 0, format.mSampleRate >= 1 else { return nil }
-        return CMTime(value: CMTimeValue(format.mFramesPerPacket), timescale: CMTimeScale(format.mSampleRate))
+              format.mFramesPerPacket > 0,
+              let rate = CMTimeScale(exactly: format.mSampleRate.rounded()), rate > 0 else { return nil }
+        return CMTime(value: CMTimeValue(format.mFramesPerPacket), timescale: rate)
     }
 
     /// The asset's own file. It may not stay at its URL: the asset doesn't notice if the disk is renamed, or

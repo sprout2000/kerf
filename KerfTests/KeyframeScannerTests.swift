@@ -589,6 +589,20 @@ final class KeyframeScannerTests {
         #expect(isApproximately(starts[1] - starts[0], 9216.0 / 44_100, tolerance: 0.001), "\(starts)")
     }
 
+    /// The system passes on any sample rate that a damaged file claims. Only with 0, it leaves out the track.
+    @Test(arguments: [1e12, .infinity, .nan, -44_100])
+    func missingSoundIsFoundWhateverItsSampleRate(rate: Double) async throws {
+        func bytes(_ rate: Double) -> Data { withUnsafeBytes(of: rate.bitPattern.bigEndian) { Data($0) } }
+        let video = try await TestVideo.makeWithSound(seconds: 2, compressed: false, in: folder)
+        var data = try Data(contentsOf: video)
+        let header = try #require(data.range(of: Data("moov".utf8), options: .backwards))
+        let location = try #require(data.range(of: bytes(44_100), in: header.upperBound..<data.count))
+        data.replaceSubrange(location, with: bytes(rate))
+        try data.write(to: video)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 - 1 }
+        #expect(try await !missingRanges(of: video).isEmpty)
+    }
+
     /// The last packet of sound can be shorter than the others. What the export reads isn't.
     @Test(arguments: [7.1, 7.5])
     func aShortLastPacketDoesNotHideMissingSound(end: Double) async throws {
