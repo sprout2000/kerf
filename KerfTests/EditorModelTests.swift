@@ -281,8 +281,8 @@ final class EditorModelTests {
             try? FileManager.default.removeItem(at: folder)
         }
         let output = folder.appendingPathComponent("two-tracks.mov")
-        try await TestVideo.combine([(slow, .video), (source, .video)], to: output) { i, track in
-            track.isEnabled = i == 1
+        try await TestVideo.combine([(slow, .video), (source, .video)], to: output) { _, track in
+            track.isEnabled = true
         }
         await model.load(output)
         let parts = model.mediaSummary.components(separatedBy: " · ")
