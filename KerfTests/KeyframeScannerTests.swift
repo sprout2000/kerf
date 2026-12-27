@@ -280,6 +280,37 @@ final class KeyframeScannerTests {
         }
     }
 
+    /// The same goes for exports to the end of a stream.
+    @Test func exportsOfTransportStreamsUseAnotherAsset() async throws {
+        let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
+        for (video, isStream) in [(source, false), (stream, true)] {
+            let asset = AVURLAsset(url: video, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            let own = try await TransportStream.ownAsset(for: asset)
+            let ownCopy = try await TransportStream.ownAsset(for: asset, number: 4)
+            #expect((own != nil) == isStream && (ownCopy != nil) == isStream)
+            guard let own, let ownCopy else { continue }
+            // Merges tell them apart by their URLs.
+            let urls = [asset.url, own.url, ownCopy.url, try #require(Exporter.secondCopy(of: asset)).url]
+            #expect(Set(urls).count == 4 && Set(urls.map(\.path)).count == 1)
+        }
+    }
+
+    @Test func onlyExportsNearTheEndOpenTheStreamAgain() async throws {
+        let long = try await TestVideo.make(seconds: 20)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let asset = AVURLAsset(url: long)
+        #expect(try await !TransportStream.mayReachEnd([range(0, 5)], of: asset))
+        #expect(try await TransportStream.mayReachEnd([range(0, 5), range(6, 20)], of: asset))
+        #expect(try await TransportStream.mayReachEnd([range(0, 19.5)], of: asset))
+
+        // The sound goes on for longer than that.
+        let sound = folder.appendingPathComponent("long.caf")
+        try TestVideo.writeSilence(seconds: 40, to: sound)
+        let video = folder.appendingPathComponent("long-sound.mov")
+        try await TestVideo.combine([(long, .video), (sound, .audio)], to: video) { _, _ in }
+        #expect(try await TransportStream.mayReachEnd([range(15, 20)], of: AVURLAsset(url: video)))
+    }
+
     /// As while it's still being recorded. The keyframes have to be those of the video that was opened.
     @Test func aTransportStreamThatChangedIsNotReadAgain() async throws {
         let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
@@ -291,6 +322,7 @@ final class KeyframeScannerTests {
 
         try complete.write(to: stream)
         #expect(try await KeyframeScanner.trackToRead(track, of: asset).asset === asset)
+        #expect(try await TransportStream.ownAsset(for: asset) == nil)
     }
 
     /// They don't say how long they should be, so one that was cut off is just a shorter video.
