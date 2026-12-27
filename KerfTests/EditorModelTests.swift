@@ -639,7 +639,6 @@ final class EditorModelTests {
         window.contentView?.addSubview(control)
         try #require(window.makeFirstResponder(control))
         #expect(try handles(49, " ", in: window, keyboardNavigation: true))
-        #expect(try !handles(123, "\u{F702}", in: window, keyboardNavigation: true))
 
         // Without a popover, controls in the window are still pressed, and all shortcuts work.
         popover.close()

@@ -152,11 +152,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               window.attachedSheet == nil,
               window.sheetParent == nil
         else { return false }
-        // To hear the volume that is being set, Space still works while a popover is open, which has nothing
-        // that it could press. The arrows are for the slider, and edits behind a popover would be easy to miss.
-        // The keys usually go to the window behind the popover, even if the slider has the focus.
+        // While a popover is open, only Space works, so that the volume being set can be heard. The popovers have
+        // nothing for it to press. The arrows are for the slider, and edits behind a popover would be easy to miss.
+        // macOS 27 sends the keys to the window behind the popover, even if the slider has the focus.
         if window.hasOpenPopover { return isSpace }
-        // Popovers are panels too.
+        // In case the keys go to the popover itself, which is a panel. Older versions of macOS weren't checked.
         if window is NSPanel { return isSpace && window.parent?.isEditorWindow == true }
         // Let text fields receive their own keystrokes.
         if window.firstResponder is NSText { return false }
