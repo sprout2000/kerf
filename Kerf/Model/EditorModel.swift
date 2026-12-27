@@ -1154,7 +1154,21 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Export
 
+    /// What an export of only this segment contains.
     func exportRange(for segment: Segment, cutMode: CutMode) -> CMTimeRange {
+        startingWithPicture(range(for: segment, cutMode: cutMode))
+    }
+
+    /// Starts a few frames earlier if the first ones would be left out; see `FrameStepper.exportableStart`.
+    /// But not before `previousEnd`, where the previous range of a merge ends, if that is earlier: the frames up
+    /// to there would play twice, while a range that goes right on needs no other start.
+    private func startingWithPicture(_ range: CMTimeRange, previousEnd: CMTime = .zero) -> CMTimeRange {
+        guard var start = frameStepper?.exportableStart(at: range.start), start < range.start else { return range }
+        if previousEnd <= range.start { start = max(start, previousEnd) }
+        return CMTimeRange(start: start, end: range.end)
+    }
+
+    private func range(for segment: Segment, cutMode: CutMode) -> CMTimeRange {
         var start = mediaTime(segment.start)
         if cutMode == .keyframe, let keyframe = keyframe(before: segment.start) { start = keyframe }
         return CMTimeRange(start: start, end: mediaTime(segment.end))
@@ -1197,14 +1211,24 @@ final class EditorModel: ObservableObject {
     /// the later one starts where marked instead. Parts that the user made overlap still play once
     /// for each segment.
     func merge(_ segments: [Segment], cutMode: CutMode) -> Merge {
+        var merge = mergeAsMarked(segments, cutMode: cutMode)
+        var previousEnd = CMTime.zero
+        merge.ranges = merge.ranges.map { range in
+            defer { previousEnd = range.end }
+            return startingWithPicture(range, previousEnd: previousEnd)
+        }
+        return merge
+    }
+
+    private func mergeAsMarked(_ segments: [Segment], cutMode: CutMode) -> Merge {
         guard cutMode == .keyframe else {
-            return Merge(ranges: segments.map { exportRange(for: $0, cutMode: cutMode) })
+            return Merge(ranges: segments.map { range(for: $0, cutMode: cutMode) })
         }
         var ranges: [CMTimeRange] = []
         var kept = 0.0
         var startsSomeWhereMarked = false
         for segment in segments {
-            let range = exportRange(for: segment, cutMode: .keyframe)
+            let range = self.range(for: segment, cutMode: .keyframe)
             let markedStart = mediaTime(segment.start)
             // A keyframe just after the marked start counts too, but leaves no gap.
             let earliestStart = min(range.start, markedStart)
@@ -1215,7 +1239,7 @@ final class EditorModel: ObservableObject {
                 ranges[ranges.count - 1] = CMTimeRange(start: last.start, end: range.end)
                 kept += (markedStart - last.end).seconds
             } else if range.start < markedStart, range.start < latestEnd {
-                ranges.append(exportRange(for: segment, cutMode: .precise))
+                ranges.append(self.range(for: segment, cutMode: .precise))
                 startsSomeWhereMarked = true
             } else {
                 if !ranges.isEmpty { kept += (markedStart - earliestStart).seconds }

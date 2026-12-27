@@ -1330,6 +1330,63 @@ final class EditorModelTests {
 
     // MARK: Merge ranges
 
+    /// The frames just before a keyframe need the GOP before, which the system leaves out of an export.
+    @Test func cutsJustBeforeAKeyframeOfAnOpenGOPStartWithAPicture() async throws {
+        let source = try await TestVideo.make(seconds: 2, frameTimes: (0..<60).map { $0 * 20 },
+                                              withOpenGOPs: true, codec: .hevc)
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let known = EditorModel()
+        try #require(await known.load(source))
+        let hidden = folder.appendingPathComponent("hidden.mov")
+        try FileManager.default.copyItem(at: source, to: hidden)
+        try TestVideo.hideKeyframeKinds(in: hidden)
+        let model = EditorModel()
+        try #require(await model.load(hidden))
+        let asset = try #require(model.asset)
+        func time(_ frame: Int) -> CMTime { CMTime(value: CMTimeValue(frame * 20), timescale: 600) }
+        func segment(_ start: Int, _ end: Int) -> Segment {
+            Segment(start: time(start).seconds, end: time(end).seconds, colorIndex: 0)
+        }
+        func range(_ frame: Int, in model: EditorModel) -> CMTimeRange {
+            model.exportRange(for: segment(frame, 50), cutMode: .precise)
+        }
+        func start(_ frame: Int) -> CMTime { range(frame, in: model).start }
+
+        let moved = (1..<45).filter { start($0) != time($0) }
+        try #require(!moved.isEmpty, "The video has no open GOPs")
+        // The system exports these frames if the file says what kind of keyframe comes after them.
+        for frame in 1..<45 {
+            #expect(range(frame, in: known).start == time(frame))
+        }
+        for frame in moved {
+            #expect(start(frame) < time(frame) && start(frame) >= time(frame - 4))
+            #expect(!moved.contains { time($0) == start(frame) })
+        }
+
+        // One that has to start earlier, and the next that doesn't.
+        let cut = try #require(moved.last)
+        for frame in [cut, cut + 1] {
+            let output = folder.appendingPathComponent("\(frame).mov")
+            try await Exporter.export(asset: asset, timeRange: range(frame, in: model), to: output, fileType: .mov) { _ in }
+            try await expectSameFrame(in: output, at: 0, as: hidden, at: start(frame).seconds)
+        }
+
+        // Where one range goes right on, nothing plays twice. A smaller gap is closed at most.
+        #expect(model.merge([segment(5, cut), segment(cut, 50)], cutMode: .precise).ranges.map(\.start)
+            == [time(5), time(cut)])
+        let first = try #require(moved.last { !moved.contains($0 - 1) })
+        #expect(model.merge([segment(5, first), segment(cut, 50)], cutMode: .precise).ranges.last?.start == time(first))
+        let merged = model.merge([segment(2, 5), segment(cut, 50)], cutMode: .precise)
+        #expect(merged.ranges.last?.start == start(cut))
+        let output = folder.appendingPathComponent("merged.mov")
+        try await Exporter.exportMerged(asset: asset, ranges: merged.ranges, to: output, fileType: .mov) { _ in }
+        try await expectSameFrame(in: output, at: time(3).seconds, as: hidden, at: start(cut).seconds)
+    }
+
     @Test func mergedKeyframeCutsDoNotRepeatFrames() async throws {
         try await waitForKeyframes()
         try #require(model.keyframes.count >= 2)

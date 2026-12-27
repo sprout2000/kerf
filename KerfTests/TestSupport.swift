@@ -4,6 +4,7 @@ import Foundation
 import os
 import SwiftUI
 import Testing
+import VideoToolbox
 @testable import Kerf
 
 enum TestSupportError: Error {
@@ -172,6 +173,7 @@ enum TestVideo {
                      frameDuration: CMTime = CMTime(value: 1, timescale: 30),
                      frameTimes: [Int64]? = nil,
                      keepsFrameOrder: Bool = false,
+                     withOpenGOPs: Bool = false,
                      withTimecode: Bool = false,
                      withChapters: Bool = false,
                      withSubtitles: Bool = false,
@@ -181,18 +183,15 @@ enum TestVideo {
             .appendingPathExtension("mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
 
-        var settings: [String: Any] = [
-            AVVideoCodecKey: codec,
-            AVVideoWidthKey: 64,
-            AVVideoHeightKey: 64,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoMaxKeyFrameIntervalKey: keyframeInterval,
-                AVVideoExpectedSourceFrameRateKey: Int((1 / frameDuration.seconds).rounded()),
-                AVVideoAllowFrameReorderingKey: frameTimes != nil && !keepsFrameOrder,
-            ] as [String: Any],
+        var compression: [String: Any] = [
+            AVVideoMaxKeyFrameIntervalKey: keyframeInterval,
+            AVVideoExpectedSourceFrameRateKey: Int((1 / frameDuration.seconds).rounded()),
+            AVVideoAllowFrameReorderingKey: frameTimes != nil && !keepsFrameOrder,
         ]
+        if withOpenGOPs { compression[kVTCompressionPropertyKey_AllowOpenGOP as String] = true }
+        var settings: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: 64, AVVideoHeightKey: 64]
         // ProRes has only keyframes and refuses these settings.
-        if ![.h264, .hevc].contains(codec) { settings[AVVideoCompressionPropertiesKey] = nil }
+        if [.h264, .hevc].contains(codec) { settings[AVVideoCompressionPropertiesKey] = compression }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
         input.mediaTimeScale = frameTimes == nil ? frameDuration.timescale : 600
@@ -499,6 +498,18 @@ enum TestVideo {
         }
         guard drawn else { throw TestSupportError.noPixelBuffer }
         return Int(pixel[0])
+    }
+
+    /// Makes an HEVC file no longer say what kinds of keyframes it has, like those from FFmpeg.
+    static func hideKeyframeKinds(in video: URL) throws {
+        var data = try Data(contentsOf: video)
+        for box in ["sgpd", "sbgp"] {
+            // The kind of sample group follows the version and flags.
+            let type = try #require(data.range(of: Data(box.utf8))).upperBound + 4
+            try #require(data[type..<type + 4] == Data("sync".utf8))
+            data.replaceSubrange(type..<type + 4, with: Data("none".utf8))
+        }
+        try data.write(to: video)
     }
 
     /// Exports to a file in `folder`, MP4 by default, that starts with its header, so that it can still be

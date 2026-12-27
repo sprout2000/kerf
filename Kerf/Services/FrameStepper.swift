@@ -135,6 +135,38 @@ struct FrameStepper {
         return CMTimeMultiplyByFloat64(age, multiplier: edit.target.duration.seconds / edit.source.duration.seconds)
     }
 
+    /// `time`, or the start of the last frame before it that an export can start with.
+    ///
+    /// In HEVC videos with open GOPs, a few frames shown just before a keyframe are stored after it, but
+    /// need the GOP before, too. If the file doesn't say what kind of keyframe that is, as those from x265 and
+    /// FFmpeg, the system only exports from the keyframe on, and leaves them out.
+    func exportableStart(at time: CMTime) -> CMTime {
+        let shown = time + tolerance
+        guard let edit = edits.last(where: { $0.target.containsTime(shown) }) else { return time }
+        var start = time
+        while let cursor = cursor(at: start + tolerance, in: edit), Self.needsEarlierGOP(cursor) {
+            let earlier = previous(before: start)
+            // The edit itself starts with such a frame, so going back further wouldn't help.
+            guard earlier < start, earlier >= edit.target.start else { return time }
+            start = earlier
+        }
+        return start
+    }
+
+    /// Whether the frame is stored after a keyframe that is shown later and of an unknown kind. Moves the cursor.
+    private static func needsEarlierGOP(_ cursor: AVSampleCursor) -> Bool {
+        let shown = cursor.presentationTimeStamp
+        // Such frames come right after their keyframe, so there's no need to go through a long GOP.
+        for _ in 0..<64 {
+            if cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue {
+                let kind = kCMSampleAttachmentKey_HEVCSyncSampleNALUnitType as String
+                return cursor.presentationTimeStamp > shown && cursor.currentSampleDependencyAttachments?[kind] == nil
+            }
+            guard cursor.stepInDecodeOrder(byCount: -1) == -1 else { return false }
+        }
+        return false
+    }
+
     /// The size of the data of the frame shown at `time`, in bytes. Nil if there's no frame.
     func dataSize(ofFrameAt time: CMTime) -> Int64? {
         shownFrame(at: time)?.cursor.currentSampleStorageRange.length
