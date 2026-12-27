@@ -34,7 +34,8 @@ enum KeyframeScanner {
         let file = try await BlockingIO.run { _ in SourceFile(of: asset, staysOpen: true) }
         // These are exported too, and may be incomplete even if all frames are there.
         async let missingInOthers = missingParts(of: asset, except: track, file: file)
-        let found = try await scan(asset: asset, track: track, edits: edits, file: file)
+        let toRead = try await trackToRead(track, of: asset)
+        let found = try await scan(asset: toRead.asset, track: toRead.track, edits: edits, file: file)
         let others = await missingInOthers
         try Task.checkCancellation()
         // Timecode and chapters are left out of some exports, such as to MP4. If only those are missing,
@@ -92,6 +93,26 @@ enum KeyframeScanner {
             missing.append((other.trackID, parts))
         }
         return missing
+    }
+
+    /// The track to read all frames from, and its asset. After that, the system sometimes loses the last frame of a
+    /// transport stream, for everything that uses the same asset: steps can't reach it, and exports leave it out.
+    /// So those are read from another one.
+    static func trackToRead(_ track: AVAssetTrack, of asset: AVAsset)
+        async throws -> (asset: AVAsset, track: AVAssetTrack) {
+        let isStream = try await BlockingIO.run { _ -> Bool in
+            guard let sample = track.makeSampleCursorAtFirstSampleInDecodeOrder() else { return false }
+            // See `isMissing`.
+            return sample.currentSampleStorageRange.offset < 0
+        }
+        guard isStream, let url = (asset as? AVURLAsset)?.url else { return (asset, track) }
+        let other = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        // It can fail, such as after the disk was renamed. The keyframes matter more than the last frame.
+        let otherTrack = try? await BlockingIO.run(givingUpAfter: .zero) {
+            try await other.loadTrack(withTrackID: track.trackID)
+        }
+        try Task.checkCancellation()
+        return otherTrack.map { (other, $0) } ?? (asset, track)
     }
 
     /// What was found in the frames that are there, and the parts that need missing ones.

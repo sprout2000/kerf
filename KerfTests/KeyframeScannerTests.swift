@@ -267,6 +267,19 @@ final class KeyframeScannerTests {
         #expect(try await AVURLAsset(url: stream).loadTracks(withMediaType: .audio).count == 1)
     }
 
+    /// Otherwise, their last frame is sometimes left out of exports. Which ones is up to the encoder.
+    @Test func transportStreamsAreReadFromAnotherAsset() async throws {
+        let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
+        for (video, isStream) in [(source, false), (stream, true)] {
+            let asset = AVURLAsset(url: video)
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            let toRead = try await KeyframeScanner.trackToRead(track, of: asset)
+            #expect((toRead.asset !== asset) == isStream)
+            #expect(toRead.track.asset === toRead.asset)
+            #expect(toRead.track.trackID == track.trackID && toRead.track.mediaType == .video)
+        }
+    }
+
     /// They don't say how long they should be, so one that was cut off is just a shorter video.
     @Test func allThatIsLeftOfATransportStreamCanBeExported() async throws {
         let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
