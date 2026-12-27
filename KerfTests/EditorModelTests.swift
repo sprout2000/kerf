@@ -1351,13 +1351,16 @@ final class EditorModelTests {
         func segment(_ start: Int, _ end: Int) -> Segment {
             Segment(start: time(start).seconds, end: time(end).seconds, colorIndex: 0)
         }
-        func start(_ frame: Int) -> CMTime { model.exportRange(for: segment(frame, 50), cutMode: .precise).start }
+        func range(_ frame: Int, in model: EditorModel) -> CMTimeRange {
+            model.exportRange(for: segment(frame, 50), cutMode: .precise)
+        }
+        func start(_ frame: Int) -> CMTime { range(frame, in: model).start }
 
         let moved = (1..<45).filter { start($0) != time($0) }
         try #require(!moved.isEmpty, "The video has no open GOPs")
         // The system exports these frames if the file says what kind of keyframe comes after them.
         for frame in 1..<45 {
-            #expect(known.exportRange(for: segment(frame, 50), cutMode: .precise).start == time(frame))
+            #expect(range(frame, in: known).start == time(frame))
         }
         for frame in moved {
             #expect(start(frame) < time(frame) && start(frame) >= time(frame - 4))
@@ -1368,11 +1371,8 @@ final class EditorModelTests {
         let cut = try #require(moved.last)
         for frame in [cut, cut + 1] {
             let output = folder.appendingPathComponent("\(frame).mov")
-            let range = model.exportRange(for: segment(frame, 50), cutMode: .precise)
-            try await Exporter.export(asset: asset, timeRange: range, to: output, fileType: .mov) { _ in }
-            let (first, expected) = try await (TestVideo.grayLevel(of: output),
-                                               TestVideo.grayLevel(of: hidden, at: range.start))
-            #expect(abs(first - expected) <= 2, "Frame \(frame)")
+            try await Exporter.export(asset: asset, timeRange: range(frame, in: model), to: output, fileType: .mov) { _ in }
+            try await expectSameFrame(in: output, at: 0, as: hidden, at: start(frame).seconds)
         }
 
         // Where one range goes right on, nothing plays twice. A smaller gap is closed at most.
@@ -1384,9 +1384,7 @@ final class EditorModelTests {
         #expect(merged.ranges.last?.start == start(cut))
         let output = folder.appendingPathComponent("merged.mov")
         try await Exporter.exportMerged(asset: asset, ranges: merged.ranges, to: output, fileType: .mov) { _ in }
-        let (joined, expected) = try await (TestVideo.grayLevel(of: output, at: time(3)),
-                                            TestVideo.grayLevel(of: hidden, at: start(cut)))
-        #expect(abs(joined - expected) <= 2)
+        try await expectSameFrame(in: output, at: time(3).seconds, as: hidden, at: start(cut).seconds)
     }
 
     @Test func mergedKeyframeCutsDoNotRepeatFrames() async throws {

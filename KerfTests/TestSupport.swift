@@ -183,22 +183,15 @@ enum TestVideo {
             .appendingPathExtension("mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
 
-        var settings: [String: Any] = [
-            AVVideoCodecKey: codec,
-            AVVideoWidthKey: 64,
-            AVVideoHeightKey: 64,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoMaxKeyFrameIntervalKey: keyframeInterval,
-                AVVideoExpectedSourceFrameRateKey: Int((1 / frameDuration.seconds).rounded()),
-                AVVideoAllowFrameReorderingKey: frameTimes != nil && !keepsFrameOrder,
-            ] as [String: Any],
+        var compression: [String: Any] = [
+            AVVideoMaxKeyFrameIntervalKey: keyframeInterval,
+            AVVideoExpectedSourceFrameRateKey: Int((1 / frameDuration.seconds).rounded()),
+            AVVideoAllowFrameReorderingKey: frameTimes != nil && !keepsFrameOrder,
         ]
-        if withOpenGOPs, var compression = settings[AVVideoCompressionPropertiesKey] as? [String: Any] {
-            compression[kVTCompressionPropertyKey_AllowOpenGOP as String] = true
-            settings[AVVideoCompressionPropertiesKey] = compression
-        }
+        if withOpenGOPs { compression[kVTCompressionPropertyKey_AllowOpenGOP as String] = true }
+        var settings: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: 64, AVVideoHeightKey: 64]
         // ProRes has only keyframes and refuses these settings.
-        if ![.h264, .hevc].contains(codec) { settings[AVVideoCompressionPropertiesKey] = nil }
+        if [.h264, .hevc].contains(codec) { settings[AVVideoCompressionPropertiesKey] = compression }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
         input.mediaTimeScale = frameTimes == nil ? frameDuration.timescale : 600

@@ -1156,15 +1156,15 @@ final class EditorModel: ObservableObject {
 
     /// What an export of only this segment contains.
     func exportRange(for segment: Segment, cutMode: CutMode) -> CMTimeRange {
-        startingWithPicture(range(for: segment, cutMode: cutMode), after: nil)
+        startingWithPicture(range(for: segment, cutMode: cutMode))
     }
 
     /// Starts a few frames earlier if the first ones would be left out; see `FrameStepper.exportableStart`.
-    /// But not before the end of the `previous` range in a merge, if that is earlier: the frames up to there
-    /// would play twice, while a range that goes right on needs no other start.
-    private func startingWithPicture(_ range: CMTimeRange, after previous: CMTimeRange?) -> CMTimeRange {
+    /// But not before `previousEnd`, where the previous range of a merge ends, if that is earlier: the frames up
+    /// to there would play twice, while a range that goes right on needs no other start.
+    private func startingWithPicture(_ range: CMTimeRange, previousEnd: CMTime = .zero) -> CMTimeRange {
         guard var start = frameStepper?.exportableStart(at: range.start), start < range.start else { return range }
-        if let previous, previous.end <= range.start { start = max(start, previous.end) }
+        if previousEnd <= range.start { start = max(start, previousEnd) }
         return CMTimeRange(start: start, end: range.end)
     }
 
@@ -1212,8 +1212,10 @@ final class EditorModel: ObservableObject {
     /// for each segment.
     func merge(_ segments: [Segment], cutMode: CutMode) -> Merge {
         var merge = mergeAsMarked(segments, cutMode: cutMode)
-        for i in merge.ranges.indices {
-            merge.ranges[i] = startingWithPicture(merge.ranges[i], after: i > 0 ? merge.ranges[i - 1] : nil)
+        var previousEnd = CMTime.zero
+        merge.ranges = merge.ranges.map { range in
+            defer { previousEnd = range.end }
+            return startingWithPicture(range, previousEnd: previousEnd)
         }
         return merge
     }
