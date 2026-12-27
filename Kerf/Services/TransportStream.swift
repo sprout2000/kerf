@@ -44,16 +44,17 @@ enum TransportStream {
     }
 
     /// After damage, the system sometimes stops reading a stream early, without an error. The last picture then
-    /// stands still until the end. Returns when that starts in the first of these ranges of `asset` it happened to,
-    /// if they were exported to `output` one after another. Nil if all pictures are there, or for other files.
-    static func firstLostPicture(in output: AVAsset, ranges: [CMTimeRange], of asset: AVAsset) async throws -> CMTime? {
+    /// stands still until the end. Returns when that starts in each of these ranges of `asset` it happened to,
+    /// if they were exported to `output` one after another. Other files don't have the problem.
+    static func lostPictures(in output: AVAsset, ranges: [CMTimeRange], of asset: AVAsset) async throws -> [CMTime] {
         guard let track = try await asset.loadTracks(withMediaType: .video).first, try await isStream(track),
-              let exportedTrack = try await output.loadTracks(withMediaType: .video).first else { return nil }
+              let exportedTrack = try await output.loadTracks(withMediaType: .video).first else { return [] }
         let source = try await FrameStepper.Source(track, duration: asset.load(.duration))
         let exported = try await FrameStepper.Source(exportedTrack, duration: output.load(.duration))
         let videoEnd = try await track.load(.timeRange).end
         return try await BlockingIO.run { isCancelled in
             let (original, saved) = (source.frames(), exported.frames())
+            var lost: [CMTime] = []
             var offset = CMTime.zero
             for range in ranges where !isCancelled() {
                 defer { offset = offset + range.duration }
@@ -63,9 +64,9 @@ enum TransportStream {
                 let lastSaved = saved.frameRange(at: offset + (end - range.start) - KeyframeScanner.roundingGap).start
                 let lastShown = range.start + max(.zero, lastSaved - offset)
                 let next = original.frameRange(at: lastShown + KeyframeScanner.roundingGap).end
-                if (end - next).seconds > Exporter.longestIgnoredGap { return next }
+                if (end - next).seconds > Exporter.longestIgnoredGap { lost.append(next) }
             }
-            return nil
+            return lost
         }
     }
 

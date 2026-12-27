@@ -658,9 +658,7 @@ final class EditorModel: ObservableObject {
 
     /// The first enabled video track. A disabled one, such as chapter images, may come before it.
     private static func displayedVideoTrack(of asset: AVAsset) async throws -> AVAssetTrack? {
-        let tracks = try await asset.loadTracks(withMediaType: .video)
-        for track in tracks where try await track.load(.isEnabled) { return track }
-        return tracks.first
+        try await MediaSummary.shownVideoTracks(in: asset.loadTracks(withMediaType: .video)).first
     }
 
     private func setScanResult(_ result: KeyframeScanner.Result) {
@@ -1363,7 +1361,7 @@ final class EditorModel: ObservableObject {
                                 }
                             }
                             outputs.append(saved)
-                            lostPictures += await firstLostPicture(in: saved, ranges: [range], of: asset)
+                            lostPictures += await self.lostPictures(in: saved, ranges: [range], of: asset)
                             savedRanges.append(range)
                             settledSegments.append(selected[i])
                         } catch where !Task.isCancelled && Exporter.mayOnlyAffectOneRange(error) {
@@ -1383,7 +1381,7 @@ final class EditorModel: ObservableObject {
                         }
                     }
                     outputs.append(saved.url)
-                    lostPictures += await firstLostPicture(in: saved.url, ranges: ranges, of: asset)
+                    lostPictures += await self.lostPictures(in: saved.url, ranges: ranges, of: asset)
                     savedRanges = ranges
                     earlyFrame = saved.earlyFrame
                     // Otherwise they may have to be exported again, as separate files.
@@ -1433,12 +1431,12 @@ final class EditorModel: ObservableObject {
         [message, exportPictureNote, exportSoundNote].compactMap(\.self).joined(separator: "\n\n")
     }
 
-    /// Empty if there's none, or if it can't be found out: the file is saved already.
-    private func firstLostPicture(in file: URL, ranges: [CMTimeRange], of asset: AVAsset) async -> [CMTime] {
+    /// Also empty if this can't be found out: the file is saved already.
+    private func lostPictures(in file: URL, ranges: [CMTimeRange], of asset: AVAsset) async -> [CMTime] {
         let lost = try? await BlockingIO.run(givingUpAfter: .zero) {
-            try await TransportStream.firstLostPicture(in: AVURLAsset(url: file), ranges: ranges, of: asset)
+            try await TransportStream.lostPictures(in: AVURLAsset(url: file), ranges: ranges, of: asset)
         }
-        return [lost ?? nil].compactMap(\.self)
+        return lost ?? []
     }
 
     func cancelExport() {

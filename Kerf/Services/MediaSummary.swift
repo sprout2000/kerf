@@ -5,11 +5,7 @@ enum MediaSummary {
     /// The codecs of the video and audio tracks, with the size and frame rate of the pictures.
     static func describe(_ tracks: [AVAssetTrack]) async -> String {
         var parts: [String] = []
-        // Disabled ones aren't shown, such as those with pictures of chapters.
-        var shownVideo: [AVAssetTrack] = []
-        let video = tracks.filter { $0.mediaType == .video }
-        for track in video where (try? await track.load(.isEnabled)) ?? true { shownVideo.append(track) }
-        if shownVideo.isEmpty { shownVideo = Array(video.prefix(1)) }
+        let shownVideo = (try? await shownVideoTracks(in: tracks)) ?? tracks
         for track in tracks where track.mediaType != .video || shownVideo.contains(track) {
             guard let loaded = try? await track.load(.formatDescriptions, .naturalSize, .preferredTransform),
                   let format = loaded.0.first
@@ -27,6 +23,14 @@ enum MediaSummary {
             }
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// Without disabled ones, such as those with pictures of chapters. If all are disabled, the first one is shown.
+    static func shownVideoTracks(in tracks: [AVAssetTrack]) async throws -> [AVAssetTrack] {
+        let video = tracks.filter { $0.mediaType == .video }
+        var enabled: [AVAssetTrack] = []
+        for track in video where try await track.load(.isEnabled) { enabled.append(track) }
+        return enabled.isEmpty ? Array(video.prefix(1)) : enabled
     }
 
     static func picture(codec: String, size: CGSize, fps: Double?) -> String {

@@ -359,17 +359,13 @@ final class KeyframeScannerTests {
         let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 150, in: folder)
         let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let end = try await asset.load(.duration).seconds
-        for (ranges, isLost) in [([range(0, end)], true), ([range(0, 1), range(2, end)], true),
-                                 ([range(0, 1)], false), ([range(0, 1), range(2, 3)], false)] {
+        for (ranges, count) in [([range(0, end)], 1), ([range(0, 1), range(2, end)], 1), ([range(1, end), range(2, end)], 2),
+                                ([range(0, 1)], 0), ([range(0, 1), range(2, 3)], 0)] {
             let output = folder.appendingPathComponent("\(UUID()).mov")
             try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: .mov) { _ in }
-            let lost = try await TransportStream.firstLostPicture(in: AVURLAsset(url: output), ranges: ranges, of: asset)
-            if isLost {
-                let time = try #require(lost).seconds
-                #expect(time > 10 && time < end - 0.1)
-            } else {
-                #expect(lost == nil)
-            }
+            let lost = try await TransportStream.lostPictures(in: AVURLAsset(url: output), ranges: ranges, of: asset)
+            #expect(lost.count == count)
+            #expect(lost.allSatisfy { $0.seconds > 10 && $0.seconds < end - 0.1 })
         }
     }
 
@@ -380,7 +376,7 @@ final class KeyframeScannerTests {
         for ranges in [[range(0, end)], [range(0.51, 3.27)], [range(0, 1), range(2.03, end)]] {
             let output = folder.appendingPathComponent("\(UUID()).mov")
             try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: .mov) { _ in }
-            #expect(try await TransportStream.firstLostPicture(in: AVURLAsset(url: output), ranges: ranges, of: asset) == nil)
+            #expect(try await TransportStream.lostPictures(in: AVURLAsset(url: output), ranges: ranges, of: asset).isEmpty)
         }
         #expect(try await result(stream).damaged.isEmpty)
     }
