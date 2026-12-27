@@ -68,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self,
                   self.shouldHandle(event, keyboardNavigation: NSApp.isFullKeyboardAccessEnabled)
-            else { return event }
+            else { return self?.isForListBehindPopover(event) == true ? nil : event }
             return self.model.handleKey(event) ? nil : event
         }
         // SwiftUI may create the window later, or replace it.
@@ -165,6 +165,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
         return true
+    }
+
+    /// Whether the key would reach the segment list behind an open popover, where the arrows would select
+    /// another segment. Esc still closes the popover, and Tab moves the focus.
+    func isForListBehindPopover(_ event: NSEvent) -> Bool {
+        guard let window = event.window, window.hasOpenPopover, window.firstResponder is NSTableView
+        else { return false }
+        return event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+            && event.keyCode != 48 && event.keyCode != 53
     }
 
     /// Whether Space should press the focused control, such as a button reached with Tab. That

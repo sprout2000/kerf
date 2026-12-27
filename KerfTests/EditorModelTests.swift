@@ -593,6 +593,9 @@ final class EditorModelTests {
         final class FocusableControl: NSControl {
             override var acceptsFirstResponder: Bool { true }
         }
+        final class FocusableList: NSTableView {
+            override var acceptsFirstResponder: Bool { true }
+        }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
                               styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -612,14 +615,19 @@ final class EditorModelTests {
         panel.orderFront(nil)
         defer { panel.close() }
 
+        func event(_ keyCode: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [],
+                   in window: NSWindow) throws -> NSEvent {
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+            try #require(event.window === window)
+            return event
+        }
         func handles(_ keyCode: UInt16, _ characters: String, in window: NSWindow,
                      keyboardNavigation: Bool = false) throws -> Bool {
-            let event = try #require(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
-                keyCode: keyCode))
-            try #require(event.window === window)
-            return AppDelegate().shouldHandle(event, keyboardNavigation: keyboardNavigation)
+            try AppDelegate().shouldHandle(event(keyCode, characters, in: window),
+                                           keyboardNavigation: keyboardNavigation)
         }
         // The keys usually go to the window behind the popover.
         #expect(try handles(49, " ", in: window))
@@ -640,9 +648,21 @@ final class EditorModelTests {
         try #require(window.makeFirstResponder(control))
         #expect(try handles(49, " ", in: window, keyboardNavigation: true))
 
+        // The arrows are for the slider, but not for the list behind the popover.
+        let down = try event(125, "\u{F701}", [.function, .numericPad], in: window)
+        #expect(!AppDelegate().isForListBehindPopover(down))
+        let list = FocusableList()
+        window.contentView?.addSubview(list)
+        try #require(window.makeFirstResponder(list) && window.firstResponder === list)
+        #expect(AppDelegate().isForListBehindPopover(down))
+        #expect(try !AppDelegate().isForListBehindPopover(event(53, "\u{1B}", in: window)))
+        #expect(try !AppDelegate().isForListBehindPopover(event(12, "q", .command, in: window)))
+        try #require(window.makeFirstResponder(control))
+
         // Without a popover, controls in the window are still pressed, and all shortcuts work.
         popover.close()
         try #require(!window.hasOpenPopover)
+        #expect(!AppDelegate().isForListBehindPopover(down))
         #expect(try !handles(49, " ", in: window, keyboardNavigation: true))
         #expect(try handles(49, " ", in: window))
         #expect(try handles(1, "s", in: window))
