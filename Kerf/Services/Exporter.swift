@@ -548,8 +548,10 @@ enum Exporter {
     private static func earlyFrames(in exported: FrameStepper, segments: [CMTimeMapping],
                                     of source: FrameStepper, isCancelled: () -> Bool) -> [EarlyFrame] {
         var found: [EarlyFrame] = []
-        // Leaves room for rounding, and for frames that are too short to notice.
+        // How far from the start and end of a frame to look. Shorter mistakes are hard to notice.
         let margin = CMTime(value: 20, timescale: 1000)
+        // How much the start of a frame may differ due to rounding. A wrong one can start just 10 ms later.
+        let tolerance = CMTime(value: 3, timescale: 1000)
         // Until when a frame written for an earlier segment may appear. It keeps its distance from the end
         // of that one. The export only writes the next few frames, as others don't build on later ones.
         var limit = CMTime.zero
@@ -565,7 +567,7 @@ enum Exporter {
                     func isEarly(at time: CMTime) -> Bool {
                         guard let age = source.age(ofFrameAt: time),
                               let exportedAge = exported.age(ofFrameAt: time + offset) else { return false }
-                        return exportedAge < age - margin
+                        return exportedAge < age - tolerance
                     }
                     // Another frame may have come at any time until then, or even before the segment.
                     if isEarly(at: next - margin) {

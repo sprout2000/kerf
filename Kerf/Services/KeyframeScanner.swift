@@ -34,7 +34,8 @@ enum KeyframeScanner {
         let file = try await BlockingIO.run { _ in SourceFile(of: asset, staysOpen: true) }
         // These are exported too, and may be incomplete even if all frames are there.
         async let missingInOthers = missingParts(of: asset, except: track, file: file)
-        let found = try await scan(asset: asset, track: track, edits: edits, file: file)
+        let toRead = try await trackToRead(track, of: asset)
+        let found = try await scan(asset: toRead.asset, track: toRead.track, edits: edits, file: file)
         let others = await missingInOthers
         try Task.checkCancellation()
         // Timecode and chapters are left out of some exports, such as to MP4. If only those are missing,
@@ -92,6 +93,30 @@ enum KeyframeScanner {
             missing.append((other.trackID, parts))
         }
         return missing
+    }
+
+    /// The track to read all frames from, and its asset. Reading a transport stream to its end sometimes makes the
+    /// system lose the last frame for everything that uses the same asset: steps can't reach it, and exports leave
+    /// it out. So streams are read from an asset of their own.
+    static func trackToRead(_ track: AVAssetTrack, of asset: AVAsset)
+        async throws -> (asset: AVAsset, track: AVAssetTrack) {
+        let isStream = try await BlockingIO.run { _ -> Bool in
+            guard let sample = track.makeSampleCursorAtFirstSampleInDecodeOrder() else { return false }
+            // See `isMissing`.
+            return sample.currentSampleStorageRange.offset < 0
+        }
+        // Not the copy that exports use: they would lose the frame, too.
+        guard isStream, let other = Exporter.secondCopy(of: asset) else { return (asset, track) }
+        // It can fail, such as after the disk was renamed. The file may also have been replaced, or have grown, since
+        // the asset was loaded. The right keyframes matter more than the last frame.
+        let otherTrack = try? await BlockingIO.run(givingUpAfter: .zero) { () -> AVAssetTrack? in
+            guard let found = try await other.loadTrack(withTrackID: track.trackID), found.mediaType == track.mediaType,
+                  try await found.load(.timeRange) == track.load(.timeRange) else { return nil }
+            return found
+        }
+        try Task.checkCancellation()
+        guard let otherTrack = otherTrack ?? nil else { return (asset, track) }
+        return (other, otherTrack)
     }
 
     /// What was found in the frames that are there, and the parts that need missing ones.

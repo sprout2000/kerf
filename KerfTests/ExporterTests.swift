@@ -404,6 +404,27 @@ final class ExporterExportTests {
         #expect(noticed[.frameEnd] == nil)
     }
 
+    /// Which videos the system makes this mistake with is up to the encoder, so this one is made to look like it.
+    @Test func aLaterFrameRightAfterTheStartOfTheRightOneIsNoticed() async throws {
+        // One frame is shown from 1 to 5 seconds.
+        let video = try await TestVideo.makeStill(framesBeforeCut: 31)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let asset = AVURLAsset(url: video)
+        let composition = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 0.5), range(1, 2.5)],
+                                                             placement: .unchanged)
+
+        // The same frame starts at 0.5 seconds here. Then another comes 10 ms later, or none.
+        for later in [[306], []] as [[Int64]] {
+            let output = try await TestVideo.make(seconds: 2, frameTimes: (0...15).map { $0 * 20 } + later,
+                                                  keepsFrameOrder: true)
+            defer { try? FileManager.default.removeItem(at: output) }
+            let early = try await Exporter.earlyFrame(in: AVURLAsset(url: output), composition: composition,
+                                                      source: asset)
+            #expect((early != nil) == !later.isEmpty)
+            if let early { #expect(isApproximately(early.seconds, 0.5, tolerance: 0.02)) }
+        }
+    }
+
     /// Which of the videos need another placement is up to the encoder. With `.unchanged` alone, some
     /// show a frame too early.
     @Test func onlyAnExportWithAnEarlyFrameIsMadeAgain() async throws {

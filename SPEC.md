@@ -198,6 +198,10 @@ Only pictures are compared. Where sound was slowed down, it may play up to about
 
 When a TS file with AAC sound is exported, macOS leaves out up to about 0.05 seconds of sound at the end of each separate file, or at the end of the first range in a merged file. The pictures aren't affected, and no message appears. The same video as a MOV file doesn't have this problem.
 
+### AC-3 sound in merged files
+
+macOS plays the AC-3 sound of a merged file about 6 milliseconds too early after each join between ranges that weren't next to each other. This adds up: after 11 such joins, it's about 0.07 seconds. The file has the sound in the right place, and no message appears. Separate files don't have this problem.
+
 ### What is kept
 
 - All tracks are kept, including subtitles and alternate audio, unless the format can't hold them.
