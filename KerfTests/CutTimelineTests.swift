@@ -255,6 +255,28 @@ struct CutTimelineTests {
         #expect(model.segments[0].end == end)
     }
 
+    /// One that opens while the mouse button is held.
+    @MainActor @Test func aClickDoesNotSelectBehindAMessage() async throws {
+        let source = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let model = EditorModel()
+        try #require(await model.load(source))
+        model.selectedSegmentID = nil
+        let window = showTimeline(of: model)
+        defer { window.close() }
+        let location = CGPoint(x: 400, y: 30)
+        try await send(.leftMouseDown, at: location, to: window)
+        model.exportResult = .finished([source])
+        try await send(.leftMouseUp, at: location, to: window)
+        #expect(model.selectedSegmentID == nil)
+
+        // The next one works again.
+        model.exportResult = nil
+        try await send(.leftMouseDown, at: location, to: window)
+        try await send(.leftMouseUp, at: location, to: window)
+        #expect(model.selectedSegmentID == model.segments[0].id)
+    }
+
     /// The colors near the top of the segments, between these positions.
     private func colors(_ range: ClosedRange<Int>, in image: NSBitmapImageRep) throws -> Set<NSColor> {
         Set(try range.map { try #require(image.colorAt(x: $0, y: 25)) })

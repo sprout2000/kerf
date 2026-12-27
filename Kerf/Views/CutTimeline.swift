@@ -368,6 +368,9 @@ struct CutTimeline: View {
                      of: segment.id)
     }
 
+    /// Not if another video or a message has opened since the gesture began.
+    private var canContinueDrag: Bool { draggedSession == model.editingSession && model.canEdit }
+
     private func dragGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .updating($drag) { value, drag, _ in
@@ -380,8 +383,7 @@ struct CutTimeline: View {
                     let clicked = clickedSegment(at: value.startLocation, width: width, onHandle: handleOwner != nil)
                     clickTarget = clicked == handleOwner ? nil : clicked
                 }
-                // A message may have opened during the drag.
-                guard draggedSession == model.editingSession, model.canEdit else { return }
+                guard canContinueDrag else { return }
                 // Stays a drag even if the pointer comes back.
                 if !Self.isClick(value.translation) { clickTarget = nil }
                 guard let kind = drag else { return }
@@ -408,7 +410,7 @@ struct CutTimeline: View {
             }
             .onEnded { value in
                 // A click (not a drag) selects the segment under it.
-                if Self.isClick(value.translation), draggedSession == model.editingSession {
+                if Self.isClick(value.translation), canContinueDrag {
                     if let clickTarget {
                         model.selectSegment(clickTarget, seek: false)
                         model.scrub(to: clickTime(at: value.location.x, width: width))
