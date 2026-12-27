@@ -364,23 +364,25 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Opens the first video, or else the first file that may be one, and says so if there are more. Without any, an error names the first file.
+    /// Opens the first video that can be played, or else the first other video or file that may be one, and says so if there are more. Without any, an error names the first file.
     @discardableResult
     func open(_ urls: [URL]) -> Bool {
         // By name only, as reading the files could take long.
         func contentType(_ url: URL) -> UTType? { UTType(filenameExtension: url.pathExtension) }
+        func isMovie(_ url: URL) -> Bool { contentType(url)?.conforms(to: .movie) == true }
         // Some movies can't be played, such as WebM. The list has audio types too.
         let playableTypes = AVURLAsset.audiovisualTypes().compactMap { UTType($0.rawValue) }.filter { $0.conforms(to: .movie) }
         func isVideo(_ url: URL) -> Bool { contentType(url).map(playableTypes.contains) ?? false }
         // Aliases have no usable extension: what the Finder adds to the name follows it, in some languages
         // without a space, as in “movのエイリアス”. The system doesn't know MKV, just like subtitles.
         func mayBeVideo(_ url: URL) -> Bool {
-            guard let type = contentType(url) else { return true }
             let ext = url.pathExtension
-            return type.conforms(to: .movie) || ext.lowercased() == "mkv" || !ext.allSatisfy(\.isASCII)
+            return isMovie(url) || contentType(url) == nil || ext.lowercased() == "mkv" || !ext.allSatisfy(\.isASCII)
         }
         let files = urls.filter { !$0.hasDirectoryPath }
-        guard let url = files.first(where: isVideo) ?? files.first(where: mayBeVideo) ?? files.first ?? urls.first else { return false }
+        // A movie that can't be played is still what the error should name, rather than a file without an extension.
+        guard let url = files.first(where: isVideo) ?? files.first(where: isMovie) ?? files.first(where: mayBeVideo)
+                ?? files.first ?? urls.first else { return false }
         return open(url, ignoringOthers: files.filter(mayBeVideo).count > 1)
     }
 

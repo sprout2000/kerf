@@ -332,6 +332,18 @@ final class EditorModelTests {
         #expect(model.url == source)
     }
 
+    @Test(arguments: ["LICENSE", "video.srt"])
+    func theErrorNamesTheVideoThatCannotBePlayed(otherName: String) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = [otherName, "video.webm"].map(folder.appendingPathComponent)
+        for file in files { try Data("other".utf8).write(to: file) }
+
+        #expect(model.open(files))
+        try await wait(for: "message") { model.errorMessage != nil }
+        #expect(model.errorMessage?.contains("video.webm") == true)
+    }
+
     /// Without the name of a video among the files, one that may be a video is tried.
     @Test(arguments: ["holiday.mov alias", "holiday.movのエイリアス", "holiday.mov的替身"])
     func anAliasAmongOtherFilesIsOpened(name: String) async throws {
