@@ -548,9 +548,9 @@ enum Exporter {
     private static func earlyFrames(in exported: FrameStepper, segments: [CMTimeMapping],
                                     of source: FrameStepper, isCancelled: () -> Bool) -> [EarlyFrame] {
         var found: [EarlyFrame] = []
-        // Leaves room for rounding, and for frames that are too short to notice.
+        // How far from the start and end of a frame to look. Shorter mistakes are hard to notice.
         let margin = CMTime(value: 20, timescale: 1000)
-        // Rounding is much less than this. A later frame can start only 10 ms after the right one, and then stay.
+        // How much the start of a frame may differ due to rounding. A wrong one can start just 10 ms later.
         let tolerance = CMTime(value: 3, timescale: 1000)
         // Until when a frame written for an earlier segment may appear. It keeps its distance from the end
         // of that one. The export only writes the next few frames, as others don't build on later ones.

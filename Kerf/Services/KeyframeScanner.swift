@@ -95,9 +95,9 @@ enum KeyframeScanner {
         return missing
     }
 
-    /// The track to read all frames from, and its asset. After that, the system sometimes loses the last frame of a
-    /// transport stream, for everything that uses the same asset: steps can't reach it, and exports leave it out.
-    /// So those are read from another one.
+    /// The track to read all frames from, and its asset. Reading a transport stream to its end sometimes makes the
+    /// system lose the last frame for everything that uses the same asset: steps can't reach it, and exports leave
+    /// it out. So streams are read from an asset of their own.
     static func trackToRead(_ track: AVAssetTrack, of asset: AVAsset)
         async throws -> (asset: AVAsset, track: AVAssetTrack) {
         let isStream = try await BlockingIO.run { _ -> Bool in
@@ -105,8 +105,8 @@ enum KeyframeScanner {
             // See `isMissing`.
             return sample.currentSampleStorageRange.offset < 0
         }
-        guard isStream, let url = (asset as? AVURLAsset)?.url else { return (asset, track) }
-        let other = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        // Not the copy that exports use: they would lose the frame, too.
+        guard isStream, let other = Exporter.secondCopy(of: asset) else { return (asset, track) }
         // It can fail, such as after the disk was renamed. The keyframes matter more than the last frame.
         let otherTrack = try? await BlockingIO.run(givingUpAfter: .zero) {
             try await other.loadTrack(withTrackID: track.trackID)

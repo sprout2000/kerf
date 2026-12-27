@@ -406,23 +406,22 @@ final class ExporterExportTests {
 
     /// Which videos the system makes this mistake with is up to the encoder, so this one is made to look like it.
     @Test func aLaterFrameRightAfterTheStartOfTheRightOneIsNoticed() async throws {
-        // One frame is shown from 2 to 4 seconds.
-        let frames = (0...60).map { Int64($0) * 20 } + (0..<30).map { 2400 + Int64($0) * 20 }
-        let video = try await TestVideo.make(seconds: 5, frameTimes: frames, keepsFrameOrder: true)
+        // One frame is shown from 1 to 5 seconds.
+        let video = try await TestVideo.makeStill(framesBeforeCut: 31)
         defer { try? FileManager.default.removeItem(at: video) }
         let asset = AVURLAsset(url: video)
-        let composition = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 1), range(2, 3.5)],
+        let composition = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 0.5), range(1, 2.5)],
                                                              placement: .unchanged)
 
-        // The same frame starts at 1 second here. Then another comes 10 ms later, or none.
-        for later in [[606], []] as [[Int64]] {
-            let output = try await TestVideo.make(seconds: 2.5, frameTimes: (0...30).map { $0 * 20 } + later,
+        // The same frame starts at 0.5 seconds here. Then another comes 10 ms later, or none.
+        for later in [[306], []] as [[Int64]] {
+            let output = try await TestVideo.make(seconds: 2, frameTimes: (0...15).map { $0 * 20 } + later,
                                                   keepsFrameOrder: true)
             defer { try? FileManager.default.removeItem(at: output) }
             let early = try await Exporter.earlyFrame(in: AVURLAsset(url: output), composition: composition,
                                                       source: asset)
             #expect((early != nil) == !later.isEmpty)
-            if let early { #expect(isApproximately(early.seconds, 1, tolerance: 0.02)) }
+            if let early { #expect(isApproximately(early.seconds, 0.5, tolerance: 0.02)) }
         }
     }
 
