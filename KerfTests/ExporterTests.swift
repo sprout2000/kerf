@@ -694,6 +694,83 @@ final class ExporterExportTests {
         await #expect(throws: Exporter.WrongFrames.self) { try await check(acceptsEarlyFrames: false) }
     }
 
+    /// One is hard to notice, but not many in a row.
+    @Test func manyShortFramesInARowMustNotBeEarly() async throws {
+        // Each frame is shown for 60 ms, and is a keyframe.
+        let video = try await TestVideo.make(seconds: 4, keyframeInterval: 1, frameTimes: (0..<66).map { $0 * 36 },
+                                             keepsFrameOrder: true)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let asset = AVURLAsset(url: video)
+        let expected = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 1.2), range(2.4, 3.6)],
+                                                          placement: .unchanged)
+        for (count, isRight) in [(2, true), (6, false)] {
+            // This many frames after the cut come 30 ms too early.
+            let end = 2.4 + Double(count) * 0.06
+            let early = try await Exporter.makeComposition(
+                asset: asset, ranges: [range(0, 1.2), range(2.4, 2.43), range(2.46, end + 0.03), range(end, 3.6)],
+                placement: .unchanged)
+            let output = folder.appendingPathComponent("\(count).mov")
+            try await Exporter.export(asset: early, timeRange: nil, to: output, fileType: .mov) { _ in }
+            func check() async throws {
+                try await Exporter.checkFrames(in: AVURLAsset(url: output), composition: expected, source: asset,
+                                               acceptsEarlyFrames: true)
+            }
+            if isRight {
+                try await check()
+            } else {
+                await #expect(throws: Exporter.WrongFrames.self) { try await check() }
+            }
+        }
+    }
+
+    /// The check for gaps ignores these too.
+    @Test func aVideoThatEndsALittleEarlyHasNoWrongFrames() async throws {
+        // One frame is shown from 0.6 to 4.6 s.
+        let still = try await TestVideo.makeStill()
+        defer { try? FileManager.default.removeItem(at: still) }
+        let asset = AVURLAsset(url: still)
+        let expected = try await Exporter.makeComposition(asset: asset, ranges: [range(1, 3)])
+        for (end, isRight) in [(2.95, true), (2.7, false)] {
+            let shorter = try await Exporter.makeComposition(asset: asset, ranges: [range(1, end)])
+            let output = folder.appendingPathComponent("\(end).mov")
+            try await Exporter.export(asset: shorter, timeRange: nil, to: output, fileType: .mov) { _ in }
+            func check() async throws {
+                try await Exporter.checkFrames(in: AVURLAsset(url: output), composition: expected, source: asset,
+                                               acceptsEarlyFrames: false)
+            }
+            if isRight {
+                try await check()
+            } else {
+                await #expect(throws: Exporter.WrongFrames.self) { try await check() }
+            }
+        }
+    }
+
+    /// Rounding adds up over the segments, also if the export split or joined some.
+    @Test func partsAreFoundInAnExportWithOtherSegments() throws {
+        func segments(_ starts: [Double], end: Double) -> [AVCompositionTrackSegment] {
+            zip(starts, starts.dropFirst() + [end]).map { start, end in
+                let time = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 1000),
+                                       end: CMTime(seconds: end, preferredTimescale: 1000))
+                // In another order in the source, or the composition would join them.
+                let source = CMTimeRange(start: CMTime(value: 10, timescale: 1) - time.start, duration: time.duration)
+                return AVCompositionTrackSegment(url: folder, trackID: 1, sourceTimeRange: source,
+                                                 targetTimeRange: time)
+            }
+        }
+        let composition = AVMutableComposition()
+        let track = try #require(composition.addMutableTrack(withMediaType: .video, preferredTrackID: 1))
+        track.segments = segments([0, 1, 2, 3], end: 4)
+        func starts(_ exported: [Double]) -> [Double] {
+            Exporter.partsAsExported(of: track, in: segments(exported, end: 4)).map(\.target.start.seconds)
+        }
+        #expect(starts([0, 0.999, 1.998, 2.997]) == [0, 0.999, 1.998, 2.997])
+        #expect(starts([0, 0.999, 1.5, 1.998, 2.997]) == [0, 0.999, 1.998, 2.997])
+        #expect(starts([0, 0.999, 2.997]) == [0, 0.999, 1.999, 2.997])
+        // That's more than rounding.
+        #expect(starts([0, 0.9, 1.998, 2.997]) == [0, 1, 1.998, 2.997])
+    }
+
     /// The system saves such exports with wrong or missing frames, and reports no error.
     @Test func wrongFramesAtAChangedSpeedAreNotSaved() async throws {
         // Slower from 3 to 8 s.

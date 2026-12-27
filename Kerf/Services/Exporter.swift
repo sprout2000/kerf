@@ -468,10 +468,13 @@ enum Exporter {
                                         early: [EarlyFrame], isCancelled: () -> Bool) -> Bool {
         // Shorter differences come from rounding.
         let longestIgnored = CMTime(value: 20, timescale: 1000)
+        let longestGap = CMTime(seconds: longestIgnoredGap, preferredTimescale: 1000)
         for part in shown {
             let offset = part.target.start - part.source.start
             var time = part.source.start
             var wrong = CMTime.zero
+            // By how much early frames cut short the last ones. Nothing warns of those that are too short.
+            var lost = CMTime.zero
             while time < part.source.end, !isCancelled() {
                 let next = min(source.time(from: time, by: 1), part.source.end)
                 guard next > time else { break }
@@ -482,11 +485,18 @@ enum Exporter {
                 // Halfway, and near both ends of longer frames, as another one may be shown for only a part of the
                 // time. Not right at the ends, as rounding can move them.
                 let middle = time + CMTimeMultiplyByRatio(end - time, multiplier: 1, divisor: 2)
-                var places = [middle]
-                if end - time > shortestComparedAtEnds { places += [time + longestIgnored, end - longestIgnored] }
+                // The second one of each pair counts if there's no picture at the first: small gaps are fine.
+                var places = [(middle, middle)]
+                if end - time > shortestComparedAtEnds {
+                    places += [(time + longestIgnored, min(time + longestGap, middle)),
+                               (end - longestIgnored, max(end - longestGap, middle))]
+                }
+                func size(at time: CMTime) -> Int64? { exported.dataSize(ofFrameAt: time + offset) }
+                lost = earlyFrame != nil && next - time <= longestGap ? lost + (next - end) : .zero
+                if lost > longestGap { return false }
                 // The source shows the same frame at all of them. It may have gaps of its own.
-                if end > time, let size = source.dataSize(ofFrameAt: middle),
-                   places.contains(where: { exported.dataSize(ofFrameAt: $0 + offset) != size }) {
+                if end > time, let expected = source.dataSize(ofFrameAt: middle),
+                   places.contains(where: { (size(at: $0) ?? size(at: $1)) != expected }) {
                     wrong = wrong + (end - time)
                     if wrong > longestIgnored { return false }
                 } else {
@@ -530,18 +540,27 @@ enum Exporter {
     }
 
     /// What a composed track shows, at the times where it is in the exported one.
-    private static func partsAsExported(of composed: AVCompositionTrack,
-                                        in exported: [AVAssetTrackSegment]) -> [CMTimeMapping] {
+    static func partsAsExported(of composed: AVCompositionTrack,
+                                in exported: [AVAssetTrackSegment]) -> [CMTimeMapping] {
         let edits = composed.segments.enumerated().filter { !$0.element.isEmpty }
         var parts = edits.map(\.element.timeMapping)
         // Rounding may shorten each range and each gap a little, which adds up.
         let starts = exported.filter { !$0.isEmpty }.map(\.timeMapping.target.start)
-        if starts.count == parts.count {
-            // A larger difference would be a mistake of the export.
-            for (i, edit) in edits.enumerated()
-            where abs((starts[i] - parts[i].target.start).seconds) <= Double(edit.offset) * 0.002 {
-                parts[i].target.start = starts[i]
+        var shift = CMTime.zero
+        for (i, edit) in edits.enumerated() {
+            let start = parts[i].target.start
+            // The export may have split or joined some of them.
+            let isSame = starts.count == parts.count
+            let found = isSame ? starts[i] : starts.min {
+                CMTimeAbsoluteValue($0 - start) < CMTimeAbsoluteValue($1 - start)
             }
+            // A larger difference would be a mistake of the export.
+            if let found, abs((found - start).seconds) <= Double(edit.offset) * 0.002 {
+                shift = found - start
+            } else if isSame {
+                shift = .zero
+            }
+            parts[i].target.start = start + shift
         }
         return parts
     }
