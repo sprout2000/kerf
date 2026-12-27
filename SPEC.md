@@ -67,7 +67,7 @@ After opening a video, Kerf scans the whole file in the background. Editing and 
 
 - **Keyframes** are shown as ticks on the timeline.
 - **Missing parts**, such as after a download that stopped early, can't be exported. Neither can segments that include them.
-- **Damaged parts** are H.264 or HEVC frames that are clearly broken. They can be exported, but stay damaged. Small damage isn't detected.
+- **Damaged parts** are H.264 or HEVC frames that are clearly broken. They can be exported, but stay damaged. Small damage isn't detected. In TS files, macOS sometimes can't read all pictures after damage. The part from there to the end is marked as damaged, too.
 
 Missing and damaged parts are hatched on the timeline, with lines in opposite directions, and a notice appears in the sidebar.
 
@@ -180,7 +180,7 @@ Both end where marked. A keyframe cut also starts exactly where marked in these 
 - There is no usable keyframe before the start.
 - In a merge, moving the start back would play the same frames twice.
 
-In HEVC videos with open GOPs, as x265 makes them by default, the few frames just before a keyframe also need the keyframe before it. Files from FFmpeg don't mark such keyframes, so macOS leaves these frames out of the export. If a segment would start with one of these, it starts up to a few frames earlier instead, whatever the cut mode. In a merge, it doesn't start before the end of the previous segment, so that no frames play twice.
+In HEVC videos with open GOPs, as x265 makes them by default, the few frames just before a keyframe also need the keyframe before it. Files from FFmpeg don't mark such keyframes, so macOS leaves these frames out of the export. If a segment would start with one of these, it starts up to a few frames earlier instead, whatever the cut mode. The same goes for H.264 videos with such frames. In a merge, it doesn't start before the end of the previous segment, so that no frames play twice.
 
 Some MOV files, such as those from some camcorders, mark keyframes as partial: a few frames shown just before one also need it. Kerf cuts there too, but the file then contains some hidden frames from before the cut, as with a precise cut.
 
@@ -192,6 +192,12 @@ Some MOV files, such as those from some camcorders, mark keyframes as partial: a
 - Before saving, Kerf checks the file for unexpected gaps and for later pictures that appear too early. If it finds any, it tries other ways to join the segments.
 - If an early picture can't be avoided, the file is still saved. Kerf shows the time and suggests exporting separate files.
 - Gaps of up to 0.1 seconds in total are ignored. So are early pictures in place of one that should be shown for 0.1 seconds or less: they are neither avoided nor mentioned.
+
+### Damaged TS files
+
+After damage in a TS file, macOS sometimes leaves out the last pictures of an exported part without an error, and the last one before them stands still. The file is still saved, and a message says from what time on. Up to 0.1 seconds are ignored.
+
+A segment inside a part that macOS can't read may contain pictures from another part of the video, or none that can be played. Kerf only marks the part as damaged; there may be no message after the export.
 
 ### Changed speed
 

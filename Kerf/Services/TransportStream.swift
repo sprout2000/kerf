@@ -34,10 +34,44 @@ enum TransportStream {
     }
 
     private static func isStream(_ track: AVAssetTrack) async throws -> Bool {
-        try await BlockingIO.run { _ in
-            guard let sample = track.makeSampleCursorAtFirstSampleInDecodeOrder() else { return false }
-            // See `KeyframeScanner.isMissing`.
-            return sample.currentSampleStorageRange.offset < 0
+        try await BlockingIO.run { _ in splitsFrames(track) }
+    }
+
+    /// Whether the format splits frames up, so that they have no location; see `KeyframeScanner.isMissing`.
+    static func splitsFrames(_ track: AVAssetTrack) -> Bool {
+        guard let sample = track.makeSampleCursorAtFirstSampleInDecodeOrder() else { return false }
+        return sample.currentSampleStorageRange.offset < 0
+    }
+
+    /// After damage, the system sometimes stops reading a stream early, without an error. The last picture then
+    /// stands still until the end. Returns when that starts in each of these ranges of `asset` it happened to,
+    /// if they were exported to `output` one after another. Other files don't have the problem.
+    static func lostPictures(in output: AVAsset, ranges: [CMTimeRange], of asset: AVAsset) async throws -> [CMTime] {
+        guard let track = try await asset.loadTracks(withMediaType: .video).first, try await isStream(track) else { return [] }
+        let shown = try await track.load(.timeRange)
+        guard let exportedTrack = try await output.loadTracks(withMediaType: .video).first else {
+            return ranges.map { $0.intersection(shown) }
+                .filter { $0.duration.seconds > Exporter.longestIgnoredGap }.map(\.start)
+        }
+        let source = try await FrameStepper.Source(track, duration: asset.load(.duration))
+        let exported = try await FrameStepper.Source(exportedTrack, duration: output.load(.duration))
+        return try await BlockingIO.run { isCancelled in
+            let (original, saved) = (source.frames(), exported.frames())
+            var lost: [CMTime] = []
+            var offset = CMTime.zero
+            for range in ranges where !isCancelled() {
+                defer { offset = offset + range.duration }
+                // The sound can go on after the video.
+                let end = min(range.end, shown.end)
+                guard end > range.start else { continue }
+                // The exported video may also end before its sound.
+                let time = saved.timeWithFrame(near: offset + (end - range.start) - KeyframeScanner.roundingGap)
+                let lastSaved = saved.frameRange(at: time).start
+                let lastShown = range.start + max(.zero, lastSaved - offset)
+                let next = original.frameRange(at: lastShown + KeyframeScanner.roundingGap).end
+                if (end - next).seconds > Exporter.longestIgnoredGap { lost.append(next) }
+            }
+            return lost
         }
     }
 

@@ -60,7 +60,7 @@ struct ContentView: View {
             Button("Show in Finder") { model.reveal(result.files) }
             Button("OK", role: .cancel) {}
         } message: { result in
-            Text(model.withSoundNote(result.message))
+            Text(model.withExportNotes(result.message))
         }
     }
 

@@ -342,6 +342,62 @@ final class KeyframeScannerTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), left, tolerance: 0.05))
     }
 
+    /// The system stops reading it before its end, but reports no error.
+    @Test func keyframesOfADamagedTransportStreamAreFound() async throws {
+        let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 150, in: folder)
+        // As the app opens it.
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let result = try await KeyframeScanner.scan(asset: asset, track: track)
+        let end = try await asset.load(.duration).seconds
+        #expect(result.keyframes.count >= 15)
+        #expect(zip(result.keyframes, result.keyframes.dropFirst()).allSatisfy(<))
+        #expect(isApproximately(try #require(result.damaged.last).end.seconds, end, tolerance: 0.2))
+    }
+
+    @Test func lostPicturesOfADamagedTransportStreamAreNoticed() async throws {
+        let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 150, in: folder)
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let end = try await asset.load(.duration).seconds
+        for (ranges, count) in [([range(0, end)], 1), ([range(0, 1), range(2, end)], 1), ([range(1, end), range(2, end)], 2),
+                                ([range(0, 1)], 0), ([range(0, 1), range(2, 3)], 0)] {
+            let output = folder.appendingPathComponent("\(UUID()).mov")
+            try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: .mov) { _ in }
+            let lost = try await TransportStream.lostPictures(in: AVURLAsset(url: output), ranges: ranges, of: asset)
+            #expect(lost.count == count)
+            #expect(lost.allSatisfy { $0.seconds > 10 && $0.seconds < end - 0.1 })
+        }
+    }
+
+    /// The sound can still be there, so that the export succeeds.
+    @Test func picturesThatEndBeforeTheSoundAreNoticed() async throws {
+        let stream = try await TestVideo.makeTransportStream(seconds: 4, damagedPackets: 0, in: folder)
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let sound = folder.appendingPathComponent("long.caf")
+        try TestVideo.writeSilence(seconds: 4, to: sound)
+        let soundOnly = try await TransportStream.lostPictures(
+            in: AVURLAsset(url: sound), ranges: [range(0.5, 1.5), range(2, 3)], of: asset)
+        #expect(soundOnly.map(\.seconds) == [0.5, 2])
+
+        let output = folder.appendingPathComponent("short-video.mov")
+        try await TestVideo.combine([(source, .video), (sound, .audio)], to: output) { _, _ in }
+        let lost = try await TransportStream.lostPictures(in: AVURLAsset(url: output), ranges: [range(0, 4)], of: asset)
+        #expect(lost.count == 1)
+        #expect(isApproximately(try #require(lost.first).seconds, 2, tolerance: 0.05))
+    }
+
+    @Test func intactTransportStreamsLoseNoPictures() async throws {
+        let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 0, in: folder)
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let end = try await asset.load(.duration).seconds
+        for ranges in [[range(0, end)], [range(0.51, 3.27)], [range(0, 1), range(2.03, end)]] {
+            let output = folder.appendingPathComponent("\(UUID()).mov")
+            try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: .mov) { _ in }
+            #expect(try await TransportStream.lostPictures(in: AVURLAsset(url: output), ranges: ranges, of: asset).isEmpty)
+        }
+        #expect(try await result(stream).damaged.isEmpty)
+    }
+
     /// The damage is copied, but may not spread to the rest.
     @Test func damageInTheMiddleDoesNotAffectOtherFrames() async throws {
         func frames(of url: URL) async throws -> [Data] {

@@ -19,6 +19,22 @@ struct MediaSummaryTests {
                 == "H.264 640×480 \(0.001.formatted()) fps")
     }
 
+    /// Such as those with pictures of chapters.
+    @Test func disabledVideoTracksAreLeftOut() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let hidden = try await TestVideo.make(seconds: 1, frameDuration: CMTime(value: 1, timescale: 10))
+        let shown = try await TestVideo.make(seconds: 1)
+        defer { [folder, hidden, shown].forEach { try? FileManager.default.removeItem(at: $0) } }
+        for (enabled, fps) in [([false, true], ["30"]), ([true, true], ["10", "30"]), ([false, false], ["10"])] {
+            let video = folder.appendingPathComponent("\(UUID()).mov")
+            try await TestVideo.combine([(hidden, .video), (shown, .video)], to: video) { i, track in
+                track.isEnabled = enabled[i]
+            }
+            let summary = await MediaSummary.describe(try await AVURLAsset(url: video).load(.tracks))
+            #expect(summary.components(separatedBy: " · ").map { $0.components(separatedBy: " ").suffix(2).first } == fps)
+        }
+    }
+
     /// Some old codecs have codes with control characters.
     @Test func unknownCodecsHaveReadableNames() {
         #expect(MediaSummary.codecName(kAudioFormatDVIIntelIMA) == "?")

@@ -83,11 +83,24 @@ extension TestVideo {
         return packets
     }
 
-    /// Puts the H.264 frames of `video` and two seconds of AAC silence into an MPEG transport stream, as
+    /// A transport stream of this length with a hole in its middle, in packets of 188 bytes. After a long one, the
+    /// system stops reading the stream before its end, but reports no error.
+    static func makeTransportStream(seconds: Int, damagedPackets: Int, in folder: URL) async throws -> URL {
+        let video = try await make(seconds: Double(seconds), keyframeInterval: 30)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let stream = try await makeTransportStream(from: video, seconds: seconds, in: folder)
+        var data = try Data(contentsOf: stream)
+        let start = data.count / 188 / 2 * 188
+        data.replaceSubrange(start..<(start + damagedPackets * 188), with: Data(count: damagedPackets * 188))
+        try data.write(to: stream)
+        return stream
+    }
+
+    /// Puts the H.264 frames of `video` and `seconds` of AAC silence into an MPEG transport stream, as
     /// TV recordings and camcorders do.
-    static func makeTransportStream(from video: URL, in folder: URL) async throws -> URL {
+    static func makeTransportStream(from video: URL, seconds: Int = 2, in folder: URL) async throws -> URL {
         let sound = folder.appendingPathComponent("sound.m4a")
-        try writeSilence(seconds: 2, compressed: true, to: sound)
+        try writeSilence(seconds: seconds, compressed: true, to: sound)
         var packets = try await streamPackets(of: sound)[...]
         let frames = try await samples(of: video, .video)
         let format = try #require(frames.first?.formatDescription)
