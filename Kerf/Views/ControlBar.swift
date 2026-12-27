@@ -126,41 +126,39 @@ private struct CurrentTimeLabel: View {
     }
 }
 
-/// Opens a slider.
+/// Opens a slider. As with the time, the size never depends on the volume.
 private struct VolumeButton: View {
     @ObservedObject var volume: PlaybackVolume
     @State private var showsSlider = false
+    private let title = Text("Volume", comment: "Label of the button and slider for how loud the video plays.")
 
     var body: some View {
         Button { showsSlider.toggle() } label: {
-            // The other symbol is narrower. The bar mustn't move.
-            Image(systemName: "speaker.wave.2.fill", variableValue: volume.level)
-                .opacity(volume.level > 0 ? 1 : 0)
-                .overlay { if volume.level == 0 { Image(systemName: "speaker.slash.fill") } }
+            Image(systemName: "speaker.wave.2.fill")
+                .hidden()
+                .overlay {
+                    if volume.level > 0 {
+                        Image(systemName: "speaker.wave.2.fill", variableValue: volume.level)
+                    } else {
+                        Image(systemName: "speaker.slash.fill")
+                    }
+                }
         }
-        .accessibilityLabel(Text("Volume", comment: "Label of the button and slider for how loud the video plays."))
+        .accessibilityLabel(title)
         .accessibilityValue(Text(volume.level, format: .percent.precision(.fractionLength(0))))
         .help("Playback volume (doesn't affect exports)")
         .popover(isPresented: $showsSlider, arrowEdge: .top) {
-            VolumeSlider(volume: volume)
+            Slider(value: $volume.level, in: 0...1) {
+                title
+            } minimumValueLabel: {
+                Image(systemName: "speaker.fill").accessibilityHidden(true)
+            } maximumValueLabel: {
+                Image(systemName: "speaker.wave.3.fill").accessibilityHidden(true)
+            }
+            .labelsHidden()
+            .frame(width: 200)
+            .padding(16)
         }
-    }
-}
-
-struct VolumeSlider: View {
-    @ObservedObject var volume: PlaybackVolume
-
-    var body: some View {
-        Slider(value: $volume.level, in: 0...1) {
-            Text("Volume", comment: "Label of the button and slider for how loud the video plays.")
-        } minimumValueLabel: {
-            Image(systemName: "speaker.fill").accessibilityHidden(true)
-        } maximumValueLabel: {
-            Image(systemName: "speaker.wave.3.fill").accessibilityHidden(true)
-        }
-        .labelsHidden()
-        .frame(width: 200)
-        .padding(16)
     }
 }
 
