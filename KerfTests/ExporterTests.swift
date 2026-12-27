@@ -672,6 +672,28 @@ final class ExporterExportTests {
         }
     }
 
+    /// Such a frame isn't worth a warning, so it mustn't look like a wrong one either.
+    @Test func anEarlyFrameThatCutsAShortOneShorterIsAccepted() async throws {
+        // Each frame is shown for 60 ms. The one at 2.7 s is a keyframe, whose size differs.
+        let video = try await TestVideo.make(seconds: 4, frameTimes: (0..<66).map { $0 * 36 }, keepsFrameOrder: true)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let asset = AVURLAsset(url: video)
+        let expected = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 1.2), range(2.4, 3.6)],
+                                                          placement: .unchanged)
+        // The keyframe comes 30 ms too early.
+        let early = try await Exporter.makeComposition(
+            asset: asset, ranges: [range(0, 1.2), range(2.4, 2.67), range(2.7, 2.73), range(2.7, 3.6)],
+            placement: .unchanged)
+        let output = folder.appendingPathComponent("early.mov")
+        try await Exporter.export(asset: early, timeRange: nil, to: output, fileType: .mov) { _ in }
+        func check(acceptsEarlyFrames: Bool) async throws {
+            try await Exporter.checkFrames(in: AVURLAsset(url: output), composition: expected, source: asset,
+                                           acceptsEarlyFrames: acceptsEarlyFrames)
+        }
+        try await check(acceptsEarlyFrames: true)
+        await #expect(throws: Exporter.WrongFrames.self) { try await check(acceptsEarlyFrames: false) }
+    }
+
     /// The system saves such exports with wrong or missing frames, and reports no error.
     @Test func wrongFramesAtAChangedSpeedAreNotSaved() async throws {
         // Slower from 3 to 8 s.

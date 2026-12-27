@@ -449,13 +449,17 @@ enum Exporter {
             let isRight = try await BlockingIO.run { isCancelled in
                 let early = !acceptsEarlyFrames ? []
                     : earlyFrames(in: exported.frames(), segments: shown, of: original.frames(),
-                                  isCancelled: isCancelled).filter { !overlap(changed, $0.segments) }
+                                  longerThan: shortestComparedAtEnds.seconds, isCancelled: isCancelled)
+                        .filter { !overlap(changed, $0.segments) }
                 return showsSameFrames(exported.frames(), shown: shown, of: original.frames(),
                                        early: early, isCancelled: isCancelled)
             }
             guard isRight else { throw WrongFrames() }
         }
     }
+
+    /// Only the middle of shorter frames is compared.
+    private static let shortestComparedAtEnds = CMTime(value: 40, timescale: 1000)
 
     /// Tells frames apart by the size of their data, which the export doesn't change. Their times alone
     /// wouldn't do: at a constant frame rate, those of a wrong frame can be the same. `shown` maps the parts of
@@ -475,18 +479,14 @@ enum Exporter {
                 let place = CMTimeRange(start: time + offset, end: next + offset)
                 let earlyFrame = early.first { $0.cutShort.start == time && place.containsTime($0.time) }
                 let end = earlyFrame.map { $0.time - offset } ?? next
-                // Not right at the start and the end, as rounding can move them. The next frame may come too early,
-                // so halfway isn't enough.
-                var toCompare = [time + CMTimeMultiplyByRatio(end - time, multiplier: 1, divisor: 2)]
-                if end - time > longestIgnored + longestIgnored {
-                    toCompare += [time + longestIgnored, end - longestIgnored]
-                }
-                // The source may have gaps of its own.
-                let isWrong = toCompare.contains { time in
-                    guard let size = source.dataSize(ofFrameAt: time) else { return false }
-                    return size != exported.dataSize(ofFrameAt: time + offset)
-                }
-                if end > time, isWrong {
+                // Halfway, and near both ends of longer frames, as another one may be shown for only a part of the
+                // time. Not right at the ends, as rounding can move them.
+                let middle = time + CMTimeMultiplyByRatio(end - time, multiplier: 1, divisor: 2)
+                var places = [middle]
+                if end - time > shortestComparedAtEnds { places += [time + longestIgnored, end - longestIgnored] }
+                // The source shows the same frame at all of them. It may have gaps of its own.
+                if end > time, let size = source.dataSize(ofFrameAt: middle),
+                   places.contains(where: { exported.dataSize(ofFrameAt: $0 + offset) != size }) {
                     wrong = wrong + (end - time)
                     if wrong > longestIgnored { return false }
                 } else {
@@ -522,7 +522,7 @@ enum Exporter {
             let segments = partsAsExported(of: track.composed, in: exported.segments)
             let early = try await BlockingIO.run { isCancelled in
                 earlyFrames(in: exported.frames(), segments: segments, of: original.frames(),
-                            isCancelled: isCancelled)
+                            longerThan: longestIgnoredGap, isCancelled: isCancelled)
             }
             if let first = early.first { return first.time }
         }
@@ -556,8 +556,9 @@ enum Exporter {
         var segments: [CMTimeRange]
     }
 
-    private static func earlyFrames(in exported: FrameStepper, segments: [CMTimeMapping],
-                                    of source: FrameStepper, isCancelled: () -> Bool) -> [EarlyFrame] {
+    /// Only looks at frames of the source that are shown for longer than `shortest` seconds.
+    private static func earlyFrames(in exported: FrameStepper, segments: [CMTimeMapping], of source: FrameStepper,
+                                    longerThan shortest: Double, isCancelled: () -> Bool) -> [EarlyFrame] {
         var found: [EarlyFrame] = []
         // How far from the start and end of a frame to look. Shorter mistakes are hard to notice.
         let margin = CMTime(value: 20, timescale: 1000)
@@ -574,7 +575,7 @@ enum Exporter {
             while time + offset < limit, !isCancelled() {
                 let next = min(source.time(from: time, by: 1), segment.source.end)
                 guard next > time else { break }
-                if (next - time).seconds > longestIgnoredGap {
+                if (next - time).seconds > shortest {
                     func isEarly(at time: CMTime) -> Bool {
                         guard let age = source.age(ofFrameAt: time),
                               let exportedAge = exported.age(ofFrameAt: time + offset) else { return false }
