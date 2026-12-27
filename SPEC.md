@@ -197,6 +197,8 @@ Some MOV files, such as those from some camcorders, mark keyframes as partial: a
 
 After damage in a TS file, macOS sometimes leaves out the last pictures of an exported part without an error, and the last one before them stands still. The file is still saved, and a message says from what time on. Up to 0.1 seconds are ignored.
 
+A segment inside a part that macOS can't read may contain pictures from another part of the video, or none that can be played. Kerf only marks the part as damaged; there may be no message after the export.
+
 ### Changed speed
 
 macOS often exports the wrong pictures if a part of the video plays faster or slower than it was recorded. Kerf compares the pictures in the exported file with those of such a video before saving. If they differ, it tries another way to export them. If that doesn't work either, it saves nothing and says why. Segments that leave out the part can be exported.

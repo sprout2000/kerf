@@ -134,7 +134,7 @@ enum KeyframeScanner {
                 }
                 if sample.attachments[.permanentEmptyMedia] != nil { isComplete = true }
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
-                lastRead = sample.decodeTimeStamp.isValid ? sample.decodeTimeStamp : sample.presentationTimeStamp
+                lastRead = decodeTime(of: sample)
                 end = max(end, sample.presentationTimeStamp + sample.duration)
 
                 let attachments = sample.sampleAttachments.first
@@ -160,8 +160,10 @@ enum KeyframeScanner {
                             shown(missing, across: reorderingGap, edits: edits))
                 }
                 // After damage in a transport stream, the reader can stop early even though the file is there.
+                // It does so at the same frame each time, unlike when the file can't be read for a moment.
                 if reader.status == .completed, !isAtEnd, hasKeyframes, edits.count == 1, end.isNumeric,
-                   TransportStream.splitsFrames(track), file.canRead {
+                   TransportStream.splitsFrames(track), file.canRead,
+                   try lastFrameRead(of: track, asset: asset, isCancelled: isCancelled) == lastRead {
                     let rest = CMTimeRange(start: end, end: max(end, edits[0].source.end))
                     let later = keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: edits) }
                     return (Result(keyframes: (times + later).sorted(),
@@ -172,6 +174,29 @@ enum KeyframeScanner {
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
             return (Result(keyframes: times.sorted(), damaged: damaged), [])
         }
+    }
+
+    /// When the last frame that a reader gets to is decoded.
+    private static func lastFrameRead(of track: AVAssetTrack, asset: AVAsset,
+                                      isCancelled: () -> Bool) throws -> CMTime {
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        output.alwaysCopiesSampleData = false
+        reader.add(output)
+        var last = CMTime.negativeInfinity
+        guard reader.startReading() else { return last }
+        while let sample = output.copyNextSampleBuffer() {
+            if isCancelled() {
+                reader.cancelReading()
+                throw CancellationError()
+            }
+            if CMSampleBufferGetNumSamples(sample) > 0 { last = decodeTime(of: sample) }
+        }
+        return last
+    }
+
+    private static func decodeTime(of sample: CMSampleBuffer) -> CMTime {
+        sample.decodeTimeStamp.isValid ? sample.decodeTimeStamp : sample.presentationTimeStamp
     }
 
     /// Decoding can also start at a partial sync frame, but not show the frames stored after it and shown before.

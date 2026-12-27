@@ -369,6 +369,23 @@ final class KeyframeScannerTests {
         }
     }
 
+    /// The sound can still be there, so that the export succeeds.
+    @Test func picturesThatEndBeforeTheSoundAreNoticed() async throws {
+        let stream = try await TestVideo.makeTransportStream(seconds: 4, damagedPackets: 0, in: folder)
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let sound = folder.appendingPathComponent("long.caf")
+        try TestVideo.writeSilence(seconds: 4, to: sound)
+        let soundOnly = try await TransportStream.lostPictures(
+            in: AVURLAsset(url: sound), ranges: [range(0.5, 1.5), range(2, 3)], of: asset)
+        #expect(soundOnly.map(\.seconds) == [0.5, 2])
+
+        let output = folder.appendingPathComponent("short-video.mov")
+        try await TestVideo.combine([(source, .video), (sound, .audio)], to: output) { _, _ in }
+        let lost = try await TransportStream.lostPictures(in: AVURLAsset(url: output), ranges: [range(0, 4)], of: asset)
+        #expect(lost.count == 1)
+        #expect(isApproximately(try #require(lost.first).seconds, 2, tolerance: 0.05))
+    }
+
     @Test func intactTransportStreamsLoseNoPictures() async throws {
         let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 0, in: folder)
         let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
