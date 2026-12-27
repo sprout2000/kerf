@@ -77,7 +77,7 @@ Missing and damaged parts are hatched on the timeline, with lines in opposite di
 | --- | --- |
 | Video | The picture, with its aspect ratio kept |
 | Timeline | Keyframe ticks, segments, hatched parts, and the playhead (a red line) |
-| Control bar | Current time and duration, playback and navigation, **Start** and **End**, snapshot, and the list of shortcuts. In a narrow window, only icons are shown |
+| Control bar | Current time and duration, playback and navigation, **Start** and **End**, volume, snapshot, and the list of shortcuts. In a narrow window, only icons are shown |
 | Sidebar | The segment list, video details (codecs, resolution, frame rate), number of keyframes, total marked length, and **Export** |
 
 - Times are shown as `HH:MM:SS.mmm`, such as `00:01:02.345`.
@@ -107,6 +107,7 @@ Missing and damaged parts are hatched on the timeline, with lines in opposite di
 - The playhead can move by a frame, a second, or a keyframe. This pauses playback, but going to the start or end of the video doesn't.
 - Playing from the end starts again from the beginning.
 - The display stays awake during playback.
+- The speaker button in the control bar opens a slider for the volume. It's kept for other videos and the next launch, and doesn't affect exports.
 - Frame steps use the actual times of the frames, so they also work with variable frame rates.
 - Kerf beeps if there is no previous or next keyframe.
 

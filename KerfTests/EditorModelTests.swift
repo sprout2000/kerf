@@ -588,6 +588,26 @@ final class EditorModelTests {
         #expect(!isFocused(NSWindow()))
     }
 
+    @Test func thePlaybackVolumeIsRemembered() throws {
+        let suite = "kerf-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let model = EditorModel(defaults: defaults)
+        #expect(model.playbackVolume.level == 1)
+        #expect(model.player.volume == 1)
+
+        model.playbackVolume.level = 0.25
+        #expect(model.player.volume == 0.25)
+        // After the next launch.
+        let next = EditorModel(defaults: defaults)
+        #expect(next.playbackVolume.level == 0.25)
+        #expect(next.player.volume == 0.25)
+
+        // Anything can be in the settings.
+        defaults.set(7.5, forKey: PlaybackVolume.key)
+        #expect(EditorModel(defaults: defaults).player.volume == 1)
+    }
+
     /// Not the default on macOS.
     @Test func theDisplayStaysAwakeDuringPlayback() {
         #expect(model.player.preventsDisplaySleepDuringVideoPlayback)

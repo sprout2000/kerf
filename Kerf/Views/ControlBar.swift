@@ -13,7 +13,7 @@ struct ControlBar: View {
     }
 
     private var bar: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             // Time
             VStack(alignment: .leading, spacing: 2) {
                 CurrentTimeLabel(playhead: model.playhead, isPlaying: model.isPlaying)
@@ -74,6 +74,8 @@ struct ControlBar: View {
                 .help("Set the cut end of the selected segment to the playhead (O)")
                 .disabled(model.selectedSegment == nil)
 
+                VolumeButton(volume: model.playbackVolume)
+
                 Button { model.saveSnapshot() } label: {
                     Image(systemName: "camera")
                 }
@@ -121,6 +123,44 @@ private struct CurrentTimeLabel: View {
                     .accessibilityLabel("Playhead")
                     .accessibilityValue(TimeFormat.spoken(playhead.accessibilityTime(isPlaying: isPlaying)))
             }
+    }
+}
+
+/// Opens a slider.
+private struct VolumeButton: View {
+    @ObservedObject var volume: PlaybackVolume
+    @State private var showsSlider = false
+
+    var body: some View {
+        Button { showsSlider.toggle() } label: {
+            // The other symbol is narrower. The bar mustn't move.
+            Image(systemName: "speaker.wave.2.fill", variableValue: volume.level)
+                .opacity(volume.level > 0 ? 1 : 0)
+                .overlay { if volume.level == 0 { Image(systemName: "speaker.slash.fill") } }
+        }
+        .accessibilityLabel(Text("Volume", comment: "Label of the button and slider for how loud the video plays."))
+        .accessibilityValue(Text(volume.level, format: .percent.precision(.fractionLength(0))))
+        .help("Playback volume (doesn't affect exports)")
+        .popover(isPresented: $showsSlider, arrowEdge: .top) {
+            VolumeSlider(volume: volume)
+        }
+    }
+}
+
+struct VolumeSlider: View {
+    @ObservedObject var volume: PlaybackVolume
+
+    var body: some View {
+        Slider(value: $volume.level, in: 0...1) {
+            Text("Volume", comment: "Label of the button and slider for how loud the video plays.")
+        } minimumValueLabel: {
+            Image(systemName: "speaker.fill").accessibilityHidden(true)
+        } maximumValueLabel: {
+            Image(systemName: "speaker.wave.3.fill").accessibilityHidden(true)
+        }
+        .labelsHidden()
+        .frame(width: 200)
+        .padding(16)
     }
 }
 
