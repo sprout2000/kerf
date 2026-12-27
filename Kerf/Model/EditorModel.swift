@@ -318,7 +318,8 @@ final class EditorModel: ObservableObject {
     /// what is exported must not change unseen. The same goes for the question whether to discard
     /// the segments. Nor can anything be started while quitting.
     var canOpen: Bool { !isExporting && !isExportSheetPresented && !isConfirmingDiscard && !isQuitting }
-    /// Not behind a message either: it may name segments by their numbers.
+    /// Not behind a message either: it may name segments by their numbers. All edits check this themselves, as
+    /// a button that was pressed before the message opened still acts when it's released.
     var canEdit: Bool { hasVideo && canOpen && errorMessage == nil && exportResult == nil }
     var canExport: Bool { canEdit && !enabledSegments.isEmpty }
     var canSaveSnapshot: Bool { hasVideo && !isQuitting }
@@ -914,8 +915,6 @@ final class EditorModel: ObservableObject {
         return segment
     }
 
-    // A button that was pressed before a message opened still acts when it's released, so these check `canEdit`.
-
     func addSegment() {
         guard canEdit else { return }
         let start = exactTime
@@ -992,7 +991,7 @@ final class EditorModel: ObservableObject {
     }
 
     func moveEdge(of id: Segment.ID, start: Double? = nil, end: Double? = nil) {
-        guard let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        guard canEdit, let i = segments.firstIndex(where: { $0.id == id }) else { return }
         // An edge that is already past its limit stays put, instead of being pushed out.
         if let start {
             let latest = max(segments[i].start, latestStart(to: segments[i].end))
