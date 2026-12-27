@@ -310,9 +310,13 @@ enum Exporter {
     /// An asset goes on with the file it was loaded from, even if that is renamed or replaced. So make
     /// and load the copy right along with it: later, there could be another video at the URL.
     static func secondCopy(of asset: AVAsset) -> AVURLAsset? {
-        guard let url = (asset as? AVURLAsset)?.url,
-              var components = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
-        components.fragment = "2"
+        (asset as? AVURLAsset).flatMap { anotherAsset(for: $0.url, number: 2) }
+    }
+
+    /// Assets with different numbers are different files to an export.
+    static func anotherAsset(for url: URL, number: Int) -> AVURLAsset? {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
+        components.fragment = String(number)
         return components.url.map { AVURLAsset(url: $0, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]) }
     }
 
@@ -609,16 +613,24 @@ enum Exporter {
         let hasCuts = hasGapsOrOverlaps(ranges)
         // Without those that change nothing.
         var compositions: [AVMutableComposition] = []
+        var usedPlacements: [CutPlacement] = []
         for placement in hasCuts ? placements : [.unchanged] {
             let composition = try await makeComposition(asset: asset, copy: copy, ranges: ranges, placement: placement)
             if !compositions.contains(where: { videoRanges(of: $0) == videoRanges(of: composition) }) {
                 compositions.append(composition)
+                usedPlacements.append(placement)
             }
         }
+        let mayReachEnd = try await TransportStream.mayReachEnd(ranges, of: asset)
         // If there may be another attempt, each only fills half of what is left, so that the progress never
         // goes back.
         var progressStart = 0.0
-        func exportOnce(_ composition: AVMutableComposition, acceptsEarlyFrame: Bool) async throws -> MergedExport {
+        func exportOnce(_ index: Int, acceptsEarlyFrame: Bool) async throws -> MergedExport {
+            var composition = compositions[index]
+            // Each attempt reads it again.
+            if mayReachEnd, let own = try await TransportStream.ownAsset(for: asset, at: source?.currentURL) {
+                composition = try await makeComposition(asset: own, ranges: ranges, placement: usedPlacements[index])
+            }
             let start = progressStart
             let share = compositions.count == 1 ? 1 : (1 - start) / 2
             progressStart += share
@@ -653,7 +665,7 @@ enum Exporter {
         }
         let merged: MergedExport
         do {
-            merged = try await exportFirstUsable(compositions, export: exportOnce)
+            merged = try await exportFirstUsable(Array(compositions.indices), export: exportOnce)
         } catch {
             throw await explained(error, in: asset, ranges: ranges)
         }
@@ -902,8 +914,12 @@ enum Exporter {
         }
 
         func attempt() async throws -> URL {
-            let (session, workFolder, work) = try await BlockingIO.runToEnd {
-                guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough)
+            var assetToRead = asset
+            if let timeRange, try await TransportStream.mayReachEnd([timeRange], of: asset) {
+                assetToRead = try await TransportStream.ownAsset(for: asset, at: source?.currentURL) ?? asset
+            }
+            let (session, workFolder, work) = try await BlockingIO.runToEnd { [assetToRead] in
+                guard let session = AVAssetExportSession(asset: assetToRead, presetName: AVAssetExportPresetPassthrough)
                 else { throw ExportError.sessionUnavailable }
                 guard session.supportedFileTypes.contains(fileType) else {
                     throw ExportError.unsupportedFileType(fileType)

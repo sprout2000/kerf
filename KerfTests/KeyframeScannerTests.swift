@@ -280,6 +280,29 @@ final class KeyframeScannerTests {
         }
     }
 
+    /// The same goes for exports to the end of a stream.
+    @Test func exportsOfTransportStreamsUseAnotherAsset() async throws {
+        let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
+        for (video, isStream) in [(source, false), (stream, true)] {
+            let asset = AVURLAsset(url: video, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            let own = try await TransportStream.ownAsset(for: asset)
+            #expect((own != nil) == isStream)
+            guard let own else { continue }
+            // Exports tell them apart by their URLs, also from the copy for merges.
+            let urls = [asset.url, own.url, try #require(Exporter.secondCopy(of: own)).url]
+            #expect(Set(urls).count == 3 && Set(urls.map(\.path)).count == 1)
+        }
+    }
+
+    @Test func onlyExportsNearTheEndOpenTheStreamAgain() async throws {
+        let long = try await TestVideo.make(seconds: 20)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let asset = AVURLAsset(url: long)
+        #expect(try await !TransportStream.mayReachEnd([range(0, 5)], of: asset))
+        #expect(try await TransportStream.mayReachEnd([range(0, 5), range(6, 20)], of: asset))
+        #expect(try await TransportStream.mayReachEnd([range(0, 19.5)], of: asset))
+    }
+
     /// As while it's still being recorded. The keyframes have to be those of the video that was opened.
     @Test func aTransportStreamThatChangedIsNotReadAgain() async throws {
         let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
@@ -291,6 +314,7 @@ final class KeyframeScannerTests {
 
         try complete.write(to: stream)
         #expect(try await KeyframeScanner.trackToRead(track, of: asset).asset === asset)
+        #expect(try await TransportStream.ownAsset(for: asset) == nil)
     }
 
     /// They don't say how long they should be, so one that was cut off is just a shorter video.
