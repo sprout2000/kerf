@@ -363,8 +363,9 @@ final class EditorModelTests {
     @Test(arguments: ["Notes", "Clips.mov"])
     func foldersBesideAVideoDoNotMatter(name: String) async throws {
         let folder = URL(fileURLWithPath: "/\(name)", isDirectory: true)
+        let editingSession = model.editingSession
         #expect(model.open([folder, source]))
-        try await wait(for: "the video") { model.loadingURL == nil }
+        try await wait(for: "the video") { model.loadingURL == nil && model.editingSession != editingSession }
         #expect(model.url == source)
         // The message would come right after the video.
         try await Task.sleep(for: .milliseconds(200))

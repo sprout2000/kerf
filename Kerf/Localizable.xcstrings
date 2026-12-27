@@ -3740,7 +3740,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ein Teil dieses Videos wird schneller oder langsamer abgespielt, als er aufgenommen wurde. macOS kann ihn ohne Neucodierung nicht korrekt exportieren. Segmente ohne diesen Teil lassen sich weiterhin exportieren."
+            "value" : "Ein Teil dieses Videos wird schneller oder langsamer abgespielt, als er aufgenommen wurde. macOS kann ihn ohne Neukodierung nicht korrekt exportieren. Segmente ohne diesen Teil lassen sich weiterhin exportieren."
           }
         },
         "es" : {
