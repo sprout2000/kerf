@@ -324,12 +324,24 @@ final class EditorModelTests {
         #expect(model.url == video)
     }
 
-    @Test(arguments: ["other.mkv", "other.mov alias", "other.movのエイリアス", "other"])
+    @Test(arguments: ["other.mkv", "other.webm", "other.wmv", "other.mov alias", "other.movのエイリアス", "other"])
     func ignoredFilesThatMayBeVideosAreMentioned(name: String) async throws {
         #expect(model.open([source.deletingLastPathComponent().appendingPathComponent(name), source]))
         try await wait(for: "message") { model.errorMessage != nil }
         #expect(model.errorMessage == String(localized: "Only one video can be open at a time. The others were ignored."))
         #expect(model.url == source)
+    }
+
+    @Test(arguments: ["LICENSE", "video.srt"])
+    func theErrorNamesTheVideoThatCannotBePlayed(otherName: String) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = [otherName, "video.webm"].map(folder.appendingPathComponent)
+        for file in files { try Data("other".utf8).write(to: file) }
+
+        #expect(model.open(files))
+        try await wait(for: "message") { model.errorMessage != nil }
+        #expect(model.errorMessage?.contains("video.webm") == true)
     }
 
     /// Without the name of a video among the files, one that may be a video is tried.
