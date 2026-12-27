@@ -191,6 +191,7 @@ Some MOV files, such as those from some camcorders, mark keyframes as partial: a
 - If segments overlap, the overlapping part plays once for each of them.
 - Before saving, Kerf checks the file for unexpected gaps and for later pictures that appear too early. If it finds any, it tries other ways to join the segments.
 - If an early picture can't be avoided, the file is still saved. Kerf shows the time and suggests exporting separate files.
+- Gaps of up to 0.1 seconds in total are ignored. So are early pictures in place of one that should be shown for 0.1 seconds or less: they are neither avoided nor mentioned.
 
 ### Changed speed
 
