@@ -64,6 +64,7 @@ struct ContentViewTests {
     private func close(_ alert: NSWindow?, showing text: String) throws {
         #expect(texts(in: alert).contains(text))
         let buttons = try subviews(under: #require(alert?.contentView)).compactMap { $0 as? NSButton }
-        try #require(buttons.first { $0.title == "OK" }).performClick(nil)
+        let title = String(localized: "OK")
+        try #require(buttons.first { $0.title == title }).performClick(nil)
     }
 }
