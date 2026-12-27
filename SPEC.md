@@ -171,7 +171,7 @@ Missing and damaged parts are hatched on the timeline, with lines in opposite di
 | | Keyframe cut | Precise cut |
 | --- | --- | --- |
 | Starts at | The last keyframe before the marked start | Exactly the marked start |
-| Advantage | Plays the same everywhere | Doesn't play anything extra |
+| Advantage | Plays the same everywhere | Doesn't play anything extra, except as described below |
 | Drawback | May begin slightly earlier than marked | The hidden frames stay in the file and appear in software that ignores edit lists |
 
 Both end where marked. A keyframe cut also starts exactly where marked in these cases:
@@ -179,6 +179,8 @@ Both end where marked. A keyframe cut also starts exactly where marked in these 
 - The keyframe scan hasn't finished, or it failed.
 - There is no usable keyframe before the start.
 - In a merge, moving the start back would play the same frames twice.
+
+In HEVC videos with open GOPs, as x265 makes them by default, the few frames just before a keyframe also need the keyframe before it. Files from FFmpeg don't mark such keyframes, so macOS leaves these frames out of the export. If a segment would start with one of these, it starts up to a few frames earlier instead, whatever the cut mode. In a merge, it doesn't start before the end of the previous segment, so that no frames play twice.
 
 Some MOV files, such as those from some camcorders, mark keyframes as partial: a few frames shown just before one also need it. Kerf cuts there too, but the file then contains some hidden frames from before the cut, as with a precise cut.
 
