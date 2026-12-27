@@ -436,8 +436,8 @@ enum Exporter {
 
     /// Throws if an exported composition of `source` shows other frames than it should. Early frames only count
     /// if `acceptsEarlyFrames` is false, or if the changed speed may be what makes them wrong.
-    private static func checkFrames(in output: AVAsset, composition: AVComposition, source: AVAsset,
-                                    acceptsEarlyFrames: Bool) async throws {
+    static func checkFrames(in output: AVAsset, composition: AVComposition, source: AVAsset,
+                            acceptsEarlyFrames: Bool) async throws {
         for track in try await videoTracks(of: output, composition: composition, source: source) {
             let exported = try await FrameStepper.Source(track.exported, duration: output.load(.duration))
             let original = try await FrameStepper.Source(track.original, duration: source.load(.duration))
@@ -475,11 +475,18 @@ enum Exporter {
                 let place = CMTimeRange(start: time + offset, end: next + offset)
                 let earlyFrame = early.first { $0.cutShort.start == time && place.containsTime($0.time) }
                 let end = earlyFrame.map { $0.time - offset } ?? next
-                // Halfway, as rounding can move the start and the end.
-                let middle = time + CMTimeMultiplyByRatio(end - time, multiplier: 1, divisor: 2)
+                // Not right at the start and the end, as rounding can move them. The next frame may come too early,
+                // so halfway isn't enough.
+                var toCompare = [time + CMTimeMultiplyByRatio(end - time, multiplier: 1, divisor: 2)]
+                if end - time > longestIgnored + longestIgnored {
+                    toCompare += [time + longestIgnored, end - longestIgnored]
+                }
                 // The source may have gaps of its own.
-                if end > time, let size = source.dataSize(ofFrameAt: middle),
-                   size != exported.dataSize(ofFrameAt: middle + offset) {
+                let isWrong = toCompare.contains { time in
+                    guard let size = source.dataSize(ofFrameAt: time) else { return false }
+                    return size != exported.dataSize(ofFrameAt: time + offset)
+                }
+                if end > time, isWrong {
                     wrong = wrong + (end - time)
                     if wrong > longestIgnored { return false }
                 } else {

@@ -645,6 +645,33 @@ final class ExporterExportTests {
         return AVURLAsset(url: video, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
     }
 
+    /// The middle of the frame is right in all of these.
+    @Test func aFrameThatIsOnlyWrongNearItsStartOrEndIsNoticed() async throws {
+        // One frame is shown from 0.6 to 4.6 s.
+        let still = try await TestVideo.makeStill()
+        defer { try? FileManager.default.removeItem(at: still) }
+        let asset = AVURLAsset(url: still)
+        let expected = try await Exporter.makeComposition(asset: asset, ranges: [range(1, 3)])
+        for (name, ranges, isRight) in [
+            ("right", [range(1, 3)], true),
+            ("start", [range(0, 0.03), range(1.03, 3)], false),
+            ("end", [range(1, 2.9), range(0, 0.1)], false),
+        ] {
+            let composition = try await Exporter.makeComposition(asset: asset, ranges: ranges, placement: .unchanged)
+            let output = folder.appendingPathComponent("\(name).mov")
+            try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
+            func check() async throws {
+                try await Exporter.checkFrames(in: AVURLAsset(url: output), composition: expected, source: asset,
+                                               acceptsEarlyFrames: false)
+            }
+            if isRight {
+                try await check()
+            } else {
+                await #expect(throws: Exporter.WrongFrames.self, "\(name)") { try await check() }
+            }
+        }
+    }
+
     /// The system saves such exports with wrong or missing frames, and reports no error.
     @Test func wrongFramesAtAChangedSpeedAreNotSaved() async throws {
         // Slower from 3 to 8 s.
