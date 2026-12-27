@@ -384,7 +384,7 @@ enum Exporter {
     }
 
     /// In seconds.
-    private static let longestIgnoredGap = 0.1
+    static let longestIgnoredGap = 0.1
 
     /// Whether some of the video plays faster or slower than it was recorded, or stands still. The system
     /// often exports the wrong frames of such videos, without an error. False as well if this can't be found
@@ -1096,7 +1096,7 @@ enum Exporter {
         }
     }
 
-    private static func canRead(_ file: URL) -> Bool {
+    static func canRead(_ file: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
         defer { try? handle.close() }
         return (try? handle.read(upToCount: 1))?.isEmpty == false

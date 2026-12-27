@@ -5947,6 +5947,47 @@
         }
       }
     },
+    "This video is damaged, and macOS couldn't export all of its pictures. From around %@ in this video, the picture stands still until the end of the segment." : {
+      "comment" : "After an export: one or more times such as 00:01:02.345.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dieses Video ist beschädigt, und macOS konnte nicht alle Bilder exportieren. Ab etwa %@ in diesem Video steht das Bild bis zum Ende des Segments still."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Este vídeo está dañado y macOS no ha podido exportar todas las imágenes. Desde aproximadamente %@ de este vídeo, la imagen queda congelada hasta el final del segmento."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Cette vidéo est endommagée et macOS n’a pas pu exporter toutes les images. À partir d’environ %@ dans cette vidéo, l’image reste figée jusqu’à la fin du segment."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "この動画は壊れているため、macOSが一部の映像を書き出せませんでした。元の動画の%@付近からセグメントの終わりまで、映像が止まったままになります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Este vídeo está danificado e o macOS não conseguiu exportar todas as imagens. A partir de cerca de %@ deste vídeo, a imagem fica parada até o fim do segmento."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此视频已损坏，macOS 未能导出全部画面。从此视频的 %@ 附近开始，画面会静止不动，直到片段结束。"
+          }
+        }
+      }
+    },
     "This video's chapters will be left out. QuickTime (.mov) files keep them." : {
       "localizations" : {
         "de" : {

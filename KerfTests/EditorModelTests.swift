@@ -2905,6 +2905,25 @@ final class EditorModelTests {
         #expect(isMentioned)
     }
 
+    /// The export itself reports no error.
+    @Test(arguments: [ExportMode.separate, .merge])
+    func lostPicturesAreMentioned(mode: ExportMode) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 150, in: folder)
+        try #require(await model.load(stream))
+        for (end, isIncluded) in [(model.duration, true), (2, false)] {
+            model.segments = [Segment(start: 0.5, end: end, colorIndex: 0)]
+            startExport(of: model, to: folder, mode: mode)
+            try await wait(for: "the export") { !model.isExporting }
+            #expect(model.errorMessage == nil)
+            let result = try #require(model.exportResult)
+            #expect((model.exportPictureNote != nil) == isIncluded)
+            #expect((model.withExportNotes(result.message) != result.message) == isIncluded)
+            model.exportResult = nil
+        }
+    }
+
     @Test func stoppingAnExportWaitsForItsCleanUp() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -125,6 +125,7 @@ enum KeyframeScanner {
             // can't tell: an earlier one, or its hidden frames, may reach the last frame.
             var isComplete = false
             var lastRead = CMTime.negativeInfinity
+            var end = CMTime.negativeInfinity
             while let sample = output.copyNextSampleBuffer() {
                 if isCancelled() {
                     // Not from another thread: that isn't allowed during `copyNextSampleBuffer`.
@@ -134,6 +135,7 @@ enum KeyframeScanner {
                 if sample.attachments[.permanentEmptyMedia] != nil { isComplete = true }
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
                 lastRead = sample.decodeTimeStamp.isValid ? sample.decodeTimeStamp : sample.presentationTimeStamp
+                end = max(end, sample.presentationTimeStamp + sample.duration)
 
                 let attachments = sample.sampleAttachments.first
                 let isSync = isKeyframe(attachments)
@@ -156,6 +158,14 @@ enum KeyframeScanner {
                     return (Result(keyframes: keyframes.flatMap { shown($0, edits: edits) }.sorted(),
                                    damaged: damaged),
                             shown(missing, across: reorderingGap, edits: edits))
+                }
+                // After damage in a transport stream, the reader can stop early even though the file is there.
+                if reader.status == .completed, !isAtEnd, hasKeyframes, edits.count == 1, end.isNumeric,
+                   TransportStream.splitsFrames(track), file.canRead {
+                    let rest = CMTimeRange(start: end, end: max(end, edits[0].source.end))
+                    let later = keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: edits) }
+                    return (Result(keyframes: (times + later).sorted(),
+                                   damaged: merged(damaged + shown([rest], edits: edits))), [])
                 }
                 if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
             }
@@ -328,6 +338,9 @@ enum KeyframeScanner {
             openFile = staysOpen ? location.map(FollowedItem.init) : nil
             firstSize = openFile?.size
         }
+
+        /// False if its disk was disconnected.
+        var canRead: Bool { location.map(Exporter.canRead) ?? false }
 
         /// The size of the file with these samples, which can be another one.
         func size(of storage: URL?) throws -> UInt64? {

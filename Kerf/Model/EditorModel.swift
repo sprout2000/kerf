@@ -282,6 +282,8 @@ final class EditorModel: ObservableObject {
     @Published var exportResult: ExportResult?
     /// Shown along with `exportResult`, if the sound of the saved files may be wrong.
     private(set) var exportSoundNote: String?
+    /// Says where the last export lost pictures of a damaged video, if it did.
+    private(set) var exportPictureNote: String?
 
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
@@ -1306,6 +1308,7 @@ final class EditorModel: ObservableObject {
         loadingURL = nil
         renamedVolumes = []
         exportSoundNote = nil
+        exportPictureNote = nil
         isExporting = true
         exportProgress = 0
         // Not that of the last export until the folder's disk responds.
@@ -1322,6 +1325,7 @@ final class EditorModel: ObservableObject {
             var savedRanges: [CMTimeRange] = []
             var earlySound: [CMTimeRange] = []
             var earlyFrame: CMTime?
+            var lostPictures: [CMTime] = []
             var failures = ExportFailures()
             var isCancelled = false
             var usedFolder: FollowedItem?
@@ -1359,6 +1363,7 @@ final class EditorModel: ObservableObject {
                                 }
                             }
                             outputs.append(saved)
+                            lostPictures += await firstLostPicture(in: saved, ranges: [range], of: asset)
                             savedRanges.append(range)
                             settledSegments.append(selected[i])
                         } catch where !Task.isCancelled && Exporter.mayOnlyAffectOneRange(error) {
@@ -1378,6 +1383,7 @@ final class EditorModel: ObservableObject {
                         }
                     }
                     outputs.append(saved.url)
+                    lostPictures += await firstLostPicture(in: saved.url, ranges: ranges, of: asset)
                     savedRanges = ranges
                     earlyFrame = saved.earlyFrame
                     // Otherwise they may have to be exported again, as separate files.
@@ -1402,9 +1408,14 @@ final class EditorModel: ObservableObject {
             if Exporter.overlap(earlySound, savedRanges) {
                 exportSoundNote = String(localized: "Where this video was slowed down, the sound may play slightly too early.")
             }
+            if !lostPictures.isEmpty {
+                let times = lostPictures.map { TimeFormat.string($0.seconds) }.formatted(.list(type: .and))
+                exportPictureNote = String(localized: "This video is damaged, and macOS couldn't export all of its pictures. From around \(times) in this video, the picture stands still until the end of the segment.",
+                                           comment: "After an export: one or more times such as 00:01:02.345.")
+            }
             if !failures.isEmpty {
                 let message = failures.message(exported: outputs.count, of: ranges.count, isCancelled: isCancelled)
-                reportError(withSoundNote(message), savedFiles: outputs)
+                reportError(withExportNotes(message), savedFiles: outputs)
             } else if !isCancelled {
                 exportResult = if let earlyFrame {
                     .finishedWithEarlyFrame(outputs[0], at: earlyFrame.seconds)
@@ -1417,9 +1428,17 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// The message about an export, with `exportSoundNote` if there is one.
-    func withSoundNote(_ message: String) -> String {
-        [message, exportSoundNote].compactMap(\.self).joined(separator: "\n\n")
+    /// The message about an export, with the notes on its sound and pictures if there are any.
+    func withExportNotes(_ message: String) -> String {
+        [message, exportPictureNote, exportSoundNote].compactMap(\.self).joined(separator: "\n\n")
+    }
+
+    /// Empty if there's none, or if it can't be found out: the file is saved already.
+    private func firstLostPicture(in file: URL, ranges: [CMTimeRange], of asset: AVAsset) async -> [CMTime] {
+        let lost = try? await BlockingIO.run(givingUpAfter: .zero) {
+            try await TransportStream.firstLostPicture(in: AVURLAsset(url: file), ranges: ranges, of: asset)
+        }
+        return [lost ?? nil].compactMap(\.self)
     }
 
     func cancelExport() {

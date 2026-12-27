@@ -139,7 +139,7 @@ struct FrameStepper {
     ///
     /// In HEVC videos with open GOPs, a few frames shown just before a keyframe are stored after it, but
     /// need the GOP before, too. If the file doesn't say what kind of keyframe that is, as those from x265 and
-    /// FFmpeg, the system only exports from the keyframe on, and leaves them out.
+    /// FFmpeg, the system only exports from the keyframe on, and leaves them out. The same goes for some H.264 videos.
     func exportableStart(at time: CMTime) -> CMTime {
         let shown = time + tolerance
         guard let edit = edits.last(where: { $0.target.containsTime(shown) }) else { return time }

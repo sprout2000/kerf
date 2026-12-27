@@ -342,6 +342,49 @@ final class KeyframeScannerTests {
         #expect(isApproximately(try await TestVideo.duration(of: output), left, tolerance: 0.05))
     }
 
+    /// The system stops reading it before its end, but reports no error.
+    @Test func keyframesOfADamagedTransportStreamAreFound() async throws {
+        let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 150, in: folder)
+        // As the app opens it.
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let result = try await KeyframeScanner.scan(asset: asset, track: track)
+        let end = try await asset.load(.duration).seconds
+        #expect(result.keyframes.count >= 15)
+        #expect(zip(result.keyframes, result.keyframes.dropFirst()).allSatisfy(<))
+        #expect(isApproximately(try #require(result.damaged.last).end.seconds, end, tolerance: 0.2))
+    }
+
+    @Test func lostPicturesOfADamagedTransportStreamAreNoticed() async throws {
+        let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 150, in: folder)
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let end = try await asset.load(.duration).seconds
+        for (ranges, isLost) in [([range(0, end)], true), ([range(0, 1), range(2, end)], true),
+                                 ([range(0, 1)], false), ([range(0, 1), range(2, 3)], false)] {
+            let output = folder.appendingPathComponent("\(UUID()).mov")
+            try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: .mov) { _ in }
+            let lost = try await TransportStream.firstLostPicture(in: AVURLAsset(url: output), ranges: ranges, of: asset)
+            if isLost {
+                let time = try #require(lost).seconds
+                #expect(time > 10 && time < end - 0.1)
+            } else {
+                #expect(lost == nil)
+            }
+        }
+    }
+
+    @Test func intactTransportStreamsLoseNoPictures() async throws {
+        let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 0, in: folder)
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let end = try await asset.load(.duration).seconds
+        for ranges in [[range(0, end)], [range(0.51, 3.27)], [range(0, 1), range(2.03, end)]] {
+            let output = folder.appendingPathComponent("\(UUID()).mov")
+            try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: .mov) { _ in }
+            #expect(try await TransportStream.firstLostPicture(in: AVURLAsset(url: output), ranges: ranges, of: asset) == nil)
+        }
+        #expect(try await result(stream).damaged.isEmpty)
+    }
+
     /// The damage is copied, but may not spread to the rest.
     @Test func damageInTheMiddleDoesNotAffectOtherFrames() async throws {
         func frames(of url: URL) async throws -> [Data] {
