@@ -368,12 +368,17 @@ final class EditorModel: ObservableObject {
     @discardableResult
     func open(_ urls: [URL]) -> Bool {
         // By name only, as reading the files could take long.
-        func isVideo(_ url: URL) -> Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true }
+        func movieType(_ url: URL) -> UTType? {
+            UTType(filenameExtension: url.pathExtension).flatMap { $0.conforms(to: .movie) ? $0 : nil }
+        }
+        // Some movies can't be played, such as WebM.
+        let playableTypes = AVURLAsset.audiovisualTypes().map(\.rawValue)
+        func isVideo(_ url: URL) -> Bool { movieType(url).map { playableTypes.contains($0.identifier) } ?? false }
         // Aliases have no usable extension: what the Finder adds to the name follows it, in some languages
         // without a space, as in “movのエイリアス”. The system doesn't know MKV, just like subtitles.
         func mayBeVideo(_ url: URL) -> Bool {
             let ext = url.pathExtension
-            return isVideo(url) || UTType(filenameExtension: ext) == nil || ext.lowercased() == "mkv"
+            return movieType(url) != nil || UTType(filenameExtension: ext) == nil || ext.lowercased() == "mkv"
                 || !ext.allSatisfy(\.isASCII)
         }
         let files = urls.filter { !$0.hasDirectoryPath }

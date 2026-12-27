@@ -46,7 +46,7 @@ Kerf opens videos that macOS can play, such as MOV, MP4, M4V, and TS files. A Fi
 
 ### Behavior
 
-- If several files are given, only the first video is opened, and a message says that the others were ignored. If no name is that of a video, the first file that may be one, such as an alias, is opened.
+- If several files are given, only the first video is opened, and a message says that the others were ignored. If no name is that of a video that macOS can play, the first file that may be one, such as an alias, is opened.
 - If opening takes longer than 0.4 seconds, “Opening…” appears. After 5 more seconds, it also says why that may be.
 - The previous video can still be used in the meantime. If another video is opened, the latest one wins.
 - A newly opened video has one segment that covers all of it.

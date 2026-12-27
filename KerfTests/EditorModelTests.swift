@@ -324,7 +324,7 @@ final class EditorModelTests {
         #expect(model.url == video)
     }
 
-    @Test(arguments: ["other.mkv", "other.mov alias", "other.movのエイリアス", "other"])
+    @Test(arguments: ["other.mkv", "other.webm", "other.wmv", "other.mov alias", "other.movのエイリアス", "other"])
     func ignoredFilesThatMayBeVideosAreMentioned(name: String) async throws {
         #expect(model.open([source.deletingLastPathComponent().appendingPathComponent(name), source]))
         try await wait(for: "message") { model.errorMessage != nil }
