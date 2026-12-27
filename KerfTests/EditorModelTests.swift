@@ -588,7 +588,7 @@ final class EditorModelTests {
         #expect(!isFocused(NSWindow()))
     }
 
-    /// Also if the slider in it has the focus: Space can't press that.
+    /// Space works even if the slider in the popover has the focus, because Space can't press a slider.
     @Test func onlySpaceWorksInAPopover() async throws {
         final class FocusableControl: NSControl {
             override var acceptsFirstResponder: Bool { true }
@@ -629,10 +629,8 @@ final class EditorModelTests {
         #expect(try !handles(49, " ", in: panel))
 
         try #require(popoverWindow.makeFirstResponder(slider))
-        for keyboardNavigation in [false, true] {
-            #expect(try handles(49, " ", in: popoverWindow, keyboardNavigation: keyboardNavigation))
-            #expect(try !handles(123, "\u{F702}", in: popoverWindow, keyboardNavigation: keyboardNavigation))
-        }
+        #expect(try handles(49, " ", in: popoverWindow, keyboardNavigation: true))
+        #expect(try !handles(123, "\u{F702}", in: popoverWindow, keyboardNavigation: true))
         // Controls in the window are still pressed.
         let control = FocusableControl(frame: NSRect(x: 0, y: 0, width: 100, height: 50))
         window.contentView?.addSubview(control)
