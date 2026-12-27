@@ -1,46 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Where this video was slowed down, the sound may play slightly too early." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Wo dieses Video verlangsamt wurde, ist der Ton möglicherweise etwas zu früh zu hören."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "En las partes ralentizadas de este vídeo, el sonido puede adelantarse ligeramente."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aux endroits où cette vidéo a été ralentie, le son peut être légèrement en avance."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この動画の再生速度を遅くした部分では、音が少し早く出ることがあります。"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nas partes desaceleradas deste vídeo, o som pode tocar um pouco adiantado."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "在此视频放慢速度的部分，声音可能会略微提前。"
-          }
-        }
-      }
-    },
     "“%@” can no longer be played. Its disk may have been disconnected, or the file may be damaged." : {
       "localizations" : {
         "de" : {
@@ -3935,6 +3895,46 @@
         }
       }
     },
+    "Playback volume (doesn't affect exports)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Wiedergabelautstärke (wirkt sich nicht auf Exporte aus)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Volumen de reproducción (no afecta a las exportaciones)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Volume de lecture (sans effet sur les exportations)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "再生時の音量（書き出しには影響しません）"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Volume da reprodução (não afeta as exportações)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "播放音量（不影响导出）"
+          }
+        }
+      }
+    },
     "Playhead" : {
       "localizations" : {
         "de" : {
@@ -5747,46 +5747,6 @@
         }
       }
     },
-    "The timecode or chapters of this video are missing from its file, so it can't be exported in this format. Try MP4 instead, which leaves them out." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Der Timecode oder die Kapitel dieses Videos fehlen in der Datei, daher kann es nicht in diesem Format exportiert werden. Versuche stattdessen MP4. Dabei werden sie weggelassen."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Falta el código de tiempo o los capítulos de este vídeo en su archivo, por lo que no se puede exportar en este formato. Prueba con MP4, que no los incluye."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Le timecode ou les chapitres de cette vidéo sont absents de son fichier. Elle ne peut donc pas être exportée dans ce format. Essayez plutôt MP4, qui ne les inclut pas."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この動画は、タイムコードまたはチャプターのデータがファイルから欠けているため、この形式では書き出せません。MP4 を試してください。MP4 には、どちらも含まれません。"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "O timecode ou os capítulos deste vídeo estão ausentes do arquivo, por isso ele não pode ser exportado neste formato. Tente MP4, que não os inclui."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "此视频文件中缺少时间码或章节的数据，因此无法以此格式导出。请改用 MP4，该格式不包含这些内容。"
-          }
-        }
-      }
-    },
     "The timecode of this video is missing from its file, so it can't be exported as it is. If you merge several segments with gaps between them into one file, it's exported without the timecode. If that doesn't work, choose a precise cut or widen the gaps." : {
       "localizations" : {
         "de" : {
@@ -5823,6 +5783,46 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "此视频文件中缺少时间码的数据，因此无法直接导出。如果将多个彼此有间隔的片段合并为一个文件，则可以在不含时间码的情况下导出。如果仍无法导出，请选择精确剪切，或加大片段之间的间隔。"
+          }
+        }
+      }
+    },
+    "The timecode or chapters of this video are missing from its file, so it can't be exported in this format. Try MP4 instead, which leaves them out." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Der Timecode oder die Kapitel dieses Videos fehlen in der Datei, daher kann es nicht in diesem Format exportiert werden. Versuche stattdessen MP4. Dabei werden sie weggelassen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Falta el código de tiempo o los capítulos de este vídeo en su archivo, por lo que no se puede exportar en este formato. Prueba con MP4, que no los incluye."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Le timecode ou les chapitres de cette vidéo sont absents de son fichier. Elle ne peut donc pas être exportée dans ce format. Essayez plutôt MP4, qui ne les inclut pas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この動画は、タイムコードまたはチャプターのデータがファイルから欠けているため、この形式では書き出せません。MP4 を試してください。MP4 には、どちらも含まれません。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O timecode ou os capítulos deste vídeo estão ausentes do arquivo, por isso ele não pode ser exportado neste formato. Tente MP4, que não os inclui."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此视频文件中缺少时间码或章节的数据，因此无法以此格式导出。请改用 MP4，该格式不包含这些内容。"
           }
         }
       }
@@ -6103,6 +6103,87 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "时间线"
+          }
+        }
+      }
+    },
+    "Volume" : {
+      "comment" : "Label of the button and slider for how loud the video plays.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lautstärke"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Volumen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Volume"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "音量"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Volume"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "音量"
+          }
+        }
+      }
+    },
+    "Where this video was slowed down, the sound may play slightly too early." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Wo dieses Video verlangsamt wurde, ist der Ton möglicherweise etwas zu früh zu hören."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "En las partes ralentizadas de este vídeo, el sonido puede adelantarse ligeramente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aux endroits où cette vidéo a été ralentie, le son peut être légèrement en avance."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この動画の再生速度を遅くした部分では、音が少し早く出ることがあります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nas partes desaceleradas deste vídeo, o som pode tocar um pouco adiantado."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在此视频放慢速度的部分，声音可能会略微提前。"
           }
         }
       }

@@ -107,6 +107,21 @@ struct CutTimelineTests {
         #expect(model.playhead.accessibilityTime(isPlaying: true) == 1)
     }
 
+    @MainActor @Test func theControlBarDoesNotMoveWithTheVolume() throws {
+        let suite = "kerf-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let model = EditorModel(defaults: defaults)
+        let bar = NSHostingController(rootView: ControlBar().fixedSize().environmentObject(model))
+        let sizes = [0, 0.1, 0.5, 1].map { level in
+            model.playbackVolume.level = level
+            bar.view.layoutSubtreeIfNeeded()
+            return bar.sizeThatFits(in: CGSize(width: 2000, height: 100))
+        }
+        #expect(Set(sizes.map(\.width)).count == 1, "\(sizes)")
+        #expect(Set(sizes.map(\.height)).count == 1, "\(sizes)")
+    }
+
     @Test func onlyTouchingSegmentsOfTheSameColorHaveASeam() {
         func seams(_ spans: (color: Color, startX: CGFloat, endX: CGFloat)...) -> [CGFloat] {
             CutTimeline.seams(between: spans)

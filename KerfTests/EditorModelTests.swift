@@ -588,6 +588,61 @@ final class EditorModelTests {
         #expect(!isFocused(NSWindow()))
     }
 
+    @Test func onlySpaceWorksInAPopover() async throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+                              styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        defer { window.close() }
+        let popover = NSPopover()
+        popover.contentViewController = NSViewController()
+        popover.contentViewController?.view = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 50))
+        popover.show(relativeTo: .zero, of: try #require(window.contentView), preferredEdge: .maxY)
+        defer { popover.close() }
+        let popoverWindow = try #require(popover.contentViewController?.view.window)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: .titled,
+                            backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.orderFront(nil)
+        defer { panel.close() }
+
+        func handles(_ keyCode: UInt16, _ characters: String, in window: NSWindow) throws -> Bool {
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
+                keyCode: keyCode))
+            try #require(event.window === window)
+            return AppDelegate().shouldHandle(event)
+        }
+        #expect(try handles(49, " ", in: window))
+        #expect(try handles(1, "s", in: window))
+        #expect(try handles(49, " ", in: popoverWindow))
+        #expect(try !handles(1, "s", in: popoverWindow))
+        #expect(try !handles(123, "\u{F702}", in: popoverWindow))
+        // Such as the Open dialog.
+        #expect(try !handles(49, " ", in: panel))
+    }
+
+    @Test func thePlaybackVolumeIsRemembered() throws {
+        let suite = "kerf-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let model = EditorModel(defaults: defaults)
+        #expect(model.playbackVolume.level == 1)
+        #expect(model.player.volume == 1)
+
+        model.playbackVolume.level = 0.25
+        #expect(model.player.volume == 0.25)
+        // After the next launch.
+        let next = EditorModel(defaults: defaults)
+        #expect(next.playbackVolume.level == 0.25)
+        #expect(next.player.volume == 0.25)
+
+        // Anything can be in the settings.
+        defaults.set(7.5, forKey: PlaybackVolume.key)
+        #expect(EditorModel(defaults: defaults).player.volume == 1)
+    }
+
     /// Not the default on macOS.
     @Test func theDisplayStaysAwakeDuringPlayback() {
         #expect(model.player.preventsDisplaySleepDuringVideoPlayback)

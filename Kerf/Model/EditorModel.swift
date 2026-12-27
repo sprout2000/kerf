@@ -97,10 +97,33 @@ final class Playhead: ObservableObject {
     }
 }
 
+/// How loud the video plays, from 0 to 1. Exports keep their sound as it is. Remembered for the next launch.
+/// It has observers of its own, as it changes all the time while the slider is dragged.
+@MainActor
+final class PlaybackVolume: ObservableObject {
+    static let key = "playbackVolume"
+    @Published var level: Double {
+        didSet {
+            player.volume = Float(level)
+            defaults.set(level, forKey: Self.key)
+        }
+    }
+    private let player: AVPlayer
+    private let defaults: UserDefaults
+
+    init(player: AVPlayer, defaults: UserDefaults) {
+        self.player = player
+        self.defaults = defaults
+        level = min(max(defaults.object(forKey: Self.key) as? Double ?? 1, 0), 1)
+        player.volume = Float(level)
+    }
+}
+
 @MainActor
 final class EditorModel: ObservableObject {
     // MARK: Media
     let player = AVPlayer()
+    let playbackVolume: PlaybackVolume
     /// Nil once the disk with the video is disconnected. See `releaseVideo`.
     private(set) var asset: AVURLAsset?
     /// For merged exports; see `Exporter.secondCopy`.
@@ -278,7 +301,8 @@ final class EditorModel: ObservableObject {
     private var unsavedSnapshots = 0
     var isSavingSnapshots: Bool { unsavedSnapshots > 0 }
 
-    init() {
+    init(defaults: UserDefaults = .standard) {
+        playbackVolume = PlaybackVolume(player: player, defaults: defaults)
         player.actionAtItemEnd = .pause
         // Not the default on macOS.
         player.preventsDisplaySleepDuringVideoPlayback = true
