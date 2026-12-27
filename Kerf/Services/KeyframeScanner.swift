@@ -107,12 +107,16 @@ enum KeyframeScanner {
         }
         // Not the copy that exports use: they would lose the frame, too.
         guard isStream, let other = Exporter.secondCopy(of: asset) else { return (asset, track) }
-        // It can fail, such as after the disk was renamed. The keyframes matter more than the last frame.
-        let otherTrack = try? await BlockingIO.run(givingUpAfter: .zero) {
-            try await other.loadTrack(withTrackID: track.trackID)
+        // It can fail, such as after the disk was renamed. The file may also have been replaced, or have grown, since
+        // the asset was loaded. The right keyframes matter more than the last frame.
+        let otherTrack = try? await BlockingIO.run(givingUpAfter: .zero) { () -> AVAssetTrack? in
+            guard let found = try await other.loadTrack(withTrackID: track.trackID), found.mediaType == track.mediaType,
+                  try await found.load(.timeRange) == track.load(.timeRange) else { return nil }
+            return found
         }
         try Task.checkCancellation()
-        return otherTrack.map { (other, $0) } ?? (asset, track)
+        guard let otherTrack = otherTrack ?? nil else { return (asset, track) }
+        return (other, otherTrack)
     }
 
     /// What was found in the frames that are there, and the parts that need missing ones.

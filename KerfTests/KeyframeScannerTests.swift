@@ -271,13 +271,26 @@ final class KeyframeScannerTests {
     @Test func transportStreamsAreReadFromAnotherAsset() async throws {
         let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
         for (video, isStream) in [(source, false), (stream, true)] {
-            let asset = AVURLAsset(url: video)
+            let asset = AVURLAsset(url: video, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
             let toRead = try await KeyframeScanner.trackToRead(track, of: asset)
             #expect((toRead.asset !== asset) == isStream)
             #expect(toRead.track.asset === toRead.asset)
             #expect(toRead.track.trackID == track.trackID && toRead.track.mediaType == .video)
         }
+    }
+
+    /// As while it's still being recorded. The keyframes have to be those of the video that was opened.
+    @Test func aTransportStreamThatChangedIsNotReadAgain() async throws {
+        let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
+        let complete = try Data(contentsOf: stream)
+        try complete.prefix(complete.count / 188 / 2 * 188).write(to: stream)
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        _ = try await track.load(.timeRange)
+
+        try complete.write(to: stream)
+        #expect(try await KeyframeScanner.trackToRead(track, of: asset).asset === asset)
     }
 
     /// They don't say how long they should be, so one that was cut off is just a shorter video.
