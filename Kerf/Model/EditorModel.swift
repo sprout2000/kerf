@@ -914,8 +914,10 @@ final class EditorModel: ObservableObject {
         return segment
     }
 
+    // A button that was pressed before a message opened still acts when it's released, so these check `canEdit`.
+
     func addSegment() {
-        guard hasVideo else { return }
+        guard canEdit else { return }
         let start = exactTime
         // Up to the next segment. If that's too close, going on past it would cover it.
         let end = segments.map(\.start).filter { $0 > start + 1 / Double(timescale) }.min() ?? duration
@@ -924,7 +926,7 @@ final class EditorModel: ObservableObject {
     }
 
     func setStart() {
-        guard hasVideo else { return }
+        guard canEdit else { return }
         guard let i = selectedIndex else { addSegment(); return }
         let t = exactTime
         guard isLongEnough(from: t, to: segments[i].end) else { beep(); return }
@@ -933,7 +935,7 @@ final class EditorModel: ObservableObject {
     }
 
     func setEnd() {
-        guard hasVideo else { return }
+        guard canEdit else { return }
         guard let i = selectedIndex else { beep(); return }
         let t = exactTime
         guard isLongEnough(from: segments[i].start, to: t) else { beep(); return }
@@ -941,6 +943,7 @@ final class EditorModel: ObservableObject {
     }
 
     func splitSelectedSegment() {
+        guard canEdit else { return }
         guard let i = selectedIndex else { beep(); return }
         let t = exactTime
         let original = segments[i]
@@ -953,13 +956,14 @@ final class EditorModel: ObservableObject {
     }
 
     func deleteSelectedSegment() {
+        guard canEdit else { return }
         guard let selectedSegmentID else { beep(); return }
         deleteSegment(selectedSegmentID)
     }
 
     /// Does nothing if the segment is gone, such as when another video was opened meanwhile.
     func deleteSegment(_ id: Segment.ID) {
-        guard let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        guard canEdit, let i = segments.firstIndex(where: { $0.id == id }) else { return }
         segments.remove(at: i)
         guard id == selectedSegmentID else { return }
         selectedSegmentID = segments.isEmpty ? nil : segments[min(i, segments.count - 1)].id
@@ -967,11 +971,12 @@ final class EditorModel: ObservableObject {
 
     /// Includes the segment in the export, or excludes it. Does nothing if it's gone.
     func setEnabled(_ isEnabled: Bool, for id: Segment.ID) {
-        guard let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        guard canEdit, let i = segments.firstIndex(where: { $0.id == id }) else { return }
         segments[i].isEnabled = isEnabled
     }
 
     func toggleSelectedSegment() {
+        guard canEdit else { return }
         guard let i = selectedIndex else { beep(); return }
         segments[i].isEnabled.toggle()
     }

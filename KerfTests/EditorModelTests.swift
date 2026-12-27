@@ -62,6 +62,8 @@ final class EditorModelTests {
         // The second segment follows on from the first, leaves a gap, or overlaps it.
         for secondStart in [1, 1.5, 0.5] {
             await model.load(rich)
+            // Of the last export: nothing can be edited behind it.
+            model.exportResult = nil
             model.seek(to: 1)
             model.splitSelectedSegment()
             try #require(model.segments.count == 2)
@@ -483,7 +485,8 @@ final class EditorModelTests {
         #expect(await !model.load(source))
         #expect(asked == 1)
 
-        // Without the second one.
+        // Without the second one. Nothing can be edited behind the message about the last export.
+        model.exportResult = nil
         let (first, second) = (model.segments[0].id, model.segments[1].id)
         model.setEnabled(false, for: second)
         startExport(of: model, to: folder)
@@ -492,12 +495,14 @@ final class EditorModelTests {
         #expect(asked == 2)
 
         // Now only the second one, but the first is saved already.
+        model.exportResult = nil
         model.setEnabled(true, for: second)
         model.setEnabled(false, for: first)
         startExport(of: model, to: folder)
         try await wait(for: "export") { !model.isExporting }
 
         // Changed since it was exported.
+        model.exportResult = nil
         let end = model.segments[1].end
         model.selectSegment(second, seek: false)
         model.seek(to: 1.5)
@@ -2716,6 +2721,7 @@ final class EditorModelTests {
             let still = try await TestVideo.makeStill(framesBeforeCut: count, codec: .hevc, keepsFrameOrder: false)
             defer { try? FileManager.default.removeItem(at: still) }
             try #require(await model.load(still))
+            model.exportResult = nil
             for time in [1.25, 2.45] {
                 model.seek(to: time)
                 model.splitSelectedSegment()
@@ -2724,7 +2730,6 @@ final class EditorModelTests {
             model.moveEdge(of: model.segments[1].id, start: 1.4)
             model.moveEdge(of: model.segments[2].id, start: 2.5)
             model.cutPlacements = [.unchanged]
-            model.exportResult = nil
             startExport(of: model, to: folder)
             try await wait(for: "export") { !model.isExporting }
             let result = try #require(model.exportResult)
