@@ -407,8 +407,8 @@ struct CutTimeline: View {
                 }
             }
             .onEnded { value in
-                // A click (not a drag) selects the segment under it.
-                if Self.isClick(value.translation), draggedSession == model.editingSession {
+                // A click (not a drag) selects the segment under it, unless a message opened meanwhile.
+                if Self.isClick(value.translation), draggedSession == model.editingSession, model.canEdit {
                     if let clickTarget {
                         model.selectSegment(clickTarget, seek: false)
                         model.scrub(to: clickTime(at: value.location.x, width: width))
