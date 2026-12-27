@@ -588,7 +588,11 @@ final class EditorModelTests {
         #expect(!isFocused(NSWindow()))
     }
 
+    /// Also if the slider in it has the focus: Space can't press that.
     @Test func onlySpaceWorksInAPopover() async throws {
+        final class FocusableControl: NSControl {
+            override var acceptsFirstResponder: Bool { true }
+        }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
                               styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -596,7 +600,8 @@ final class EditorModelTests {
         defer { window.close() }
         let popover = NSPopover()
         popover.contentViewController = NSViewController()
-        popover.contentViewController?.view = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 50))
+        let slider = FocusableControl(frame: NSRect(x: 0, y: 0, width: 100, height: 50))
+        popover.contentViewController?.view = slider
         popover.show(relativeTo: .zero, of: try #require(window.contentView), preferredEdge: .maxY)
         defer { popover.close() }
         let popoverWindow = try #require(popover.contentViewController?.view.window)
@@ -606,13 +611,14 @@ final class EditorModelTests {
         panel.orderFront(nil)
         defer { panel.close() }
 
-        func handles(_ keyCode: UInt16, _ characters: String, in window: NSWindow) throws -> Bool {
+        func handles(_ keyCode: UInt16, _ characters: String, in window: NSWindow,
+                     keyboardNavigation: Bool = false) throws -> Bool {
             let event = try #require(NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
                 context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
                 keyCode: keyCode))
             try #require(event.window === window)
-            return AppDelegate().shouldHandle(event)
+            return AppDelegate().shouldHandle(event, keyboardNavigation: keyboardNavigation)
         }
         #expect(try handles(49, " ", in: window))
         #expect(try handles(1, "s", in: window))
@@ -621,6 +627,17 @@ final class EditorModelTests {
         #expect(try !handles(123, "\u{F702}", in: popoverWindow))
         // Such as the Open dialog.
         #expect(try !handles(49, " ", in: panel))
+
+        try #require(popoverWindow.makeFirstResponder(slider))
+        for keyboardNavigation in [false, true] {
+            #expect(try handles(49, " ", in: popoverWindow, keyboardNavigation: keyboardNavigation))
+            #expect(try !handles(123, "\u{F702}", in: popoverWindow, keyboardNavigation: keyboardNavigation))
+        }
+        // Controls in the window are still pressed.
+        let control = FocusableControl(frame: NSRect(x: 0, y: 0, width: 100, height: 50))
+        window.contentView?.addSubview(control)
+        try #require(window.makeFirstResponder(control))
+        #expect(try !handles(49, " ", in: window, keyboardNavigation: true))
     }
 
     @Test func thePlaybackVolumeIsRemembered() throws {
