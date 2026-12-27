@@ -143,21 +143,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return alert.runModal()
     }
 
-    func shouldHandle(_ event: NSEvent) -> Bool {
+    func shouldHandle(_ event: NSEvent, keyboardNavigation: Bool = NSApp.isFullKeyboardAccessEnabled) -> Bool {
         let isSpace = event.keyCode == 49
         guard NSApp.modalWindow == nil,
               let window = event.window,
               window.attachedSheet == nil,
-              window.sheetParent == nil,
-              // Popovers are panels too. To hear the volume that is being set, Space still works in those of the
-              // editor. The arrows are for the slider, and edits behind a popover would be easy to miss.
-              !(window is NSPanel) || (isSpace && window.parent?.isEditorWindow == true)
+              window.sheetParent == nil
         else { return false }
+        // Popovers are panels too. To hear the volume that is being set, Space still works in those of the
+        // editor, which have nothing that it could press. The arrows are for the slider, and edits behind a
+        // popover would be easy to miss.
+        if window is NSPanel { return isSpace && window.parent?.isEditorWindow == true }
         // Let text fields receive their own keystrokes.
         if window.firstResponder is NSText { return false }
         // Let Space press a focused control.
-        if isSpace,
-           Self.isControlFocused(window.firstResponder, keyboardNavigation: NSApp.isFullKeyboardAccessEnabled) {
+        if isSpace, Self.isControlFocused(window.firstResponder, keyboardNavigation: keyboardNavigation) {
             return false
         }
         return true

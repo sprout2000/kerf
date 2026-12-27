@@ -133,7 +133,7 @@ Missing and damaged parts are hatched on the timeline, with lines in opposite di
 - Holding a key down repeats only navigation, not playback or edits.
 - While the volume slider or the list of shortcuts is open, Space is the only shortcut without ⌘ that works.
 - The letter shortcuts also work with non-Latin keyboard layouts, such as Japanese kana or Russian.
-- If keyboard navigation is turned on in macOS and a control has the focus, Space presses that control.
+- If keyboard navigation is turned on in macOS and a control in the window has the focus, Space presses that control.
 
 ## 5. Editing segments
 
