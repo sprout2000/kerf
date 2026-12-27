@@ -66,7 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Single-key shortcuts (Space, I, O, arrows …) are handled here so that
         // they work no matter which view currently has focus.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.shouldHandle(event) else { return event }
+            guard let self,
+                  self.shouldHandle(event, keyboardNavigation: NSApp.isFullKeyboardAccessEnabled)
+            else { return self?.isForListBehindPopover(event) == true ? nil : event }
             return self.model.handleKey(event) ? nil : event
         }
         // SwiftUI may create the window later, or replace it.
@@ -143,16 +145,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return alert.runModal()
     }
 
-    func shouldHandle(_ event: NSEvent, keyboardNavigation: Bool = NSApp.isFullKeyboardAccessEnabled) -> Bool {
+    func shouldHandle(_ event: NSEvent, keyboardNavigation: Bool) -> Bool {
         let isSpace = event.keyCode == 49
         guard NSApp.modalWindow == nil,
               let window = event.window,
               window.attachedSheet == nil,
               window.sheetParent == nil
         else { return false }
-        // Popovers are panels too. To hear the volume that is being set, Space still works in those of the
-        // editor, which have nothing that it could press. The arrows are for the slider, and edits behind a
-        // popover would be easy to miss.
+        // While a popover is open, only Space works, so that the volume being set can be heard. The popovers have
+        // nothing for it to press. The arrows are for the slider, and edits behind a popover would be easy to miss.
+        // macOS 27 sends the keys to the window behind the popover, even if the slider has the focus.
+        if window.hasOpenPopover { return isSpace }
+        // In case the keys go to the popover itself, which is a panel. Older versions of macOS weren't checked.
         if window is NSPanel { return isSpace && window.parent?.isEditorWindow == true }
         // Let text fields receive their own keystrokes.
         if window.firstResponder is NSText { return false }
@@ -161,6 +165,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
         return true
+    }
+
+    /// Whether the key would reach the segment list behind an open popover, where the arrows would select
+    /// another segment. Esc still closes the popover, and Tab moves the focus.
+    func isForListBehindPopover(_ event: NSEvent) -> Bool {
+        guard let window = event.window, window.hasOpenPopover, window.firstResponder is NSTableView
+        else { return false }
+        return event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+            && event.keyCode != 48 && event.keyCode != 53
     }
 
     /// Whether Space should press the focused control, such as a button reached with Tab. That
@@ -176,6 +189,9 @@ extension NSWindow {
     /// Whether this is the app's own window, not a panel or an alert. A window that is minimized or
     /// hidden can't become main, but still counts.
     var isEditorWindow: Bool { styleMask.contains(.miniaturizable) }
+
+    /// Tooltips are panels too, but can't become key.
+    var hasOpenPopover: Bool { childWindows?.contains { $0 is NSPanel && $0.canBecomeKey } == true }
 }
 
 /// What the menus show. They don't observe the model itself: it changes all the time while an edge
