@@ -599,6 +599,7 @@ final class EditorModelTests {
         window.orderFront(nil)
         defer { window.close() }
         let popover = NSPopover()
+        popover.animates = false
         popover.contentViewController = NSViewController()
         let slider = FocusableControl(frame: NSRect(x: 0, y: 0, width: 100, height: 50))
         popover.contentViewController?.view = slider
@@ -620,8 +621,10 @@ final class EditorModelTests {
             try #require(event.window === window)
             return AppDelegate().shouldHandle(event, keyboardNavigation: keyboardNavigation)
         }
+        // The keys usually go to the window behind the popover.
         #expect(try handles(49, " ", in: window))
-        #expect(try handles(1, "s", in: window))
+        #expect(try !handles(1, "s", in: window))
+        #expect(try !handles(123, "\u{F702}", in: window))
         #expect(try handles(49, " ", in: popoverWindow))
         #expect(try !handles(1, "s", in: popoverWindow))
         #expect(try !handles(123, "\u{F702}", in: popoverWindow))
@@ -631,11 +634,20 @@ final class EditorModelTests {
         try #require(popoverWindow.makeFirstResponder(slider))
         #expect(try handles(49, " ", in: popoverWindow, keyboardNavigation: true))
         #expect(try !handles(123, "\u{F702}", in: popoverWindow, keyboardNavigation: true))
-        // Controls in the window are still pressed.
+        // The window then has a focused view as well.
         let control = FocusableControl(frame: NSRect(x: 0, y: 0, width: 100, height: 50))
         window.contentView?.addSubview(control)
         try #require(window.makeFirstResponder(control))
+        #expect(try handles(49, " ", in: window, keyboardNavigation: true))
+        #expect(try !handles(123, "\u{F702}", in: window, keyboardNavigation: true))
+
+        // Without a popover, controls in the window are still pressed, and all shortcuts work.
+        popover.close()
+        try #require(!window.hasOpenPopover)
         #expect(try !handles(49, " ", in: window, keyboardNavigation: true))
+        #expect(try handles(49, " ", in: window))
+        #expect(try handles(1, "s", in: window))
+        #expect(try handles(123, "\u{F702}", in: window))
     }
 
     @Test func thePlaybackVolumeIsRemembered() throws {
