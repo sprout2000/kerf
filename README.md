@@ -12,6 +12,7 @@ instead of re-encoding them, so exports are fast and keep the original quality.
 
 - Open videos by drag & drop, the Open dialog, or from Finder
 - Frame-accurate playback with frame, second, and keyframe stepping
+- Adjustable playback volume, without changing exports
 - Keyframe markers on the timeline
 - Multiple segments: set start/end, split, enable/disable, trim by dragging handles
 - Export each segment as a separate file, or merge them into one file
