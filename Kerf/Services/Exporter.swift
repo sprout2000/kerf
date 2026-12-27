@@ -612,27 +612,33 @@ enum Exporter {
                              progress: @escaping @Sendable (Double) -> Void) async throws -> MergedExport {
         let hasCuts = hasGapsOrOverlaps(ranges)
         // Without those that change nothing.
-        var compositions: [AVMutableComposition] = []
-        var usedPlacements: [CutPlacement] = []
+        var attempts: [(composition: AVMutableComposition, placement: CutPlacement)] = []
         for placement in hasCuts ? placements : [.unchanged] {
             let composition = try await makeComposition(asset: asset, copy: copy, ranges: ranges, placement: placement)
-            if !compositions.contains(where: { videoRanges(of: $0) == videoRanges(of: composition) }) {
-                compositions.append(composition)
-                usedPlacements.append(placement)
+            if !attempts.contains(where: { videoRanges(of: $0.composition) == videoRanges(of: composition) }) {
+                attempts.append((composition, placement))
             }
         }
-        let mayReachEnd = try await TransportStream.mayReachEnd(ranges, of: asset)
         // If there may be another attempt, each only fills half of what is left, so that the progress never
         // goes back.
         var progressStart = 0.0
-        func exportOnce(_ index: Int, acceptsEarlyFrame: Bool) async throws -> MergedExport {
-            var composition = compositions[index]
+        /// See `TransportStream`. Nil if the assets that are open already will do, or have to.
+        func compositionOfOwnAssets(_ placement: CutPlacement) async throws -> AVMutableComposition? {
+            let url = try await source?.currentURL
+            async let first = TransportStream.ownAsset(for: asset, reading: ranges, at: url)
+            async let second = TransportStream.ownAsset(for: asset, reading: ranges, at: url, number: 4)
+            guard let own = try await first, let ownCopy = try await second else { return nil }
+            let composition = try? await makeComposition(asset: own, copy: ownCopy, ranges: ranges,
+                                                         placement: placement)
+            try Task.checkCancellation()
+            return composition
+        }
+        func exportOnce(_ attempt: (composition: AVMutableComposition, placement: CutPlacement),
+                        acceptsEarlyFrame: Bool) async throws -> MergedExport {
             // Each attempt reads it again.
-            if mayReachEnd, let own = try await TransportStream.ownAsset(for: asset, at: source?.currentURL) {
-                composition = try await makeComposition(asset: own, ranges: ranges, placement: usedPlacements[index])
-            }
+            let composition = try await compositionOfOwnAssets(attempt.placement) ?? attempt.composition
             let start = progressStart
-            let share = compositions.count == 1 ? 1 : (1 - start) / 2
+            let share = attempts.count == 1 ? 1 : (1 - start) / 2
             progressStart += share
             // The video matters more than these, so it's exported even if they can't be read.
             let details = (try? await trackDetails(of: asset, in: composition, for: fileType)) ?? [:]
@@ -665,7 +671,7 @@ enum Exporter {
         }
         let merged: MergedExport
         do {
-            merged = try await exportFirstUsable(Array(compositions.indices), export: exportOnce)
+            merged = try await exportFirstUsable(attempts, export: exportOnce)
         } catch {
             throw await explained(error, in: asset, ranges: ranges)
         }
@@ -915,8 +921,9 @@ enum Exporter {
 
         func attempt() async throws -> URL {
             var assetToRead = asset
-            if let timeRange, try await TransportStream.mayReachEnd([timeRange], of: asset) {
-                assetToRead = try await TransportStream.ownAsset(for: asset, at: source?.currentURL) ?? asset
+            if let timeRange {
+                assetToRead = try await TransportStream.ownAsset(for: asset, reading: [timeRange],
+                                                                 at: source?.currentURL) ?? asset
             }
             let (session, workFolder, work) = try await BlockingIO.runToEnd { [assetToRead] in
                 guard let session = AVAssetExportSession(asset: assetToRead, presetName: AVAssetExportPresetPassthrough)

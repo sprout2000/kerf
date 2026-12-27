@@ -286,11 +286,12 @@ final class KeyframeScannerTests {
         for (video, isStream) in [(source, false), (stream, true)] {
             let asset = AVURLAsset(url: video, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             let own = try await TransportStream.ownAsset(for: asset)
-            #expect((own != nil) == isStream)
-            guard let own else { continue }
-            // Exports tell them apart by their URLs, also from the copy for merges.
-            let urls = [asset.url, own.url, try #require(Exporter.secondCopy(of: own)).url]
-            #expect(Set(urls).count == 3 && Set(urls.map(\.path)).count == 1)
+            let ownCopy = try await TransportStream.ownAsset(for: asset, number: 4)
+            #expect((own != nil) == isStream && (ownCopy != nil) == isStream)
+            guard let own, let ownCopy else { continue }
+            // Merges tell them apart by their URLs.
+            let urls = [asset.url, own.url, ownCopy.url, try #require(Exporter.secondCopy(of: asset)).url]
+            #expect(Set(urls).count == 4 && Set(urls.map(\.path)).count == 1)
         }
     }
 
@@ -301,6 +302,13 @@ final class KeyframeScannerTests {
         #expect(try await !TransportStream.mayReachEnd([range(0, 5)], of: asset))
         #expect(try await TransportStream.mayReachEnd([range(0, 5), range(6, 20)], of: asset))
         #expect(try await TransportStream.mayReachEnd([range(0, 19.5)], of: asset))
+
+        // The sound goes on for longer than that.
+        let sound = folder.appendingPathComponent("long.caf")
+        try TestVideo.writeSilence(seconds: 40, to: sound)
+        let video = folder.appendingPathComponent("long-sound.mov")
+        try await TestVideo.combine([(long, .video), (sound, .audio)], to: video) { _, _ in }
+        #expect(try await TransportStream.mayReachEnd([range(15, 20)], of: AVURLAsset(url: video)))
     }
 
     /// As while it's still being recorded. The keyframes have to be those of the video that was opened.

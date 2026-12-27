@@ -7,11 +7,16 @@ enum TransportStream {
     /// A new asset for the same stream. Nil for other files, which don't have the problem, and if it can't be opened,
     /// such as after the disk was renamed. The file may also have been replaced, or have grown, since `asset` was
     /// loaded. The right frames matter more than the last one. `url` is where the file is now, if it may have moved.
-    static func ownAsset(for asset: AVAsset, at url: URL? = nil) async throws -> AVURLAsset? {
+    ///
+    /// Also nil if only `ranges` are read, and they're far from the end: opening a long stream takes a while.
+    /// `number` is that of `Exporter.anotherAsset`.
+    static func ownAsset(for asset: AVAsset, reading ranges: [CMTimeRange]? = nil,
+                         at url: URL? = nil, number: Int = 3) async throws -> AVURLAsset? {
+        if let ranges, try await !mayReachEnd(ranges, of: asset) { return nil }
         guard let asset = asset as? AVURLAsset,
               let track = try await asset.loadTracks(withMediaType: .video).first,
               try await isStream(track),
-              let other = Exporter.anotherAsset(for: url ?? asset.url, number: 3) else { return nil }
+              let other = Exporter.anotherAsset(for: url ?? asset.url, number: number) else { return nil }
         let isSame = try? await BlockingIO.run(givingUpAfter: .zero) {
             try await contents(of: other) == contents(of: asset)
         }
@@ -19,11 +24,13 @@ enum TransportStream {
         return isSame == true ? other : nil
     }
 
-    /// Whether exporting this may read the stream to its end. Opening it again takes a while if it's long, so
-    /// other exports don't. The system can read a little further than it's asked to.
+    /// Of the video, as sound can go on after it. The system can read a little further than it's asked to.
     static func mayReachEnd(_ ranges: [CMTimeRange], of asset: AVAsset) async throws -> Bool {
-        let end = try await asset.load(.duration).seconds - 10
-        return ranges.contains { $0.end.seconds > end }
+        for track in try await asset.loadTracks(withMediaType: .video) {
+            let end = try await track.load(.timeRange).end.seconds - 10
+            if ranges.contains(where: { $0.end.seconds > end }) { return true }
+        }
+        return false
     }
 
     private static func isStream(_ track: AVAssetTrack) async throws -> Bool {
@@ -39,14 +46,16 @@ enum TransportStream {
         var type: AVMediaType
         var range: CMTimeRange
         /// Tells apart videos of the same length. The system doesn't know the size of the frames in a stream.
-        var dataRate: Float
+        /// The bits, as a number that isn't known would differ from itself.
+        var dataRate: UInt32
     }
 
     private static func contents(of asset: AVURLAsset) async throws -> [Content] {
         var contents: [Content] = []
-        for track in try await asset.load(.tracks) {
+        for track in try await asset.load(.tracks) where [.video, .audio].contains(track.mediaType) {
             let (range, dataRate) = try await track.load(.timeRange, .estimatedDataRate)
-            contents.append(Content(id: track.trackID, type: track.mediaType, range: range, dataRate: dataRate))
+            contents.append(Content(id: track.trackID, type: track.mediaType, range: range,
+                                    dataRate: dataRate.bitPattern))
         }
         return contents
     }
