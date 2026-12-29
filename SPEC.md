@@ -180,7 +180,7 @@ Both end where marked. A keyframe cut also starts exactly where marked in these 
 - There is no usable keyframe before the start.
 - In a merge, moving the start back would play the same frames twice.
 
-In HEVC videos with open GOPs, as x265 makes them by default, the few frames just before a keyframe also need the keyframe before it. Files from FFmpeg don't mark such keyframes, so macOS leaves these frames out of the export. If a segment would start with one of these, it starts up to a few frames earlier instead, whatever the cut mode. The same goes for H.264 videos with such frames. In a merge, it doesn't start before the end of the previous segment, so that no frames play twice.
+In HEVC videos with open GOPs, as x265 makes them by default, the few frames just before a keyframe also need the keyframe before it. Files from FFmpeg don't mark such keyframes, so macOS leaves these frames out of the export. If a segment would start with one of these, it starts up to a few frames earlier instead, whatever the cut mode. The same goes for H.264 videos with such frames. The options say so. In a merge, it doesn't start before the end of the previous segment, so that no frames play twice.
 
 Some MOV files, such as those from some camcorders, mark keyframes as partial: a few frames shown just before one also need it. Kerf cuts there too, but the file then contains some hidden frames from before the cut, as with a precise cut.
 
@@ -226,7 +226,7 @@ macOS plays the AC-3 sound of a merged file about 6 milliseconds too early after
 
 ### H.264 videos with open GOPs
 
-In some H.264 videos, such as those made by x264 with `open-gop`, frames shown before a keyframe are stored after it and need earlier ones. macOS can only play such videos from a keyframe without these (an IDR frame), often just the first one. Exports that start anywhere else and go on past such a keyframe are complete, but QuickTime Player shows hardly any picture from them. The options warn about it. Some of these videos play anyway.
+In some H.264 videos, such as those made by x264 with `open-gop`, frames shown before a keyframe are stored after it and need earlier ones. macOS can only play such videos from a keyframe without these (an IDR frame), often just the first one. Exports that start anywhere else and go on past such a keyframe are complete, but QuickTime Player shows hardly any picture from them. The options warn about it. Until the keyframe scan has finished, or if it failed, they say that this isn't known. Some of these videos play anyway.
 
 ### File names
 

@@ -147,6 +147,7 @@ final class EditorModel: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var frameRate: Double = 30
     @Published private(set) var mediaSummary: String = ""
+    private var isH264 = false
     private var hasTimecode = false
     private var hasChapters = false
     /// Exact keyframe times, in order. `keyframes` has the same times in seconds.
@@ -162,6 +163,7 @@ final class EditorModel: ObservableObject {
     var isScanningKeyframes: Bool { keyframeScan == .scanning }
     /// The scan failed. Keyframe cuts then start exactly where marked.
     var areKeyframesUnavailable: Bool { keyframeScan == .failed }
+    private var areKeyframesKnown: Bool { !isScanningKeyframes && !areKeyframesUnavailable }
     /// The scan found that frames or sound are missing from the file.
     var isVideoIncomplete: Bool {
         if case .incompleteVideo = keyframeScan { true } else { false }
@@ -179,7 +181,12 @@ final class EditorModel: ObservableObject {
     private var assetDuration = CMTime.zero
     /// A multiple of the video track's timescale, so frame times convert without rounding.
     private var timescale: CMTimeScale = 90_000
-    private var frameStepper: FrameStepper?
+    private var frameStepper: FrameStepper? {
+        didSet { exportableStarts = [:] }
+    }
+    /// Those found by `frameStepper` so far. The export options need them each time they're drawn. Forgotten when
+    /// these open and when the export starts, as the disk may not have responded before.
+    private var exportableStarts: [CMTime: CMTime] = [:]
 
     // MARK: Playback
     let playhead = Playhead()
@@ -557,6 +564,7 @@ final class EditorModel: ObservableObject {
             await TransportStream.rememberContents(of: asset)
             let frameSource = try await FrameStepper.Source(videoTrack, duration: cmDuration)
             let frameStepper = frameSource.frames()
+            let isH264 = try await videoTrack.load(.formatDescriptions).contains { $0.mediaSubType == .h264 }
             let summary = await MediaSummary.describe(tracks)
             let chapterLocales = (try? await asset.load(.availableChapterLocales)) ?? []
             guard generation == loadGeneration else { return false }
@@ -596,6 +604,7 @@ final class EditorModel: ObservableObject {
             self.frameStepper = frameStepper
             self.frameRate = frameSource.frameRate
             self.mediaSummary = summary
+            self.isH264 = isH264
             self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
             self.hasChapters = !chapterLocales.isEmpty
             self.keyframeTimes = []
@@ -1182,17 +1191,42 @@ final class EditorModel: ObservableObject {
 
     /// What an export of these segments, sorted by start, contains.
     private func exportRanges(of segments: [Segment], mode: ExportMode, cutMode: CutMode) -> [CMTimeRange] {
-        mode == .merge ? merge(segments, cutMode: cutMode).ranges
-            : segments.map { exportRange(for: $0, cutMode: cutMode) }
+        startingWithPictures(rangesAsMarked(of: segments, mode: mode, cutMode: cutMode), mode: mode)
+    }
+
+    private func rangesAsMarked(of segments: [Segment], mode: ExportMode, cutMode: CutMode) -> [CMTimeRange] {
+        mode == .merge ? mergeAsMarked(segments, cutMode: cutMode).ranges
+            : segments.map { range(for: $0, cutMode: cutMode) }
+    }
+
+    private func startingWithPictures(_ ranges: [CMTimeRange], mode: ExportMode) -> [CMTimeRange] {
+        var previousEnd = CMTime.zero
+        return ranges.map { range in
+            defer { if mode == .merge { previousEnd = range.end } }
+            return startingWithPicture(range, previousEnd: previousEnd)
+        }
     }
 
     /// Starts a few frames earlier if the first ones would be left out; see `FrameStepper.exportableStart`.
     /// But not before `previousEnd`, where the previous range of a merge ends, if that is earlier: the frames up
     /// to there would play twice, while a range that goes right on needs no other start.
     private func startingWithPicture(_ range: CMTimeRange, previousEnd: CMTime = .zero) -> CMTimeRange {
-        guard var start = frameStepper?.exportableStart(at: range.start), start < range.start else { return range }
+        guard var start = exportableStart(at: range.start), start < range.start else { return range }
         if previousEnd <= range.start { start = max(start, previousEnd) }
         return CMTimeRange(start: start, end: range.end)
+    }
+
+    private func exportableStart(at time: CMTime) -> CMTime? {
+        if let known = exportableStarts[time] { return known }
+        let start = frameStepper?.exportableStart(at: time)
+        exportableStarts[time] = start
+        return start
+    }
+
+    /// Whether some segments start a few frames before the keyframe or the marked start; see `startingWithPicture`.
+    func startsSomeEarlier(mode: ExportMode, cutMode: CutMode) -> Bool {
+        let ranges = rangesAsMarked(of: enabledSegments, mode: mode, cutMode: cutMode)
+        return zip(startingWithPictures(ranges, mode: mode), ranges).contains { $0.start < $1.start }
     }
 
     private func range(for segment: Segment, cutMode: CutMode) -> CMTimeRange {
@@ -1216,7 +1250,7 @@ final class EditorModel: ObservableObject {
     /// hides the keyframe that their first frame needs, or the video is incomplete after it. Precise
     /// cuts make such edit lists.
     var hasSegmentsWithoutKeyframe: Bool {
-        guard !isScanningKeyframes, !areKeyframesUnavailable,
+        guard areKeyframesKnown,
               let firstFrame = frameStepper?.firstFrame?.seconds else { return false }
         // A segment that starts before the video track does needs none until the first frame.
         return enabledSegments.contains { keyframe(before: max($0.start, firstFrame)) == nil }
@@ -1239,11 +1273,7 @@ final class EditorModel: ObservableObject {
     /// for each segment.
     func merge(_ segments: [Segment], cutMode: CutMode) -> Merge {
         var merge = mergeAsMarked(segments, cutMode: cutMode)
-        var previousEnd = CMTime.zero
-        merge.ranges = merge.ranges.map { range in
-            defer { previousEnd = range.end }
-            return startingWithPicture(range, previousEnd: previousEnd)
-        }
+        merge.ranges = startingWithPictures(merge.ranges, mode: .merge)
         return merge
     }
 
@@ -1290,10 +1320,17 @@ final class EditorModel: ObservableObject {
         return !Exporter.keepsChapters(in: Exporter.fileType(for: container, source: url).0)
     }
 
+    enum PlaybackOnMac {
+        case plays, mayNotPlay
+        /// The keyframes of an H.264 video aren't known yet, or couldn't be read.
+        case unknown
+    }
+
     /// Whether macOS may show hardly any picture from an export with these options, although it's complete: its
     /// decoder can't get over the open keyframes of some H.264 videos unless it starts at another keyframe.
-    func mayNotPlayOnMac(mode: ExportMode, cutMode: CutMode) -> Bool {
-        guard !openKeyframes.isEmpty else { return false }
+    func playbackOnMac(mode: ExportMode, cutMode: CutMode) -> PlaybackOnMac {
+        if isH264, !areKeyframesKnown { return .unknown }
+        guard !openKeyframes.isEmpty else { return .plays }
         let tolerance = KeyframeScanner.roundingGap
         var ranges = exportRanges(of: enabledSegments, mode: mode, cutMode: cutMode)
         if mode == .merge {
@@ -1306,13 +1343,14 @@ final class EditorModel: ObservableObject {
                 }
             }
         }
-        return ranges.contains { range in
+        let mayNotPlay = ranges.contains { range in
             // The sound may start before the video.
             let firstShown = max(range.start, frameStepper?.firstFrame ?? .zero)
             let start = closedKeyframes.last { $0 <= firstShown + tolerance }
             if let start, firstShown <= start + tolerance { return false }
             return openKeyframes.contains { $0 > (start ?? .negativeInfinity) && $0 < range.end }
         }
+        return mayNotPlay ? .mayNotPlay : .plays
     }
 
     func presentExportSheet() {
@@ -1320,9 +1358,10 @@ final class EditorModel: ObservableObject {
         // Such as an alert. The options might never be shown, but everything would wait for them.
         // Between two errors, no alert is open for a moment.
         guard errors.isEmpty, !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { beep(); return }
-        guard canEdit, readableAsset() != nil else { return }
+        guard canExport, readableAsset() != nil else { return }
         // It couldn't be stopped behind the sheet.
         player.pause()
+        exportableStarts = [:]
         isExportSheetPresented = true
     }
 
@@ -1344,6 +1383,7 @@ final class EditorModel: ObservableObject {
         let baseName = url.deletingPathExtension().lastPathComponent
         // As in the list.
         let numbers = selected.map { segment in (segments.firstIndex { $0.id == segment.id } ?? 0) + 1 }
+        exportableStarts = [:]
         let ranges = exportRanges(of: selected, mode: options.mode, cutMode: options.cutMode)
 
         /// Not on the main thread: if the folder's volume doesn't respond, this waits for it.

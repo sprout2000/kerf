@@ -1570,6 +1570,46 @@
         }
       }
     },
+    "Each segment starts at the nearest keyframe before the cut start, so it may begin slightly earlier than marked." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Jedes Segment beginnt am nächstgelegenen Schlüsselbild vor dem Schnittanfang und kann daher etwas früher als markiert beginnen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Cada segmento empieza en el fotograma clave más cercano antes del inicio del corte, por lo que puede empezar un poco antes de lo marcado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Chaque segment commence à l’image clé la plus proche avant le début de la coupe ; il peut donc commencer un peu avant l’endroit marqué."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "各セグメントは、カット開始位置の直前のキーフレームから始まります。そのため、指定より少し早く始まることがあります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Cada segmento começa no quadro-chave mais próximo antes do início do corte; por isso, pode começar um pouco antes do marcado."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "每个片段从剪切起点之前最近的关键帧开始，因此可能比标记位置稍早开始。"
+          }
+        }
+      }
+    },
     "Each segment starts at the nearest keyframe before the cut start. Plays everywhere, but may begin slightly earlier than marked." : {
       "localizations" : {
         "de" : {
@@ -5307,6 +5347,46 @@
         }
       }
     },
+    "Some segments will start a few frames earlier, because macOS can't export their first frames otherwise." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Einige Segmente beginnen ein paar Bilder früher, weil macOS ihre ersten Bilder sonst nicht exportieren kann."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Algunos segmentos empezarán unos fotogramas antes, porque de lo contrario macOS no puede exportar sus primeros fotogramas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Certains segments commenceront quelques images plus tôt, car sinon macOS ne peut pas exporter leurs premières images."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "一部のセグメントは、数フレーム早く始まります。そうしないと、macOS が最初の数フレームを書き出せないためです。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Alguns segmentos começarão alguns quadros antes, porque, caso contrário, o macOS não consegue exportar os primeiros quadros."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "部分片段会提前几帧开始，否则 macOS 无法导出它们最初的几帧。"
+          }
+        }
+      }
+    },
     "Some segments will start exactly where marked, as in a precise cut, so that no frames are repeated." : {
       "localizations" : {
         "de" : {
@@ -6188,6 +6268,47 @@
         }
       }
     },
+    "Video" : {
+      "comment" : "VoiceOver label of the picture of the video.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Video"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vídeo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vidéo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ビデオ"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vídeo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "视频"
+          }
+        }
+      }
+    },
     "Volume" : {
       "comment" : "Label of the button and slider for how loud the video plays.",
       "localizations" : {
@@ -6265,6 +6386,46 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "在此视频放慢速度的部分，声音可能会略微提前。"
+          }
+        }
+      }
+    },
+    "Without the keyframes, it isn't known whether QuickTime Player can show the exported video properly." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ohne die Schlüsselbilder lässt sich nicht sagen, ob der QuickTime Player das exportierte Video richtig zeigen kann."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sin los fotogramas clave, no se sabe si QuickTime Player podrá mostrar correctamente el vídeo exportado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sans les images clés, on ne peut pas savoir si QuickTime Player affichera correctement la vidéo exportée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "キーフレームがわからないため、書き出した動画を QuickTime Player で正しく表示できるかどうかは判断できません。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sem os quadros-chave, não é possível saber se o QuickTime Player mostrará corretamente o vídeo exportado."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "由于不知道关键帧，无法判断 QuickTime Player 能否正常显示导出的视频。"
           }
         }
       }

@@ -41,9 +41,16 @@ struct ExportSheet: View {
                     }
                     .pickerStyle(.radioGroup)
                 } footer: {
+                    let playback = model.playbackOnMac(mode: mode, cutMode: cutMode)
                     VStack(alignment: .leading, spacing: 6) {
-                        footnote(cutModeDescription)
-                        ForEach([keptPartsWarning, playbackWarning].compactMap { $0 }, id: \.self) { warning in
+                        footnote(cutModeDescription(playsEverywhere: playback == .plays))
+                        if model.startsSomeEarlier(mode: mode, cutMode: cutMode) {
+                            footnote(String(localized: "Some segments will start a few frames earlier, because macOS can't export their first frames otherwise."))
+                        }
+                        if playback == .unknown {
+                            footnote(String(localized: "Without the keyframes, it isn't known whether QuickTime Player can show the exported video properly."))
+                        }
+                        ForEach([keptPartsWarning, playback == .mayNotPlay ? playbackWarning : nil].compactMap { $0 }, id: \.self) { warning in
                             Label { footnote(warning) } icon: {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .font(.caption)
@@ -125,15 +132,16 @@ struct ExportSheet: View {
         return String(localized: "A keyframe cut can't leave out everything between the segments: \(TimeFormat.spoken(kept)) in total will still play. A precise cut hides it.")
     }
 
-    private var playbackWarning: String? {
-        guard model.mayNotPlayOnMac(mode: mode, cutMode: cutMode) else { return nil }
-        return String(localized: "QuickTime Player and other apps that rely on macOS may show hardly any picture from the exported video, because of how the original was encoded. Some other players can play it.")
+    private var playbackWarning: String {
+        String(localized: "QuickTime Player and other apps that rely on macOS may show hardly any picture from the exported video, because of how the original was encoded. Some other players can play it.")
     }
 
-    private var cutModeDescription: String {
+    private func cutModeDescription(playsEverywhere: Bool) -> String {
         switch cutMode {
         case .keyframe:
-            var text = String(localized: "Each segment starts at the nearest keyframe before the cut start. Plays everywhere, but may begin slightly earlier than marked.")
+            var text = playsEverywhere
+                ? String(localized: "Each segment starts at the nearest keyframe before the cut start. Plays everywhere, but may begin slightly earlier than marked.")
+                : String(localized: "Each segment starts at the nearest keyframe before the cut start, so it may begin slightly earlier than marked.")
             if model.isScanningKeyframes {
                 text += " " + String(localized: "Keyframes are still being scanned. Until the scan finishes, segments will start exactly where marked, as in a precise cut.")
             } else if model.areKeyframesUnavailable {

@@ -46,6 +46,8 @@ struct SegmentListView: View {
                         ForEach(Array(model.segments.enumerated()), id: \.element.id) { index, segment in
                             SegmentRow(index: index, segment: segment)
                                 .tag(segment.id)
+                                // Otherwise typing "#" would go to the next row, and move the playhead.
+                                .typeSelectEquivalent(Text(verbatim: ""))
                                 .contextMenu {
                                     Button("Go to Start") { model.selectSegment(segment.id, seek: true) }
                                     Button("Go to End") { model.jumpToEnd(of: segment.id) }
@@ -191,7 +193,9 @@ private struct SegmentRow: View {
                 // Up to the next rows.
                 .padding(.vertical, -4)
                 .simultaneousGesture(TapGesture().onEnded {
-                    guard segment.id == model.selectedSegmentID else { return }
+                    // With Command, the click takes the selection away, but only afterwards.
+                    guard segment.id == model.selectedSegmentID,
+                          NSApp.currentEvent?.modifierFlags.contains(.command) != true else { return }
                     model.selectSegment(segment.id, seek: true)
                 })
         }

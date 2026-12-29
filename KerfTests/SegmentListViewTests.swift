@@ -83,6 +83,50 @@ struct SegmentListViewTests {
         #expect(!checkbox.isEmpty)
     }
 
+    /// With Command, a click takes the selection away.
+    @Test(.timeLimit(.minutes(1))) func deselectingARowDoesNotSeek() async throws {
+        let source = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let model = EditorModel()
+        await model.load(source)
+        try #require(model.selectedSegmentID != nil)
+        let (window, table) = try showList(of: model)
+        defer { window.close() }
+        model.seek(to: 1)
+        let row = table.convert(table.rect(ofRow: 0), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            NSApp.postEvent(try mouseEvent(type, at: CGPoint(x: row.midX, y: row.midY), in: window, modifiers: .command),
+                            atStart: false)
+        }
+        try await wait(for: "deselecting") { model.selectedSegmentID == nil }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.currentTime == 1)
+    }
+
+    /// All rows start with "#", but typing it isn't meant for them.
+    @Test(.timeLimit(.minutes(1))) func typingDoesNotSelectARow() async throws {
+        let source = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let model = EditorModel()
+        await model.load(source)
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        model.selectSegment(model.segments[0].id, seek: false)
+        model.seek(to: 0.5)
+        let (window, table) = try showList(of: model)
+        defer { window.close() }
+        try #require(table.numberOfRows == 2 && window.makeFirstResponder(table))
+        for text in ["#", "#", "2"] {
+            table.keyDown(with: try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+                isARepeat: false, keyCode: 42)))
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        #expect(model.selectedIndex == 0)
+        #expect(model.currentTime == 0.5)
+    }
+
     @Test func voiceOverReadsTimesInWords() async throws {
         let source = try await TestVideo.make(seconds: 3)
         defer { try? FileManager.default.removeItem(at: source) }
