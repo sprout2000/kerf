@@ -353,12 +353,14 @@ final class WorkFoldersTests {
                     "-mountpoint", place.path)
     }
 
-    @Test func aCopyOnADiskWithoutAnIDIsNotMistakenForTheFolder() throws {
+    @Test(arguments: [nil, "//me@server/Videos"])
+    func aCopyOnADiskWithoutAnIDIsNotMistakenForTheFolder(share: String?) throws {
         let (volume, other) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("other"))
         defer { for url in [volume, other] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
         try hdiutil("attach", makeDisk("disk").path, "-nobrowse", "-mountpoint", volume.path)
         let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
         let path = try #require(left.pathOnVolume)
+        if let share { folders.remember(left, volume: share, id: try #require(folders.id(of: left))) }
         try attachDiskWithoutID(makeDiskWithoutID(), at: other)
         let copy = other.appendingPathComponent(path)
         try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -280,7 +280,8 @@ struct WorkFolders {
         var list: UnsafeMutablePointer<statfs>?
         let count = getmntinfo_r_np(&list, MNT_NOWAIT)
         defer { free(list) }
-        let hasUUID = UUID(uuidString: id) != nil
+        // Neither a UUID nor the address of a share.
+        let isPath = id.hasPrefix("/") && !id.hasPrefix("//")
         var sameName: [MountedVolume] = []
         let same = UnsafeBufferPointer(start: list, count: Int(max(0, count))).compactMap { volume -> MountedVolume? in
             let url = URL(fileURLWithPath: volume.mountPath, isDirectory: true)
@@ -291,7 +292,7 @@ struct WorkFolders {
                 return nil
             }
             let uuid = (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString
-            return uuid == id || uuid == nil && !hasUUID ? MountedVolume(url: url, localID: volume.f_fsid) : nil
+            return uuid == id || uuid == nil && isPath ? MountedVolume(url: url, localID: volume.f_fsid) : nil
         }
         return same + sameName
     }
