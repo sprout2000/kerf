@@ -777,7 +777,6 @@ final class KeyframeScannerTests {
         #expect(!incomplete.missing.isEmpty)
     }
 
-    /// Compressed sound needs what comes right before it, too.
     /// Exports then also read the four packets before the first one.
     @Test func opusSoundCanBeExportedFromTheEndOfAMissingPart() async throws {
         let video = try await TestVideo.makeWithSound(seconds: 8, compressed: true, codec: kAudioFormatOpus, in: folder)
@@ -790,6 +789,7 @@ final class KeyframeScannerTests {
                                   to: folder.appendingPathComponent("rest.mov"), fileType: .mov) { _ in }
     }
 
+    /// Compressed sound needs what comes right before it, too.
     @Test func soundCanBeExportedFromTheEndOfAMissingPart() async throws {
         let original = try await TestVideo.makeWithSound(seconds: 8, compressed: true, in: folder)
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), in: folder)
@@ -1016,6 +1016,8 @@ final class KeyframeScannerTests {
         try TestVideo.removeLastDuration(of: video)
         #expect(try await !scan(video).isEmpty)
         let data = try Data(contentsOf: video)
+        try await TestVideo.damage(video, 1.93..<2)
+        #expect(isApproximately(try #require(try await result(video).damaged.first).start.seconds, 58.0 / 30))
         try data.dropLast(5).write(to: video)
         let missing = try await missingRanges(of: video)
         #expect(missing.count == 1)
@@ -1025,8 +1027,18 @@ final class KeyframeScannerTests {
     /// The reader returns no frames for such an edit, but it can be exported.
     @Test func aVideoThatOnlyShowsOneFrameCanBeScanned() async throws {
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), in: folder)
-        try TestVideo.stopPlayback(of: video)
+        try TestVideo.stopLastEdit(of: video)
         #expect(try await scan(video) == [0])
+    }
+
+    /// The reader leaves out such an edit after others, too.
+    @Test func aKeyframeThatStaysOnScreenIsFound() async throws {
+        let composition = try await Exporter.makeComposition(asset: AVURLAsset(url: source),
+                                                             ranges: [range(0.2, 0.7), range(1.2, 1.9)])
+        let video = folder.appendingPathComponent("cut.mov")
+        try await Exporter.export(asset: composition, timeRange: nil, to: video, fileType: .mov) { _ in }
+        try TestVideo.stopLastEdit(of: video)
+        expect(try await scan(video), toMatch: [0.3, 0.5])
     }
 
     @Test func openKeyframesAreFound() async throws {

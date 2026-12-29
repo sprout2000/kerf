@@ -544,29 +544,31 @@ enum Exporter {
                 lost = earlyFrame != nil && next - time <= longestGap ? lost + (next - end) : .zero
                 if lost > longestGap { return false }
                 // The source shows the same frame at all of them. It may have gaps of its own.
-                if end > time, let expected = source.dataSize(ofFrameAt: middle),
-                   places.contains(where: { (size(at: $0) ?? size(at: $1)) != expected })
-                    || [previousSize, source.dataSize(ofFrameAt: next)].contains(expected)
-                    && hasOtherData(exported, at: middle + offset, than: source, at: middle) {
+                let expected = source.dataSize(ofFrameAt: middle)
+                func isWrong(_ expected: Int64) -> Bool {
+                    if places.contains(where: { (size(at: $0) ?? size(at: $1)) != expected }) { return true }
+                    guard previousSize == expected || source.dataSize(ofFrameAt: next) == expected else { return false }
+                    return hasOtherData(exported, at: places.map { $0.0 + offset }, than: source, at: middle)
+                }
+                if end > time, let expected, isWrong(expected) {
                     wrong = wrong + (end - time)
                     if wrong > longestIgnored { return false }
                 } else {
                     wrong = .zero
                 }
-                previousSize = source.dataSize(ofFrameAt: middle)
+                previousSize = expected
                 time = next
             }
         }
         return true
     }
 
-    /// False if either can't be read.
-    private static func hasOtherData(_ exported: FrameStepper, at exportedTime: CMTime,
+    /// Whether the export shows another frame at any of these times. Those that can't be read don't count.
+    private static func hasOtherData(_ exported: FrameStepper, at exportedTimes: [CMTime],
                                      than source: FrameStepper, at time: CMTime) -> Bool {
         autoreleasepool {
-            guard let saved = exported.data(ofFrameAt: exportedTime), let original = source.data(ofFrameAt: time)
-            else { return false }
-            return saved != original
+            guard let original = source.data(ofFrameAt: time) else { return false }
+            return exportedTimes.contains { time in exported.data(ofFrameAt: time).map { $0 != original } ?? false }
         }
     }
 

@@ -722,6 +722,21 @@ final class ExporterExportTests {
         return AVURLAsset(url: video, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
     }
 
+    private func expectFrames(in output: URL, of composition: AVComposition, from source: AVAsset, toBeRight isRight: Bool,
+                              acceptsEarlyFrames: Bool = false,
+                              sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        func check() async throws {
+            try await Exporter.checkFrames(in: AVURLAsset(url: output), composition: composition, source: source,
+                                           acceptsEarlyFrames: acceptsEarlyFrames)
+        }
+        if isRight {
+            try await check()
+        } else {
+            await #expect(throws: Exporter.WrongFrames.self, "\(output.lastPathComponent)",
+                          sourceLocation: sourceLocation) { try await check() }
+        }
+    }
+
     /// The middle of the frame is right in all of these.
     @Test func aFrameThatIsOnlyWrongNearItsStartOrEndIsNoticed() async throws {
         // One frame is shown from 0.6 to 4.6 s.
@@ -737,15 +752,7 @@ final class ExporterExportTests {
             let composition = try await Exporter.makeComposition(asset: asset, ranges: ranges, placement: .unchanged)
             let output = folder.appendingPathComponent("\(name).mov")
             try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
-            func check() async throws {
-                try await Exporter.checkFrames(in: AVURLAsset(url: output), composition: expected, source: asset,
-                                               acceptsEarlyFrames: false)
-            }
-            if isRight {
-                try await check()
-            } else {
-                await #expect(throws: Exporter.WrongFrames.self, "\(name)") { try await check() }
-            }
+            try await expectFrames(in: output, of: expected, from: asset, toBeRight: isRight)
         }
     }
 
@@ -762,15 +769,7 @@ final class ExporterExportTests {
             let composition = try await Exporter.makeComposition(asset: asset, ranges: ranges)
             let output = folder.appendingPathComponent("\(name).mov")
             try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
-            func check() async throws {
-                try await Exporter.checkFrames(in: AVURLAsset(url: output), composition: expected, source: asset,
-                                               acceptsEarlyFrames: false)
-            }
-            if isRight {
-                try await check()
-            } else {
-                await #expect(throws: Exporter.WrongFrames.self) { try await check() }
-            }
+            try await expectFrames(in: output, of: expected, from: asset, toBeRight: isRight)
         }
     }
 
@@ -813,15 +812,7 @@ final class ExporterExportTests {
                 placement: .unchanged)
             let output = folder.appendingPathComponent("\(count).mov")
             try await Exporter.export(asset: early, timeRange: nil, to: output, fileType: .mov) { _ in }
-            func check() async throws {
-                try await Exporter.checkFrames(in: AVURLAsset(url: output), composition: expected, source: asset,
-                                               acceptsEarlyFrames: true)
-            }
-            if isRight {
-                try await check()
-            } else {
-                await #expect(throws: Exporter.WrongFrames.self) { try await check() }
-            }
+            try await expectFrames(in: output, of: expected, from: asset, toBeRight: isRight, acceptsEarlyFrames: true)
         }
     }
 
@@ -836,15 +827,7 @@ final class ExporterExportTests {
             let shorter = try await Exporter.makeComposition(asset: asset, ranges: [range(1, end)])
             let output = folder.appendingPathComponent("\(end).mov")
             try await Exporter.export(asset: shorter, timeRange: nil, to: output, fileType: .mov) { _ in }
-            func check() async throws {
-                try await Exporter.checkFrames(in: AVURLAsset(url: output), composition: expected, source: asset,
-                                               acceptsEarlyFrames: false)
-            }
-            if isRight {
-                try await check()
-            } else {
-                await #expect(throws: Exporter.WrongFrames.self) { try await check() }
-            }
+            try await expectFrames(in: output, of: expected, from: asset, toBeRight: isRight)
         }
     }
 

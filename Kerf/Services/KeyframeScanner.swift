@@ -167,7 +167,9 @@ enum KeyframeScanner {
             let gap = damage.isReordered ? reorderingGap : roundingGap
             let damaged = merged(shown(damage.parts, across: gap, edits: edits)
                 + shown(stream?.lostParts() ?? [], edits: edits))
-            if reader.status == .failed || !isComplete {
+            // The reader may leave out what these show, or everything if there are no others.
+            let stills = edits.filter { $0.source.duration == .zero }
+            if reader.status == .failed || !isComplete || !stills.isEmpty {
                 let (isAtEnd, missing, keyframes) = try missingFrames(
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, file: file,
                     isCancelled: isCancelled)
@@ -192,15 +194,13 @@ enum KeyframeScanner {
                                    damaged: merged(damaged + shown([rest], edits: edits)),
                                    openKeyframes: openKeyframes), [])
                 }
-                if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
-            }
-            if lastRead == .negativeInfinity {
-                // The reader has nothing for edits that each show a single frame.
-                let (_, missing, keyframes) = try missingFrames(of: track, after: lastRead, file: file,
-                                                                isCancelled: isCancelled)
-                times = keyframes.flatMap { shown($0, edits: edits) }
-                hasKeyframes = !keyframes.isEmpty
-                if !missing.isEmpty { return (Result(keyframes: times.sorted()), shown(missing, edits: edits)) }
+                if reader.status == .failed || !isComplete && !isAtEnd {
+                    throw reader.error ?? CocoaError(.fileReadUnknown)
+                }
+                if !stills.isEmpty {
+                    if !keyframes.isEmpty { hasKeyframes = true }
+                    times += keyframes.flatMap { shown($0, edits: stills) }.filter { !times.contains($0) }
+                }
             }
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
             return (Result(keyframes: times.sorted(), damaged: damaged, openKeyframes: openKeyframes), [])
@@ -248,9 +248,12 @@ enum KeyframeScanner {
         /// Frames are stored in another order than they're shown in.
         private(set) var isReordered = false
         private var latestStart = CMTime.negativeInfinity
+        /// The last frame can have no duration. It's shown for a while anyway.
+        private var lastDuration = typicalDuration
 
         mutating func add(_ sample: CMSampleBuffer) {
             let start = sample.presentationTimeStamp
+            if sample.duration != .zero { lastDuration = sample.duration }
             if start < latestStart { isReordered = true }
             latestStart = max(latestStart, start)
             let attachments = sample.sampleAttachments.first
@@ -260,19 +263,16 @@ enum KeyframeScanner {
             let isDamaged = (isSync || !isOngoing) && FrameChecker.isDamaged(sample)
             if isDamaged {
                 // Many files say which frames no others build on.
-                let affectsOthers = isSync || attachments?[.isDependedOnByOthers] as? Bool != false
-                if start < keyframe {
+                if isSync || attachments?[.isDependedOnByOthers] as? Bool != false {
                     // Those from the keyframe on don't build on frames shown before it.
-                    if affectsOthers { end = keyframe }
-                } else {
-                    isOngoing = affectsOthers
+                    if start < keyframe { end = keyframe } else { isOngoing = true }
                 }
             } else if isSync {
                 end = isOngoing ? start : nil
                 isOngoing = false
             }
             guard isOngoing || isDamaged || end.map({ start < $0 }) == true else { return }
-            KeyframeScanner.add(CMTimeRange(start: start, duration: sample.duration), to: &parts)
+            KeyframeScanner.add(CMTimeRange(start: start, duration: lastDuration), to: &parts)
         }
     }
 
@@ -376,11 +376,14 @@ enum KeyframeScanner {
         return (lastRead == end, missing, keyframes)
     }
 
+    /// For a frame without a duration, if that of the one before isn't known either.
+    private static let typicalDuration = CMTime(value: 1, timescale: 30)
+
     /// How long the frame before this one lasts.
     private static func durationBefore(_ frame: AVSampleCursor) -> CMTime {
         if let previous = frame.copy() as? AVSampleCursor, previous.stepInDecodeOrder(byCount: -1) == -1,
            previous.currentSampleDuration > .zero { return previous.currentSampleDuration }
-        return CMTime(value: 1, timescale: 30)
+        return typicalDuration
     }
 
     /// The parts of a track that the file ends before, on the asset's timeline.
@@ -450,7 +453,7 @@ enum KeyframeScanner {
     }
 
     /// How much more sound decoding needs before the packet right before the one to start with. Opus takes 80 ms
-    /// to settle.
+    /// to settle. Files say how many packets that is, but `currentSampleAudioDependencyInfo` doesn't.
     private static func leadTime(of sample: AVSampleCursor) -> CMTime {
         let format = sample.copyCurrentSampleFormatDescription()
         return format.mediaSubType == .opus ? CMTime(value: 80, timescale: 1000) : .zero
