@@ -83,6 +83,95 @@ struct UnreadableSoundTests {
         #expect(!UnreadableSound.exists(in: file, besides: [1, 2]))
     }
 
+    /// FFmpeg writes the first fragment that way by default. Short files have no other.
+    @Test func soundAtTheStartOfFragmentedFilesCounts() throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("fragmented.mp4")
+        let tracks = [track(1, "vide", samples: 1), track(2, "soun", samples: 1)]
+        let movie = box("moov", Data(tracks.joined()), box("mvex"))
+        for rest in [Data(), fragment([1])] {
+            try (box("ftyp", Data("isom".utf8)) + movie + box("mdat", Data(count: 9)) + rest).write(to: file)
+            #expect(UnreadableSound.exists(in: file, besides: [1]))
+            #expect(!UnreadableSound.exists(in: file, besides: [1, 2]))
+        }
+    }
+
+    /// Bytes for the packets of a stream, with checksums that nothing checks.
+    private func table(_ type: UInt8, _ content: [UInt8]) -> [UInt8] {
+        let length = 5 + content.count + 4
+        return [type, 0xB0 | UInt8(length >> 8), UInt8(length & 0xFF), 0, 1, 0xC1, 0, 0] + content + [0, 0, 0, 0]
+    }
+
+    private func programTable(_ streams: [(type: UInt8, id: UInt8, descriptors: [UInt8])]) -> [UInt8] {
+        table(2, [0xE0, 0, 0xF0, 0] + streams.flatMap {
+            [$0.type, 0xE1, $0.id, 0xF0, UInt8($0.descriptors.count)] + $0.descriptors
+        })
+    }
+
+    private func packet(_ id: Int, isStart: Bool = true, _ content: [UInt8]) -> Data {
+        Data([0x47, (isStart ? 0x40 : 0) | UInt8(id >> 8), UInt8(id & 0xFF), 0x10] + content
+             + [UInt8](repeating: 0xFF, count: 184 - content.count))
+    }
+
+    /// With programs whose tables are all in packets with the ID 0x20. `tables` are the contents of these.
+    private func stream(programs: Int = 1, tables: [Data], sound: [Int]) -> Data {
+        let list = table(0, (1...programs).flatMap { [0, UInt8($0), 0xE0, 0x20] })
+        let start = packet(0, [0] + list) + Data(tables.joined())
+        // Private data, as AC-3, AC-4, and DTS are.
+        return start + Data(sound.map { packet($0, [0, 0, 1, 0xBD]) }.joined()) + Data((0..<5).map { _ in packet(0x1FFF, []) }.joined())
+    }
+
+    private func hasUnreadableSound(_ stream: Data, besides tracks: Set<CMPersistentTrackID>) throws -> Bool {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("stream.ts")
+        try stream.write(to: file)
+        return UnreadableSound.exists(in: file, besides: tracks)
+    }
+
+    /// The system only lists one program. The table of another one mustn't hide it.
+    @Test func programsWithTablesInTheSamePacketsAreToldApart() throws {
+        let first = programTable([(0x1B, 1, []), (0x82, 2, [])])
+        let second = programTable([(0x1B, 3, []), (0x0F, 4, [])])
+        let split = first.count / 2
+        let tables: [String: [Data]] = [
+            "in packets of their own": [packet(0x20, [0] + first), packet(0x20, [0] + second)],
+            "one after another in a packet": [packet(0x20, [0] + first + second)],
+            // The first one fills up a packet with others, and ends in the next, which has a new one as well.
+            "across packets": {
+                let filler = table(0x42, [UInt8](repeating: 0, count: 183 - split - 12))
+                return [packet(0x20, [0] + filler + first.prefix(split)),
+                        packet(0x20, [UInt8(first.count - split)] + first.dropFirst(split) + second)]
+            }(),
+        ]
+        for (name, tables) in tables {
+            let stream = stream(programs: 2, tables: tables, sound: [0x102, 0x104])
+            #expect(try hasUnreadableSound(stream, besides: [0x101]), "\(name)")
+            #expect(try hasUnreadableSound(stream, besides: [0x103]), "\(name)")
+            #expect(try !hasUnreadableSound(stream, besides: [0x101, 0x102]), "\(name)")
+            #expect(try !hasUnreadableSound(stream, besides: [0x103, 0x104]), "\(name)")
+        }
+    }
+
+    /// Only these tell what is in private data.
+    @Test(arguments: [
+        ([0x7F, 2, 0x15, 0], true),  // AC-4 in European broadcasts
+        ([0x7F, 2, 0x0E, 0], true),  // DTS-HD
+        ([0x7F, 2, 0x04, 0], false),  // Another extension
+        ([0x7F, 0], false),
+        ([0x0A, 4, 0x64, 0x65, 0x75, 0, 0x7F, 1, 0x15], true),  // After a language
+        ([0x6A, 1, 0], true),  // AC-3
+        ([0x05, 4, 0x4F, 0x70, 0x75, 0x73], true),  // Opus
+        ([0x59, 1, 0], false),  // Subtitles
+        ([], false),
+    ] as [([UInt8], Bool)])
+    func soundInPrivateDataIsRecognized(descriptors: [UInt8], isSound: Bool) throws {
+        let table = programTable([(0x1B, 1, []), (0x06, 2, descriptors)])
+        let stream = stream(tables: [packet(0x20, [0] + table)], sound: [0x102])
+        #expect(try hasUnreadableSound(stream, besides: [0x101]) == isSound)
+    }
+
     /// Checked whenever a video is opened, which may be long and on a slow network drive.
     @Test func littleIsReadOfMovies() throws {
         let folder = try TestVideo.makeTemporaryFolder()

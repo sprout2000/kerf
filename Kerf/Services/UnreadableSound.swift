@@ -20,7 +20,7 @@ enum UnreadableSound {
         }
     }
 
-    private struct Program {
+    private struct Program: Hashable {
         var all: Set<CMPersistentTrackID> = []
         var sound: Set<CMPersistentTrackID> = []
     }
@@ -66,6 +66,7 @@ enum UnreadableSound {
             parts.append(box)
             return true
         }
+        var withoutData: Set<CMPersistentTrackID> = []
         let isFragmented = parts.contains { $0.type == "mvex" }
         for track in parts where track.type == "trak" {
             guard let header = try content("tkhd", in: track.content),
@@ -76,13 +77,16 @@ enum UnreadableSound {
             let id = CMPersistentTrackID(truncatingIfNeeded: MovieBox.number(start[0] == 1 ? start[20..<24] : start[12..<16]))
             program.all.insert(id)
             guard try read(12, at: handler.lowerBound, of: file).suffix(4) == Array("soun".utf8)[...] else { continue }
-            // Nothing is lost with an empty track. In fragmented files, the fragments tell.
-            if !isFragmented, let sizes = try content("mdia", "minf", "stbl", "stsz", in: track.content),
-               try MovieBox.number(read(12, at: sizes.lowerBound, of: file).suffix(4)) == 0 { continue }
+            // Nothing is lost with an empty track. In fragmented files, the data may only come later.
+            if let sizes = try content("mdia", "minf", "stbl", "stsz", in: track.content),
+               try MovieBox.number(read(12, at: sizes.lowerBound, of: file).suffix(4)) == 0 {
+                guard isFragmented else { continue }
+                withoutData.insert(id)
+            }
             program.sound.insert(id)
         }
-        let unlisted = program.sound.subtracting(tracks)
-        guard isFragmented, !unlisted.isEmpty else { return program }
+        let unlisted = withoutData.subtracting(tracks)
+        guard !unlisted.isEmpty else { return program }
 
         var found: Set<CMPersistentTrackID> = []
         var fragments = 0
@@ -132,8 +136,30 @@ enum UnreadableSound {
     private static func programs(in data: [UInt8], from start: Int, packetLength: Int) -> [Program] {
         var tableIDs: Set<Int> = []
         var tables: [Int: [UInt8]] = [:]
-        var programs: [Int: Program] = [:]
+        // Several can share an ID, and their tables may change.
+        var programs: Set<Program> = []
         var heard: Set<CMPersistentTrackID> = []
+        /// Reads those that are complete. One may follow right after another.
+        func readTables(_ id: Int) {
+            while let table = tables[id], table.count >= 3 {
+                // The length leaves out the first three bytes, but has a checksum of four.
+                let length = 3 + number(at: 1, of: table[...], bits: 12)
+                // The rest is filled up with these.
+                guard table[0] != 0xFF else { break }
+                guard table.count >= length else { return }
+                tables[id] = Array(table.dropFirst(length))
+                let end = length - 4
+                guard end >= 8 else { continue }
+                if id == 0, table[0] == 0 {
+                    for entry in stride(from: 8, through: end - 4, by: 4) where number(at: entry, of: table[...], bits: 16) != 0 {
+                        tableIDs.insert(number(at: entry + 2, of: table[...], bits: 13))
+                    }
+                } else if id != 0, table[0] == 2 {
+                    programs.insert(streams(in: table[..<end]))
+                }
+            }
+            if tables[id]?.first == 0xFF || tables[id]?.isEmpty == true { tables[id] = nil }
+        }
         for offset in stride(from: start, through: data.count - 188, by: packetLength) where data[offset] == 0x47 {
             let id = number(at: offset + 1, of: data[...], bits: 13)
             let isStart = data[offset + 1] & 0x40 != 0
@@ -144,22 +170,15 @@ enum UnreadableSound {
 
             if id == 0 || tableIDs.contains(id) {
                 if isStart {
-                    tables[id] = Array(payload.dropFirst(1 + Int(payload.first ?? 0)))
+                    // The first byte tells where the next table starts. The end of the last one comes before.
+                    let start = min(1 + Int(data[content]), payload.count)
+                    tables[id]?.append(contentsOf: payload.dropFirst().prefix(start - 1))
+                    readTables(id)
+                    tables[id] = Array(payload.dropFirst(start))
                 } else {
                     tables[id]?.append(contentsOf: payload)
                 }
-                // The length leaves out the first three bytes, but has a checksum of four.
-                guard let table = tables[id], table.count >= 3 else { continue }
-                let end = 3 + number(at: 1, of: table[...], bits: 12) - 4
-                guard end >= 8, table.count >= end else { continue }
-                tables[id] = nil
-                if id == 0, table[0] == 0 {
-                    for entry in stride(from: 8, through: end - 4, by: 4) where number(at: entry, of: table[...], bits: 16) != 0 {
-                        tableIDs.insert(number(at: entry + 2, of: table[...], bits: 13))
-                    }
-                } else if id != 0, table[0] == 2 {
-                    programs[id] = streams(in: table[..<end])
-                }
+                readTables(id)
             } else if isStart, payload.count >= 4 {
                 // Other data, such as marks for ads, may have the same types as sound.
                 let first = Array(payload.prefix(4))
@@ -168,7 +187,7 @@ enum UnreadableSound {
                 }
             }
         }
-        return programs.values.map { Program(all: $0.all, sound: $0.sound.intersection(heard)) }
+        return programs.map { Program(all: $0.all, sound: $0.sound.intersection(heard)) }
     }
 
     /// The streams that the table of a program lists.
@@ -205,6 +224,8 @@ enum UnreadableSound {
             case 0x05:
                 let format = String(decoding: content.prefix(4), as: UTF8.self)
                 if ["Opus", "AC-3", "EAC3", "AC-4", "BSSD", "DTS1", "DTS2", "DTS3"].contains(format) { return true }
+            // AC-4 and DTS-HD, as extensions.
+            case 0x7F: if let kind = content.first, [0x15, 0x0E].contains(kind) { return true }
             default: break
             }
             rest = rest.dropFirst(2 + content.count)

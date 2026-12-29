@@ -179,7 +179,10 @@ struct FrameStepper {
             guard cursor.stepInDecodeOrder(byCount: -1) == -1 else { return nil }
             count += 1
         }
-        return (count, timelineTime(cursor.presentationTimeStamp, in: edit))
+        let keyframe = cursor.presentationTimeStamp
+        // Often an earlier edit shows it, as where the speed changes.
+        let shown = edits.last { $0.target.start <= edit.target.start && $0.source.containsTime(keyframe) } ?? edit
+        return (count, timelineTime(keyframe, in: shown))
     }
 
     /// When the first keyframe after the frame shown at `time` is shown. Nil if there's none in the same edit.

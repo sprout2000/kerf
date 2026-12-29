@@ -777,11 +777,12 @@ enum Exporter {
                     let output = AVURLAsset(url: file)
                     try await checkForMissingVideo(in: output, composition: composition, source: asset)
                     try await checkForGaps(in: output, composition: composition, source: asset)
-                    try await checkForLostReferences(in: output, composition: composition, source: asset)
+                    // Before the next check, which may take wrong frames for lost ones. Another attempt may avoid wrong ones.
                     if await hasChangedSpeed(asset) {
                         try await checkFrames(in: output, composition: composition, source: asset,
                                               acceptsEarlyFrames: hasCuts)
                     }
+                    try await checkForLostReferences(in: output, composition: composition, source: asset)
                     if hasCuts {
                         // The file is fine otherwise, so it's kept if this can't be found out.
                         early = try? await earlyFrame(in: output, composition: composition, source: asset)
@@ -1099,11 +1100,12 @@ enum Exporter {
                         }
                         if let composition {
                             try await checkForMissingVideo(in: output, composition: composition, source: asset)
+                            // Before the next check; see `exportMerged`.
+                            if changesSpeed {
+                                try await checkFrames(in: output, composition: composition, source: asset,
+                                                      acceptsEarlyFrames: false)
+                            }
                             try await checkForLostReferences(in: output, composition: composition, source: asset)
-                        }
-                        if changesSpeed, let composition {
-                            try await checkFrames(in: output, composition: composition, source: asset,
-                                                  acceptsEarlyFrames: false)
                         }
                         try await addPlainNames(of: asset, in: timeRange, to: file, fileType: fileType)
                     }
