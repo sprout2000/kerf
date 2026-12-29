@@ -45,9 +45,8 @@ enum TransportStream {
 
     /// Where a video track of a stream has pictures. The system counts it from the start, even if the sound starts
     /// earlier.
-    static func shownRange(of track: AVAssetTrack, in asset: AVAsset) async throws -> CMTimeRange {
-        let source = try await FrameStepper.Source(track, duration: asset.load(.duration))
-        let range = try await track.load(.timeRange)
+    static func shownRange(of source: FrameStepper.Source) async throws -> CMTimeRange {
+        let range = try await source.track.load(.timeRange)
         let start = try await BlockingIO.run { _ in source.frames().firstFrame } ?? range.start
         return range.intersection(CMTimeRange(start: start, end: max(start, range.end)))
     }
@@ -56,11 +55,12 @@ enum TransportStream {
     /// stands still until the end. Returns when that starts in each of these ranges of `asset` it happened to,
     /// if they were exported to `output` one after another. Other files don't have the problem.
     static func lostPictures(in output: AVAsset, ranges: [CMTimeRange], of asset: AVAsset) async throws -> [CMTime] {
-        var tracks: [(track: AVAssetTrack, parts: [CMTimeRange?])] = []
+        var tracks: [(source: FrameStepper.Source, parts: [CMTimeRange?])] = []
         for track in try await asset.loadTracks(withMediaType: .video) {
             guard try await isStream(track) else { return [] }
-            let shown = try await shownRange(of: track, in: asset)
-            tracks.append((track, ranges.map { range in
+            let source = try await FrameStepper.Source(track, duration: asset.load(.duration))
+            let shown = try await shownRange(of: source)
+            tracks.append((source, ranges.map { range in
                 let part = range.intersection(shown)
                 return part.duration.seconds > Exporter.longestIgnoredGap ? part : nil
             }))
@@ -77,8 +77,7 @@ enum TransportStream {
         guard exported.count == tracks.count else { return [] }
 
         var lost: [[CMTime?]] = []
-        for (exportedTrack, (track, parts)) in zip(exported, tracks) {
-            let source = try await FrameStepper.Source(track, duration: asset.load(.duration))
+        for (exportedTrack, (source, parts)) in zip(exported, tracks) {
             let saved = try await FrameStepper.Source(exportedTrack, duration: output.load(.duration))
             lost.append(try await BlockingIO.run { isCancelled in
                 lostPictures(in: saved.frames(), ranges: ranges, parts: parts, of: source.frames(),

@@ -215,7 +215,12 @@ enum Exporter {
                 guard let found = try await copy.loadTrack(withTrackID: track.trackID) else { throw ExportError.failed }
                 trackCopy = found
             }
-            pairs.append((track, trackCopy, target, trackRange))
+            var shownRange = trackRange
+            if track.mediaType == .video, try await TransportStream.isStream(track) {
+                let source = try await FrameStepper.Source(track, duration: asset.load(.duration))
+                shownRange = try await TransportStream.shownRange(of: source)
+            }
+            pairs.append((track, trackCopy, target, shownRange))
         }
         // Associations tie a timecode or subtitle track to the track it belongs to.
         for pair in pairs {
@@ -343,11 +348,7 @@ enum Exporter {
         guard let id = used.first?.sourceTrackID,
               let original = try await source.loadTrack(withTrackID: id) else { return nil }
         // The source may have gaps of its own.
-        let filled = if original.mediaType == .video, try await TransportStream.isStream(original) {
-            [try await TransportStream.shownRange(of: original, in: source)]
-        } else {
-            try await original.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
-        }
+        let filled = try await original.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
         let parts = used.flatMap { segment in filled.map { $0.intersection(segment.timeMapping.source) } }
             .filter { $0.duration > .zero }
         return parts.isEmpty ? nil : (original, parts)

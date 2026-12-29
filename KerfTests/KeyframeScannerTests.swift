@@ -451,6 +451,13 @@ final class KeyframeScannerTests {
         defer { try? FileManager.default.removeItem(at: video) }
         let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, lost: Set(0..<30), in: folder)
         let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let frames = try await FrameStepper.Source(track, duration: asset.load(.duration)).frames()
+        let first = try #require(frames.firstFrame)
+        #expect(first.seconds > 0.5)
+        // Such as for a snapshot.
+        #expect(frames.timeWithFrame(near: .zero) == first)
+
         for (ranges, name) in [([range(0, 2), range(2.5, 3)], "merged.mov"), ([range(0, 0.6)], "sound.mov")] {
             let output = folder.appendingPathComponent(name)
             try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: .mov) { _ in }

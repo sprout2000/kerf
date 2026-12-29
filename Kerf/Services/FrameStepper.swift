@@ -109,6 +109,8 @@ struct FrameStepper {
     /// `time` if the video has a frame then. Otherwise the start of the last frame before it, or of
     /// the first frame if there's none before. Audio that outlasts the video leaves such gaps.
     func timeWithFrame(near time: CMTime) -> CMTime {
+        // Streams that start with sound only count the video from the start, too.
+        if let firstFrame, time < firstFrame { return firstFrame }
         if edits.contains(where: { $0.target.containsTime(time) }) { return time }
         let earlier = edits.filter { $0.target.end <= time }
         if earlier.isEmpty { return edits.first?.target.start ?? time }
