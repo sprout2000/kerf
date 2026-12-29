@@ -779,7 +779,8 @@ final class EditorModel: ObservableObject {
     }
 
     func togglePlay() {
-        guard readableAsset() != nil else { return }
+        // Playback couldn't be stopped behind the export options.
+        guard canOpen, readableAsset() != nil else { return }
         if player.currentItem?.status == .failed {
             playbackFailed(of: player.currentItem)
         } else if player.timeControlStatus == .paused {
@@ -1268,13 +1269,15 @@ final class EditorModel: ObservableObject {
         // Such as an alert. The options might never be shown, but everything would wait for them.
         // Between two errors, no alert is open for a moment.
         guard errors.isEmpty, !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { beep(); return }
-        guard readableAsset() != nil else { return }
+        guard canEdit, readableAsset() != nil else { return }
         // It couldn't be stopped behind the sheet.
         player.pause()
         isExportSheetPresented = true
     }
 
     func export(with options: ExportOptions) {
+        // Another video may have closed the options, or be asking about the segments, while the button was pressed.
+        guard isExportSheetPresented, !isExporting, !isConfirmingDiscard, !isQuitting else { return }
         guard let asset = readableAsset(), let url else { return }
         // An edge may still be dragged. The list would only be sorted afterwards, and errors name its rows.
         sortSegments()

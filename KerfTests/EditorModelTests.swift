@@ -2628,6 +2628,7 @@ final class EditorModelTests {
 
     private func startExport(of model: EditorModel, to folder: URL, mode: ExportMode = .merge,
                              container: ContainerFormat = .mov) {
+        model.isExportSheetPresented = true
         model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
     }
 
@@ -2787,6 +2788,35 @@ final class EditorModelTests {
         model.isExportSheetPresented = false
         #expect(model.canEdit)
         #expect(model.open(source))
+    }
+
+    /// A button that was pressed before still acts when it's released.
+    @Test func nothingIsExportedOnceTheOptionsAreClosed() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let options = ExportOptions(mode: .merge, container: .mov, cutMode: .precise, folder: folder)
+        model.export(with: options)
+        #expect(!model.isExporting)
+
+        model.presentExportSheet()
+        model.togglePlay()
+        #expect(model.player.timeControlStatus == .paused)
+        model.isExportSheetPresented = false
+
+        // Nor behind the question whether to discard the segments.
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        var wasAsked = false
+        model.confirmDiscardingSegments = { [model] _ in
+            wasAsked = true
+            model.presentExportSheet()
+            #expect(!model.isExportSheetPresented)
+            model.export(with: options)
+            #expect(!model.isExporting)
+            return false
+        }
+        #expect(await !model.load(source))
+        #expect(wasAsked)
     }
 
     @Test func theExportOptionsPausePlayback() {
