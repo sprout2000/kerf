@@ -78,8 +78,10 @@ enum UnreadableSound {
             program.all.insert(id)
             guard try read(12, at: handler.lowerBound, of: file).suffix(4) == Array("soun".utf8)[...] else { continue }
             // Nothing is lost with an empty track. In fragmented files, the data may only come later.
-            if let sizes = try content("mdia", "minf", "stbl", "stsz", in: track.content),
-               try MovieBox.number(read(12, at: sizes.lowerBound, of: file).suffix(4)) == 0 {
+            let sizes = try content("mdia", "minf", "stbl", "stsz", in: track.content)
+                ?? content("mdia", "minf", "stbl", "stz2", in: track.content)
+            let count = try sizes.map { try MovieBox.number(read(12, at: $0.lowerBound, of: file).suffix(4)) }
+            if count == 0 || count == nil && isFragmented {
                 if isFragmented, !tracks.contains(id) { withoutData.insert(id) }
                 continue
             }

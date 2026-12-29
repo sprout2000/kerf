@@ -181,7 +181,7 @@ struct FrameStepper {
     /// How many frames are stored from the last keyframe up to the one shown at `time`, and when that keyframe is shown.
     /// Nil if there's no frame, or if it has no keyframe.
     func framesSinceKeyframe(at time: CMTime) -> (count: Int, keyframe: CMTime)? {
-        guard let (edit, cursor) = shownFrame(at: time + tolerance) else { return nil }
+        guard let (edit, cursor) = shownFrame(at: time + tolerance), var index = self.index(of: edit) else { return nil }
         var count = 0
         while !cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue {
             guard cursor.stepInDecodeOrder(byCount: -1) == -1 else { return nil }
@@ -189,19 +189,35 @@ struct FrameStepper {
         }
         let keyframe = cursor.presentationTimeStamp
         // Often an earlier edit shows it, as where the speed changes.
-        let shown = edits.last { $0.target.start <= edit.target.start && $0.source.containsTime(keyframe) } ?? edit
-        return (count, timelineTime(keyframe, in: shown))
+        while keyframe < edits[index].source.start, goesOn(at: index) { index -= 1 }
+        let isShown = edits[index].source.start <= keyframe
+        return (count, timelineTime(keyframe, in: isShown ? edits[index] : edit))
     }
 
-    /// When the first keyframe after the frame shown at `time` is shown. Nil if there's none in the same edit.
+    /// When the first keyframe after the frame shown at `time` is shown, or when the video goes on elsewhere, if that
+    /// comes first. Nil if there's neither.
     func nextKeyframe(after time: CMTime) -> CMTime? {
-        guard let (edit, cursor) = shownFrame(at: time + tolerance) else { return nil }
-        while cursor.stepInDecodeOrder(byCount: 1) == 1, cursor.presentationTimeStamp < edit.source.end {
+        guard let (edit, cursor) = shownFrame(at: time + tolerance), var index = self.index(of: edit) else { return nil }
+        while cursor.stepInDecodeOrder(byCount: 1) == 1 {
+            while cursor.presentationTimeStamp >= edits[index].source.end {
+                guard index + 1 < edits.count, goesOn(at: index + 1) else { return edits[index].target.end }
+                index += 1
+            }
             if cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue {
-                return timelineTime(cursor.presentationTimeStamp, in: edit)
+                return timelineTime(cursor.presentationTimeStamp, in: edits[index])
             }
         }
         return nil
+    }
+
+    private func index(of edit: CMTimeMapping) -> Int? { edits.firstIndex { $0.target == edit.target } }
+
+    /// Whether the edit shows what comes right after the one before it, such as at another speed.
+    private func goesOn(at index: Int) -> Bool {
+        guard index > 0 else { return false }
+        let (last, next) = (edits[index - 1], edits[index])
+        return [next.source.start - last.source.end, next.target.start - last.target.end]
+            .allSatisfy { CMTimeAbsoluteValue($0) <= KeyframeScanner.roundingGap }
     }
 
     /// The size of the data of the frame shown at `time`, in bytes. Nil if there's no frame.

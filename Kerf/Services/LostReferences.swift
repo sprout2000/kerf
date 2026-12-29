@@ -13,7 +13,9 @@ enum LostReferences {
         parts.contains { part in
             // The system may leave a short gap before the first picture.
             guard !isCancelled(), let savedStart = exported.firstTimeWithFrame(from: part.target.start) else { return false }
-            let start = part.source.start + (savedStart - part.target.start)
+            let gap = savedStart - part.target.start
+            // Its length may have been rounded down, to before the frame.
+            let start = part.source.start + (gap > .zero ? gap + KeyframeScanner.roundingGap : gap)
             guard start < part.source.end,
                   let original = source.framesSinceKeyframe(at: start),
                   let saved = exported.framesSinceKeyframe(at: savedStart),
@@ -43,11 +45,11 @@ enum LostReferences {
                 // If the source can't be shown from there either, there's nothing to compare with. The export then has to
                 // show something at least.
                 guard let original = originals.next(from: range.start - KeyframeScanner.roundingGap) else {
-                    return hasCompared || saved.next() != nil
+                    return hasCompared || saved.next() != nil || originals.lacksDecoder || saved.lacksDecoder
                 }
                 // Rounding may leave out the last one.
                 guard let picture = saved.next() else {
-                    return hasCompared && !saved.hasFailed && originals.next() == nil
+                    return saved.lacksDecoder || hasCompared && !saved.hasFailed && originals.next() == nil
                 }
                 return Pictures.areEqual(original, picture) ? nil : false
             }
@@ -77,6 +79,11 @@ private final class Pictures {
     }
 
     var hasFailed: Bool { reader.status == .failed }
+
+    /// Tells nothing about the file. If frames are missing, the error is another one.
+    var lacksDecoder: Bool {
+        [.decoderNotFound, .decoderTemporarilyUnavailable].contains((reader.error as? AVError)?.code)
+    }
 
     func stop() { reader.cancelReading() }
 

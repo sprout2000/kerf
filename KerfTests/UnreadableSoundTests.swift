@@ -8,10 +8,10 @@ struct UnreadableSoundTests {
         return Data(bigEndian: UInt32(content.count + 8)) + Data(type.utf8) + content
     }
 
-    private func track(_ id: UInt8, _ type: String, samples: UInt32 = 0) -> Data {
+    private func track(_ id: UInt8, _ type: String, samples: UInt32 = 0, sizes: String = "stsz") -> Data {
         box("trak", box("tkhd", Data(count: 15) + [id] + Data(count: 68)),
             box("mdia", box("hdlr", Data(count: 8) + Data(type.utf8) + Data(count: 13)),
-                box("minf", box("stbl", box("stsz", Data(count: 8) + Data(bigEndian: samples))))))
+                box("minf", box("stbl", box(sizes, Data(count: 8) + Data(bigEndian: samples))))))
     }
 
     private func fragment(_ ids: [UInt8]) -> Data {
@@ -81,6 +81,20 @@ struct UnreadableSoundTests {
         try (fragmentedHeader + fragment([1]) + fragment(hasSound ? [1, 2] : [1])).write(to: file)
         #expect(UnreadableSound.exists(in: file, besides: [1]) == hasSound)
         #expect(!UnreadableSound.exists(in: file, besides: [1, 2]))
+    }
+
+    /// The sizes of the samples can also be in a compact box, or left out if there are none.
+    @Test(arguments: ["stsz", "stz2", "none"])
+    func soundThatIsOnlyDeclaredDoesNotCount(sizes: String) throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("fragmented.mp4")
+        for (samples, sound, isUnreadable) in [(0, [], false), (0, [2], true), (1, [], sizes != "none")]
+            as [(UInt32, [UInt8], Bool)] {
+            let movie = box("moov", track(1, "vide", samples: 1), track(2, "soun", samples: samples, sizes: sizes), box("mvex"))
+            try (box("ftyp", Data("isom".utf8)) + movie + fragment([1] + sound)).write(to: file)
+            #expect(UnreadableSound.exists(in: file, besides: [1]) == isUnreadable, "\(samples), \(sound)")
+        }
     }
 
     /// FFmpeg writes the first fragment that way by default. Short files have no other.
