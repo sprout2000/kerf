@@ -341,18 +341,34 @@ final class WorkFoldersTests {
         #expect(next.leftovers().isEmpty)
     }
 
+    /// As some FAT disks. Then only the marker tells whether it's the same disk.
+    @Test func aFolderIsFoundWhereADiskWithoutAnIDIsNow() throws {
+        let disk = folder.appendingPathComponent("disk.img")
+        try run("/usr/sbin/mkfile", ["-n", "20m", disk.path])
+        try run("/sbin/newfs_msdos", ["-I", "0", "-s", "40960", "-S", "512", "-h", "16", "-u", "63", disk.path])
+        let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
+        defer { for url in [volume, moved] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
+        func attach(at place: URL) throws {
+            try hdiutil("attach", "-imagekey", "diskimage-class=CRawDiskImage", disk.path, "-nobrowse",
+                        "-mountpoint", place.path)
+        }
+        try attach(at: volume)
+        try #require(volume.diskUUID == nil)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        let path = try #require(left.pathOnVolume)
+        try hdiutil("detach", volume.path, "-force")
+        try attach(at: moved)
+        #expect(exists(moved.appendingPathComponent(path)))
+        removeLeftovers()
+        #expect(!exists(moved.appendingPathComponent(path)))
+        #expect(folders.id(of: left) == nil)
+    }
+
     /// As in a shared folder that files can only be added to.
     @Test func aFolderThatCannotBeReplacedIsUsed() throws {
         let volume = folder.appendingPathComponent("volume")
-        try hdiutil("attach", makeDisk("disk").path, "-nobrowse", "-owners", "on", "-mountpoint", volume.path)
         defer { try? hdiutil("detach", volume.path, "-force") }
-        let place = volume.appendingPathComponent(".TemporaryItems")
-        try? FileManager.default.removeItem(at: place)
-        try Data().write(to: place)
-        let exports = volume.appendingPathComponent("Exports")
-        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
-        try run("/bin/chmod", ["+a", "everyone deny delete_child", exports.path])
-        try run("/bin/chmod", ["+a", "everyone deny delete,directory_inherit,only_inherit", exports.path])
+        let exports = try attachDiskWithoutRemoval(at: volume, in: folder)
 
         let made = try folders.make(for: exports.appendingPathComponent("a.mov"))
         #expect(exists(made.appendingPathComponent(".kerf-export")))
@@ -448,12 +464,13 @@ final class WorkFoldersTests {
     @Test func aLockedFolderIsRemovedOnceItIsUnlocked() async throws {
         let left = try folders.make(for: folder.appendingPathComponent("a.mov"))
         let marker = left.appendingPathComponent(".kerf-export")
-        let descriptor = open(marker.path, O_RDONLY)
+        let descriptor = open(left.path, O_RDONLY)
         try #require(flock(descriptor, LOCK_EX) == 0)
         next.removeLeftovers()
         try await Task.sleep(nanoseconds: 200_000_000)
         #expect(exists(left))
-        // It's used by that one now.
+        // It's used by that one now, which made a new marker.
+        try FileManager.default.removeItem(at: marker)
         try Data("newer".utf8).write(to: marker)
         folders.remember(left, volume: WorkFolders.volume(of: left), id: "newer")
         close(descriptor)

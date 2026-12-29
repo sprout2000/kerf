@@ -88,6 +88,20 @@ func makeDisk(_ name: String, named volumeName: String = "KerfTest", in folder: 
     return image
 }
 
+/// A disk with a folder that files can only be added to, as some shared ones, and no other place for work folders.
+/// Not on the main thread.
+func attachDiskWithoutRemoval(at volume: URL, in folder: URL) throws -> URL {
+    try hdiutil("attach", makeDisk("disk", in: folder).path, "-nobrowse", "-owners", "on", "-mountpoint", volume.path)
+    let place = volume.appendingPathComponent(".TemporaryItems")
+    try? FileManager.default.removeItem(at: place)
+    try Data().write(to: place)
+    let exports = volume.appendingPathComponent("Exports")
+    try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
+    try run("/bin/chmod", ["+a", "everyone deny delete_child", exports.path])
+    try run("/bin/chmod", ["+a", "everyone deny delete,directory_inherit,only_inherit", exports.path])
+    return exports
+}
+
 /// Two disks that take the same place, each with an `exports` folder. Not on the main thread.
 final class SwappableDisks: Sendable {
     let chosen, other: URL

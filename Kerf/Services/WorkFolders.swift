@@ -67,7 +67,7 @@ struct WorkFolders {
             guard folder.deletingLastPathComponent().path == target.path, let entry = entry(for: folder),
                   entry["isFinished"] as? Bool == true, !mayGetFile(entry) else { return false }
             let marker = Self.marker(in: folder)
-            return Self.withLock(on: marker, waits: false) {
+            return Self.withLock(on: folder, waits: false) {
                 guard Self.isMarker(marker, of: entry),
                       (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) == [marker.lastPathComponent]
                 else { return false }
@@ -83,15 +83,20 @@ struct WorkFolders {
             || (entry["process"] as? pid_t).map(Self.isOtherCopyRunning) ?? false
     }
 
-    /// Keeps other copies of the app, and other threads, from using or removing the folder with this marker.
-    /// Nil if that isn't possible.
-    private static func withLock<Result>(on marker: URL, waits: Bool, _ body: () -> Result) -> Result? {
-        let descriptor = open(marker.path, O_RDONLY | O_CLOEXEC)
-        guard descriptor >= 0 else { return nil }
-        // Also unlocks it.
-        defer { close(descriptor) }
-        guard flock(descriptor, waits ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else { return nil }
-        return body()
+    /// Keeps other copies of the app, and other threads, from using or removing the folder. Nil if that isn't
+    /// possible. The marker isn't locked instead: it can be replaced, and some servers may not let it be read then.
+    private static func withLock<Result>(on folder: URL, waits: Bool, _ body: () -> Result) -> Result? {
+        while true {
+            let descriptor = open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            guard descriptor >= 0 else { return nil }
+            // Also unlocks it.
+            defer { close(descriptor) }
+            guard flock(descriptor, waits ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else { return nil }
+            var locked = stat(), current = stat()
+            guard fstat(descriptor, &locked) == 0, stat(folder.path, &current) == 0 else { return nil }
+            // Another one may have taken its place meanwhile.
+            if locked.st_dev == current.st_dev, locked.st_ino == current.st_ino { return body() }
+        }
     }
 
     /// Remembers that this process uses the folder. Its marker has the `id`: the system may give a new folder
@@ -129,7 +134,7 @@ struct WorkFolders {
         }
         func remove() { removeContents(of: folder, at: location, entry: entry) }
         // Not all volumes can lock files.
-        Self.withLock(on: Self.marker(in: location), waits: true, remove) ?? remove()
+        Self.withLock(on: location, waits: true, remove) ?? remove()
     }
 
     private func removeContents(of folder: URL, at location: URL, entry: [String: Any]?) {
@@ -259,12 +264,14 @@ struct WorkFolders {
         return address == other || name(address) != nil && name(address) == name(other)
     }
 
-    /// Shares that only have the same name come last.
+    /// Shares that only have the same name come last. Without a UUID, the ID is only where the volume was, so
+    /// that can be any other one without a UUID.
     /// Unlike `FileManager`, this asks no volume on the network for its properties: it may not respond.
     private static func mountedVolumes(identifiedBy id: String, includingSameName: Bool) -> [MountedVolume] {
         var list: UnsafeMutablePointer<statfs>?
         let count = getmntinfo_r_np(&list, MNT_NOWAIT)
         defer { free(list) }
+        let isPath = id.hasPrefix("/") && !id.hasPrefix("//")
         var sameName: [MountedVolume] = []
         let same = UnsafeBufferPointer(start: list, count: Int(max(0, count))).compactMap { volume -> MountedVolume? in
             let url = URL(fileURLWithPath: volume.mountPath, isDirectory: true)
@@ -275,7 +282,7 @@ struct WorkFolders {
                 return nil
             }
             let uuid = (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString
-            return uuid == id ? MountedVolume(url: url, localID: volume.f_fsid) : nil
+            return uuid == id || uuid == nil && isPath ? MountedVolume(url: url, localID: volume.f_fsid) : nil
         }
         return same + sameName
     }

@@ -1048,6 +1048,7 @@ enum Exporter {
             @Sendable func removeWorkFolder(mayGetFile: Bool) {
                 WorkFolders().remove(workFolder, at: work.movedURL, id: workFolderID, mayGetFile: mayGetFile)
             }
+            var isWritten = false
             do {
                 session.outputURL = try await work.currentURL.appendingPathComponent(name)
                 session.outputFileType = fileType
@@ -1056,7 +1057,8 @@ enum Exporter {
                 if let metadata { session.metadata = metadata }
                 try await run(session, asset: asset, source: source, fileType: fileType,
                               progress: { progress(changesSpeed ? $0 / 2 : $0) })
-                try await check(name, in: work) { file in
+                isWritten = true
+                try await check(name, in: work, for: folder) { file in
                     if let timeRange {
                         let output = AVURLAsset(url: file)
                         let composition: AVComposition?
@@ -1084,7 +1086,7 @@ enum Exporter {
                 if !Task.isCancelled { progress(1) }
                 return saved
             } catch {
-                try? await BlockingIO.runToEnd { removeWorkFolder(mayGetFile: true) }
+                try? await BlockingIO.runToEnd { [isWritten] in removeWorkFolder(mayGetFile: !isWritten) }
                 if case ExportError.incompleteVideo = error, let timeRange {
                     throw await whatIsIncomplete(in: asset, source: source, ranges: [timeRange], fileType: fileType)
                 }
@@ -1105,7 +1107,7 @@ enum Exporter {
 
     /// Checks the exported file and calls `finish`. Does both again if the disk was renamed meanwhile, even
     /// without an error: `finish` leaves out some steps if they fail.
-    private static func check(_ name: String, in work: FollowedItem,
+    private static func check(_ name: String, in work: FollowedItem, for folder: FollowedItem,
                               finish: (URL) async throws -> Void) async throws {
         while true {
             let place = try await work.currentURL
@@ -1123,8 +1125,10 @@ enum Exporter {
             }
             let newPlace = try await work.currentURL
             if newPlace == place || Task.isCancelled {
-                if let failure { throw failure }
-                return
+                guard let failure else { return }
+                // The file can be in the export folder, and gone with it.
+                if !Task.isCancelled { try await checkExists(folder) }
+                throw failure
             }
         }
     }
@@ -1211,6 +1215,16 @@ enum Exporter {
         try? FileManager.default.removeItem(at: probe)
     }
 
+    /// Throws if the export folder is gone, or was moved or renamed.
+    private static func checkExists(_ folder: FollowedItem) async throws {
+        try await BlockingIO.runToEnd {
+            let place = folder.url
+            guard FileManager.default.fileExists(atPath: place.path) else {
+                throw ExportError.folderNotFound(place.shownName)
+            }
+        }
+    }
+
     /// Moves a finished export from `work` to `folder` without overwriting, taking another name if needed.
     /// Once cancelled, it leaves no file there: the caller may have stopped waiting for it.
     private static func moveIntoPlace(_ name: String, from work: FollowedItem, to folder: FollowedItem,
@@ -1230,9 +1244,8 @@ enum Exporter {
                 break
             } catch let error as CocoaError where error.code == .fileNoSuchFile {
                 // The folder may have been moved or renamed during the export.
-                let place = try await folder.currentURL
-                let isMissing = try await BlockingIO.runToEnd { !FileManager.default.fileExists(atPath: place.path) }
-                throw isMissing ? ExportError.folderNotFound(place.shownName) : error
+                try await checkExists(folder)
+                throw error
             } catch CocoaError.fileWriteFileExists {
                 let url = URL(fileURLWithPath: name)
                 let base = url.deletingPathExtension().lastPathComponent
