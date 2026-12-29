@@ -369,6 +369,56 @@ final class ExporterExportTests {
         }
     }
 
+    /// The file would be saved with sound only, or without a picture from some point on.
+    @Test func missingVideoIsNoticed() async throws {
+        let video = try await TestVideo.makeWithSound(seconds: 3, compressed: true, in: folder)
+        let asset = AVURLAsset(url: video)
+        let expected = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 3)])
+        func check(_ name: String, videoEnd: Double) async throws {
+            let shorter = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 3)])
+            for track in shorter.tracks(withMediaType: .video) {
+                if videoEnd == 0 {
+                    shorter.removeTrack(track)
+                } else {
+                    track.removeTimeRange(range(videoEnd, 3))
+                }
+            }
+            let output = folder.appendingPathComponent(name)
+            try await Exporter.export(asset: shorter, timeRange: nil, to: output, fileType: .mov) { _ in }
+            try await Exporter.checkForMissingVideo(in: AVURLAsset(url: output), composition: expected, source: asset)
+        }
+        try await check("whole.mov", videoEnd: 3)
+        try await check("rounded.mov", videoEnd: 2.95)
+        await #expect(throws: Exporter.UnexpectedGap.self) { try await check("short.mov", videoEnd: 2) }
+        await #expect(throws: Exporter.UnexpectedGap.self) { try await check("sound.mov", videoEnd: 0) }
+    }
+
+    /// Only the track that isn't shown is in the file.
+    @Test func aDisabledTrackDoesNotHideThatTheVideoIsMissing() async throws {
+        let video = try await TestVideo.make()
+        defer { try? FileManager.default.removeItem(at: video) }
+        let asset = AVURLAsset(url: video)
+        let track = try await asset.loadTracks(withMediaType: .video)[0]
+        func addDisabledTrack(to composition: AVMutableComposition) throws {
+            let other = try #require(composition.addMutableTrack(withMediaType: .video,
+                                                                 preferredTrackID: kCMPersistentTrackID_Invalid))
+            other.isEnabled = false
+            try other.insertTimeRange(range(0, 2), of: track, at: .zero)
+        }
+        let disabledOnly = AVMutableComposition()
+        try addDisabledTrack(to: disabledOnly)
+        let output = folder.appendingPathComponent("disabled.mov")
+        try await Exporter.export(asset: disabledOnly, timeRange: nil, to: output, fileType: .mov) { _ in }
+        let exported = try await AVURLAsset(url: output).loadTracks(withMediaType: .video)
+        try #require(exported.count == 1)
+
+        let expected = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 2)])
+        try addDisabledTrack(to: expected)
+        await #expect(throws: Exporter.UnexpectedGap.self) {
+            try await Exporter.checkForMissingVideo(in: AVURLAsset(url: output), composition: expected, source: asset)
+        }
+    }
+
     /// Without the frame, the picture would be black until the next one.
     @Test(arguments: [AVFileType.mov, .mp4])
     func aCutWithinAFrameLeavesNoGap(fileType: AVFileType) async throws {
@@ -528,12 +578,17 @@ final class ExporterExportTests {
             ([.gap, .early, .gap], [0, 1, 2, 1], true),
             ([.early, .failed, .fine], [0, 1, 2], false),
             ([.early, .gap, .failed], [0, 1, 2, 0], true),
+            ([.gap, .failed, .fine], [0, 1, 2], false),
+            ([.gap, .failed, .early], [0, 1, 2], true),
         ] as [([Outcome], [Int], Bool)] {
             let result = try await export(outcomes)
             #expect(result.tried == tried, "\(outcomes)")
             #expect(result.hasEarlyFrame == hasEarlyFrame, "\(outcomes)")
         }
         await #expect(throws: ExportError.self) { _ = try await export([.gap, .gap]) }
+        // Says more than that the export failed.
+        await #expect(throws: AVError(.unknown)) { _ = try await export([.gap, .failed, .gap]) }
+        await #expect(throws: AVError(.diskFull)) { _ = try await export([.gap, .diskFull, .fine]) }
         // Trying again wouldn't help.
         await #expect(throws: AVError(.unknown)) { _ = try await export([.failed, .fine]) }
         await #expect(throws: AVError(.diskFull)) { _ = try await export([.early, .diskFull, .fine]) }

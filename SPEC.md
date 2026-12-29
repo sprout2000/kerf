@@ -184,6 +184,10 @@ In HEVC videos with open GOPs, as x265 makes them by default, the few frames jus
 
 Some MOV files, such as those from some camcorders, mark keyframes as partial: a few frames shown just before one also need it. Kerf cuts there too, but the file then contains some hidden frames from before the cut, as with a precise cut.
 
+### Missing pictures
+
+Before saving, Kerf checks that the pictures aren't missing from the exported file and don't end more than 0.1 seconds too early. Otherwise, it tries another way to export them. If that doesn't work either, it saves nothing and says that the export failed. TS files are treated differently; see [Damaged TS files](#damaged-ts-files).
+
 ### Merging
 
 - The included segments are joined in order of their start times.

@@ -352,8 +352,8 @@ enum Exporter {
     private typealias VideoTrackPair = (exported: AVAssetTrack, composed: AVCompositionTrack,
                                         original: AVAssetTrack, parts: [CMTimeRange])
 
-    /// The video tracks of an exported composition of `source`, with those they were made from. Empty if
-    /// it isn't clear which belong together.
+    /// The video tracks of an exported composition of `source`, with those they were made from. Throws if one is
+    /// missing that should be shown. Empty if it isn't clear which belong together.
     private static func videoTracks(of output: AVAsset, composition: AVComposition,
                                     source: AVAsset) async throws -> [VideoTrackPair] {
         var used: [(composed: AVCompositionTrack, original: AVAssetTrack, parts: [CMTimeRange])] = []
@@ -361,24 +361,66 @@ enum Exporter {
             guard let (original, parts) = try await shownParts(of: track, from: source) else { continue }
             used.append((track, original, parts))
         }
-        let exported = try await output.loadTracks(withMediaType: .video)
-        // The export may leave out disabled tracks. Then only the others are compared, which are shown.
-        if exported.count != used.count { used = used.filter(\.composed.isEnabled) }
+        var exported = try await output.loadTracks(withMediaType: .video)
+        if exported.count != used.count {
+            // The export may leave out disabled tracks and chapter images. Then only the others are compared.
+            let sourceChapters = try await chapterTrackIDs(of: source)
+            used = used.filter { $0.composed.isEnabled && !sourceChapters.contains($0.original.trackID) }
+            let chapters = try await chapterTrackIDs(of: output)
+            var shown: [AVAssetTrack] = []
+            for track in exported where !chapters.contains(track.trackID) {
+                if try await track.load(.isEnabled) { shown.append(track) }
+            }
+            exported = shown
+        }
+        if exported.count < used.count {
+            // It may also leave out one that is hardly shown.
+            used = used.filter { $0.parts.map(\.duration.seconds).reduce(0, +) > longestIgnoredGap }
+            if exported.count < used.count {
+                for track in used where try await TransportStream.isStream(track.original) { return [] }
+                throw UnexpectedGap()
+            }
+        }
         guard exported.count == used.count else { return [] }
         return zip(exported, used).map { ($0, $1.composed, $1.original, $1.parts) }
     }
+
+    /// Throws if video is missing from an exported composition of `source`, or ends too early. The system doesn't
+    /// report these. Transport streams aren't checked: after damage, what is left of them is saved, with a message.
+    static func checkForMissingVideo(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
+        let chapters = try await chapterTrackIDs(of: source)
+        // Nobody sees the others.
+        for track in try await videoTracks(of: output, composition: composition, source: source)
+        where track.composed.isEnabled && !chapters.contains(track.original.trackID) {
+            let segments = try await track.exported.load(.segments)
+            let end = segments.last { !$0.isEmpty }?.timeMapping.target.end ?? .zero
+            // The file also has those of the source.
+            let count = max(track.composed.segments.count, track.parts.count, segments.count)
+            let rounding = Double(count) * longestRounding
+            guard end.seconds < shownEnd(of: track).seconds - longestIgnoredGap - rounding else { continue }
+            if try await !TransportStream.isStream(track.original) { throw UnexpectedGap() }
+        }
+    }
+
+    /// Where the last picture of a composed track ends. Other tracks may go on after it.
+    private static func shownEnd(of track: VideoTrackPair) -> CMTime {
+        for segment in track.composed.segments.reversed() where !segment.isEmpty {
+            let (source, target) = (segment.timeMapping.source, segment.timeMapping.target)
+            let shown = track.parts.map { $0.intersection(source) }.filter { $0.duration > .zero }
+            if let end = shown.map(\.end).max() { return target.start + (end - source.start) }
+        }
+        return .zero
+    }
+
+    /// By how much rounding may shorten each segment of an exported file, in seconds.
+    private static let longestRounding = 0.002
 
     /// Throws if the video in an exported composition of `source` has gaps that it shouldn't have. The
     /// system doesn't report these.
     static func checkForGaps(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
         for track in try await videoTracks(of: output, composition: composition, source: source) {
-            // Other tracks may go on after the last picture. That's no gap, and mustn't hide one.
-            var end = CMTime.zero
-            for segment in track.composed.segments.filter({ !$0.isEmpty }).map(\.timeMapping) {
-                for shown in track.parts.map({ $0.intersection(segment.source) }) where shown.duration > .zero {
-                    end = max(end, segment.target.start + (shown.end - segment.source.start))
-                }
-            }
+            // What comes after the last picture is no gap, and mustn't hide one.
+            let end = shownEnd(of: track)
             let expected = end.seconds - track.parts.map(\.duration.seconds).reduce(0, +)
             // Not how long the track is: rounding may shorten each range a little.
             let gaps = try await track.exported.load(.segments).filter(\.isEmpty).map(\.timeMapping.target)
@@ -560,7 +602,7 @@ enum Exporter {
                 CMTimeAbsoluteValue($0 - start) < CMTimeAbsoluteValue($1 - start)
             }
             // A larger difference would be a mistake of the export.
-            if let found, abs((found - start).seconds) <= Double(edit.offset) * 0.002 {
+            if let found, abs((found - start).seconds) <= Double(edit.offset) * longestRounding {
                 shift = found - start
             } else if isSame {
                 shift = .zero
@@ -683,6 +725,7 @@ enum Exporter {
                                              makeWorkFolder: makeWorkFolder,
                                              progress: { progress(start + share * $0) }) { file in
                     let output = AVURLAsset(url: file)
+                    try await checkForMissingVideo(in: output, composition: composition, source: asset)
                     try await checkForGaps(in: output, composition: composition, source: asset)
                     if await hasChangedSpeed(asset) {
                         try await checkFrames(in: output, composition: composition, source: asset,
@@ -713,20 +756,24 @@ enum Exporter {
     }
 
     /// Exports the first attempt that has no gap, no wrong frames, and no early frame. If there's none, a frame that comes
-    /// too early is better than no video, even if a later attempt fails in another way.
+    /// too early is better than no video. If the first attempt fails in another way, the others would too, but
+    /// a later one may fail only due to how it joins the segments.
     static func exportFirstUsable<Attempt>(
         _ attempts: [Attempt], export: (Attempt, _ acceptsEarlyFrame: Bool) async throws -> MergedExport)
         async throws -> MergedExport {
         var withEarlyFrame: Attempt?
+        var otherError: Error?
         for (i, attempt) in attempts.enumerated() {
             do {
                 return try await export(attempt, i == attempts.count - 1)
             } catch is FrameTooEarly {
                 withEarlyFrame = withEarlyFrame ?? attempt
             } catch where error is UnexpectedGap || error is WrongFrames {
-            } catch where withEarlyFrame != nil && !Task.isCancelled && mayOnlyAffectOneRange(error) {}
+            } catch where i > 0 && !Task.isCancelled && mayOnlyAffectOneRange(error) {
+                otherError = error
+            }
         }
-        guard let withEarlyFrame else { throw ExportError.failed }
+        guard let withEarlyFrame else { throw otherError ?? ExportError.failed }
         do {
             // Its file wasn't kept, as the next attempt could have been better.
             return try await export(withEarlyFrame, true)
@@ -736,6 +783,7 @@ enum Exporter {
     }
 
     struct FrameTooEarly: Error {}
+    /// Video is missing: between two parts, at the end, or all of it.
     struct UnexpectedGap: Error {}
     struct WrongFrames: Error {}
 
@@ -973,8 +1021,8 @@ enum Exporter {
                 let workFolder = try makeWorkFolder(url)
                 return (session, workFolder, WorkFolders().id(of: workFolder), FollowedItem(workFolder))
             }
-            // Leaves room for another attempt, so that the progress never goes back.
-            let mayTryAgain = timeRange == nil ? false : await hasChangedSpeed(asset)
+            // Such an export often needs another attempt. Leaves room for it, so that the progress never goes back.
+            let changesSpeed = timeRange == nil ? false : await hasChangedSpeed(asset)
             // It can be in the export folder, which may have been moved.
             @Sendable func removeWorkFolder() {
                 WorkFolders().remove(workFolder, at: work.movedURL, id: workFolderID)
@@ -986,12 +1034,22 @@ enum Exporter {
                 if let timeRange { session.timeRange = timeRange }
                 if let metadata { session.metadata = metadata }
                 try await run(session, asset: asset, source: source, fileType: fileType,
-                              progress: { progress(mayTryAgain ? $0 / 2 : $0) })
+                              progress: { progress(changesSpeed ? $0 / 2 : $0) })
                 try await check(name, in: work) { file in
                     if let timeRange {
-                        if await hasChangedSpeed(asset) {
-                            let composition = try await makeComposition(asset: asset, ranges: [timeRange])
-                            try await checkFrames(in: AVURLAsset(url: file), composition: composition, source: asset,
+                        let output = AVURLAsset(url: file)
+                        let composition: AVComposition?
+                        do {
+                            composition = try await makeComposition(asset: asset, ranges: [timeRange])
+                        } catch where !changesSpeed && !Task.isCancelled {
+                            // Only needed to check the file, which is most likely fine.
+                            composition = nil
+                        }
+                        if let composition {
+                            try await checkForMissingVideo(in: output, composition: composition, source: asset)
+                        }
+                        if changesSpeed, let composition {
+                            try await checkFrames(in: output, composition: composition, source: asset,
                                                   acceptsEarlyFrames: false)
                         }
                         try await addPlainNames(of: asset, in: timeRange, to: file, fileType: fileType)
@@ -1011,13 +1069,15 @@ enum Exporter {
                 }
                 // Those of a merge are explained once no other way to join the segments is left.
                 guard let timeRange else { throw error }
-                let explanation = await explained(error, in: asset, ranges: [timeRange])
-                guard case ExportError.changedSpeed = explanation else { throw explanation }
+                if !(error is UnexpectedGap) {
+                    let explanation = await explained(error, in: asset, ranges: [timeRange])
+                    guard case ExportError.changedSpeed = explanation else { throw explanation }
+                }
                 // The system often gets the same range right if it comes from a composition.
                 return try await exportMerged(asset: asset, source: source, ranges: [timeRange], to: folder,
                                               name: name, suffix: suffix, fileType: fileType,
                                               checkFolder: checkFolder, makeWorkFolder: makeWorkFolder,
-                                              progress: { progress((1 + $0) / 2) }).url
+                                              progress: { progress(changesSpeed ? (1 + $0) / 2 : 1) }).url
             }
         }
     }
