@@ -509,7 +509,7 @@ enum Exporter {
     private static let shortestComparedAtEnds = CMTime(value: 40, timescale: 1000)
 
     /// Tells frames apart by the size of their data, which the export doesn't change. If the one before or after is
-    /// as large, as in uncompressed videos, also by the data itself, which takes longer to read. Their times alone
+    /// as large, as in uncompressed videos, also by the data itself if it can tell, which takes longer to read. Their times alone
     /// wouldn't do: at a constant frame rate, those of a wrong frame can be the same. `shown` maps the parts of
     /// the source that should be shown to their place in the exported track.
     private static func showsSameFrames(_ exported: FrameStepper, shown: [CMTimeMapping], of source: FrameStepper,
@@ -547,8 +547,12 @@ enum Exporter {
                 let expected = source.dataSize(ofFrameAt: middle)
                 func isWrong(_ expected: Int64) -> Bool {
                     if places.contains(where: { (size(at: $0) ?? size(at: $1)) != expected }) { return true }
-                    guard previousSize == expected || source.dataSize(ofFrameAt: next) == expected else { return false }
-                    return hasOtherData(exported, at: places.map { $0.0 + offset }, than: source, at: middle)
+                    // The one before the first isn't known.
+                    guard time == part.source.start || previousSize == expected
+                            || source.dataSize(ofFrameAt: next) == expected,
+                          source.dataOnlyDependsOnPicture(at: middle) else { return false }
+                    let shown = places.map { (size(at: $0) == nil ? $1 : $0) + offset }
+                    return hasOtherData(exported, at: shown, than: source, at: middle)
                 }
                 if end > time, let expected, isWrong(expected) {
                     wrong = wrong + (end - time)

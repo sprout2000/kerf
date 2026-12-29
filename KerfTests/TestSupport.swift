@@ -410,14 +410,14 @@ enum TestVideo {
         try data.write(to: video)
     }
 
-    /// Makes the last edit of the video show just the first frame of the track all the time.
-    static func stopLastEdit(of video: URL) throws {
+    /// Makes the last edit of the video show just one frame all the time, the one at `time` in the track.
+    static func stopLastEdit(of video: URL, at time: CMTime = .zero) throws {
         var data = try Data(contentsOf: video)
         let edits = try #require(data.range(of: Data("elst".utf8))).upperBound
         try #require(data[edits] == 0)
         // Each has a duration, a start in the track, and a rate.
         let last = edits + 8 + (Int(data.number(at: edits + 4)) - 1) * 12
-        data.replaceSubrange(last + 4..<last + 12, with: Data(count: 8))
+        data.replaceSubrange(last + 4..<last + 12, with: Data(bigEndian: UInt32(time.value)) + Data(count: 4))
         try data.write(to: video)
     }
 

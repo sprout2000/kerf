@@ -175,8 +175,11 @@ enum KeyframeScanner {
                     isCancelled: isCancelled)
                 // The kind of those after the last frame read isn't known. They're most likely like the others.
                 if !openKeyframes.isEmpty {
-                    openKeyframes += keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: edits) }
+                    let others = edits.filter { $0.source.duration != .zero }
+                    openKeyframes += keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: others) }
                 }
+                openKeyframes += stills.filter { isOpenKeyframe(at: $0.source.start, of: track, asset: asset) }
+                    .map(\.target.start)
                 if !missing.isEmpty {
                     // Not those read above: there can be more after the missing frames.
                     return (Result(keyframes: keyframes.flatMap { shown($0, edits: edits) }.sorted(),
@@ -205,6 +208,19 @@ enum KeyframeScanner {
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
             return (Result(keyframes: times.sorted(), damaged: damaged, openKeyframes: openKeyframes), [])
         }
+    }
+
+    /// Whether the frame shown at `time` is an open keyframe: frames stored after it are shown before it.
+    private static func isOpenKeyframe(at time: CMTime, of track: AVAssetTrack, asset: AVAsset) -> Bool {
+        guard let frame = track.makeSampleCursor(presentationTimeStamp: time),
+              frame.currentSampleSyncInfo.sampleIsFullSync.boolValue,
+              let sample = try? AVSampleBufferGenerator(asset: asset, timebase: nil)
+                  .makeSampleBuffer(for: AVSampleBufferRequest(start: frame)),
+              FrameChecker.isH264WithoutIDR(sample) else { return false }
+        let start = frame.presentationTimeStamp
+        // Such frames come right after it.
+        return frame.stepInDecodeOrder(byCount: 1) == 1 && !frame.currentSampleSyncInfo.sampleIsFullSync.boolValue
+            && frame.presentationTimeStamp < start
     }
 
     /// When the last frame that a reader gets to is decoded.
@@ -349,10 +365,11 @@ enum KeyframeScanner {
         // Usually the missing ones are the last ones, but frames can be stored in another order.
         repeat {
             if isCancelled() { throw CancellationError() }
-            let shown = CMTimeRange(start: frame.presentationTimeStamp, duration: frame.currentSampleDuration)
+            // The last one can have no duration. It's shown for a while anyway.
+            let duration = frame.currentSampleDuration
+            let shown = CMTimeRange(start: frame.presentationTimeStamp,
+                                    duration: duration == .zero ? durationBefore(frame) : duration)
             if try files.isMissing(frame) {
-                // The last one can have no duration. It's shown for a while anyway.
-                let shown = shown.isEmpty ? CMTimeRange(start: shown.start, duration: durationBefore(frame)) : shown
                 let part = dependent?.union(shown) ?? shown
                 add(part, to: &missing)
                 missingStart = min(missingStart ?? part.start, part.start)

@@ -172,6 +172,14 @@ struct FrameStepper {
         shownFrame(at: time)?.cursor.currentSampleStorageRange.length
     }
 
+    /// Whether the data of the frame shown at `time` is the same as that of others with the same picture, as in
+    /// uncompressed and DV videos. In H.264 and HEVC, it also has the frame's number.
+    func dataOnlyDependsOnPicture(at time: CMTime) -> Bool {
+        guard let cursor = shownFrame(at: time)?.cursor else { return false }
+        return cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue
+            && !FrameChecker.hasNumberedFrames(cursor.copyCurrentSampleFormatDescription())
+    }
+
     /// The data of the frame shown at `time`. Nil if there's no frame, or if it can't be read.
     func data(ofFrameAt time: CMTime) -> Data? {
         // Unlike the file at its URL, the asset stays the same if that is replaced.

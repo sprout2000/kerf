@@ -6,22 +6,26 @@ enum FrameChecker {
     /// Whether the data of a compressed frame is damaged. Frames in other formats never seem to be.
     static func isDamaged(_ frame: CMSampleBuffer) -> Bool {
         guard let format = frame.formatDescription, let data = frame.dataBuffer else { return false }
-        var lengthSize: Int32 = 0
-        let isHEVC: Bool
-        if let size = h264LengthSize(of: format) {
-            lengthSize = size
-            isHEVC = false
-        } else if CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
-            format, parameterSetIndex: 0, parameterSetPointerOut: nil, parameterSetSizeOut: nil,
-            parameterSetCountOut: nil, nalUnitHeaderLengthOut: &lengthSize) == noErr {
-            isHEVC = true
-        } else {
-            return false
-        }
+        let hevcSize = hevcLengthSize(of: format)
+        guard let lengthSize = hevcSize ?? h264LengthSize(of: format) else { return false }
         // Only copies data that isn't in one piece.
         return (try? data.withContiguousStorage {
-            isDamaged($0, lengthSize: Int(lengthSize), isHEVC: isHEVC)
+            isDamaged($0, lengthSize: Int(lengthSize), isHEVC: hevcSize != nil)
         }) ?? false
+    }
+
+    /// Whether frames contain their number, or something like it, so that they differ even if they look the same.
+    static func hasNumberedFrames(_ format: CMFormatDescription) -> Bool {
+        h264LengthSize(of: format) != nil || hevcLengthSize(of: format) != nil
+    }
+
+    /// How many bytes the length of each unit takes. Nil if it isn't HEVC.
+    private static func hevcLengthSize(of format: CMFormatDescription) -> Int32? {
+        var size: Int32 = 0
+        let status = CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+            format, parameterSetIndex: 0, parameterSetPointerOut: nil, parameterSetSizeOut: nil,
+            parameterSetCountOut: nil, nalUnitHeaderLengthOut: &size)
+        return status == noErr ? size : nil
     }
 
     /// How many bytes the length of each unit takes. Nil if it isn't H.264.

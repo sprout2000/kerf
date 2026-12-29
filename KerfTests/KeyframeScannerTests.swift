@@ -1031,6 +1031,30 @@ final class KeyframeScannerTests {
         #expect(try await scan(video) == [0])
     }
 
+    @Test func aKeyframeWithoutADurationThatStaysOnScreenIsFound() async throws {
+        let original = try await TestVideo.make(seconds: 2, frameTimes: (0..<59).map { $0 * 20 }, keepsFrameOrder: true,
+                                                codec: .proRes422)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), as: .mov, in: folder)
+        let last = try #require(try await TestVideo.samples(of: video, .video).last).presentationTimeStamp
+        try TestVideo.removeLastDuration(of: video)
+        try TestVideo.stopLastEdit(of: video, at: last)
+        #expect(try await scan(video) == [0])
+    }
+
+    @Test func anOpenKeyframeThatStaysOnScreenIsFound() async throws {
+        let video = try TestVideo.makeWithOpenKeyframes(in: folder)
+        let keyframes = try await TestVideo.samples(of: video, .video).filter {
+            !($0.sampleAttachments[0][.notSync] as? Bool ?? false)
+        }
+        for (keyframe, isOpen) in zip(keyframes, [false, true, true]) {
+            try TestVideo.stopLastEdit(of: video, at: keyframe.presentationTimeStamp)
+            let found = try await result(video)
+            #expect(found.keyframes == [.zero])
+            #expect(found.openKeyframes == (isOpen ? [.zero] : []))
+        }
+    }
+
     /// The reader leaves out such an edit after others, too.
     @Test func aKeyframeThatStaysOnScreenIsFound() async throws {
         let composition = try await Exporter.makeComposition(asset: AVURLAsset(url: source),

@@ -761,11 +761,15 @@ final class ExporterExportTests {
         let video = folder.appendingPathComponent("uncompressed.mov")
         try await TestVideo.write(TestVideo.uncompressedSamples(count: 60), to: video)
         let asset = AVURLAsset(url: video)
-        let expected = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 2)])
-        for (name, ranges, isRight) in [
-            ("right", [range(0, 2)], true),
-            ("wrong", [range(0, 1), range(0.5, 1.5)], false),
+        let lastFrame = range(59.0 / 30, 2)
+        for (name, wanted, ranges, isRight) in [
+            ("right", range(0, 2), [range(0, 2)], true),
+            ("wrong", range(0, 2), [range(0, 1), range(0.5, 1.5)], false),
+            // There's no other in the same part to compare its size with.
+            ("last right", lastFrame, [lastFrame], true),
+            ("last wrong", lastFrame, [range(1, 31.0 / 30)], false),
         ] {
+            let expected = try await Exporter.makeComposition(asset: asset, ranges: [wanted])
             let composition = try await Exporter.makeComposition(asset: asset, ranges: ranges)
             let output = folder.appendingPathComponent("\(name).mov")
             try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
