@@ -341,23 +341,45 @@ final class WorkFoldersTests {
         #expect(next.leftovers().isEmpty)
     }
 
-    /// As some FAT disks. Then only the marker tells whether it's the same disk.
-    @Test func aFolderIsFoundWhereADiskWithoutAnIDIsNow() throws {
+    private func makeDiskWithoutID() throws -> URL {
         let disk = folder.appendingPathComponent("disk.img")
         try run("/usr/sbin/mkfile", ["-n", "20m", disk.path])
         try run("/sbin/newfs_msdos", ["-I", "0", "-s", "40960", "-S", "512", "-h", "16", "-u", "63", disk.path])
+        return disk
+    }
+
+    private func attachDiskWithoutID(_ disk: URL, at place: URL) throws {
+        try hdiutil("attach", "-imagekey", "diskimage-class=CRawDiskImage", disk.path, "-nobrowse",
+                    "-mountpoint", place.path)
+    }
+
+    @Test func aCopyOnADiskWithoutAnIDIsNotMistakenForTheFolder() throws {
+        let (volume, other) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("other"))
+        defer { for url in [volume, other] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
+        try hdiutil("attach", makeDisk("disk").path, "-nobrowse", "-mountpoint", volume.path)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        let path = try #require(left.pathOnVolume)
+        try attachDiskWithoutID(makeDiskWithoutID(), at: other)
+        let copy = other.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: left, to: copy)
+        try hdiutil("detach", volume.path, "-force")
+        removeLeftovers()
+        #expect(exists(copy))
+        #expect(folders.id(of: left) != nil)
+    }
+
+    /// As some FAT disks. Then only the marker tells whether it's the same disk.
+    @Test func aFolderIsFoundWhereADiskWithoutAnIDIsNow() throws {
+        let disk = try makeDiskWithoutID()
         let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
         defer { for url in [volume, moved] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
-        func attach(at place: URL) throws {
-            try hdiutil("attach", "-imagekey", "diskimage-class=CRawDiskImage", disk.path, "-nobrowse",
-                        "-mountpoint", place.path)
-        }
-        try attach(at: volume)
+        try attachDiskWithoutID(disk, at: volume)
         try #require(volume.diskUUID == nil)
         let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
         let path = try #require(left.pathOnVolume)
         try hdiutil("detach", volume.path, "-force")
-        try attach(at: moved)
+        try attachDiskWithoutID(disk, at: moved)
         #expect(exists(moved.appendingPathComponent(path)))
         removeLeftovers()
         #expect(!exists(moved.appendingPathComponent(path)))
@@ -464,7 +486,8 @@ final class WorkFoldersTests {
     @Test func aLockedFolderIsRemovedOnceItIsUnlocked() async throws {
         let left = try folders.make(for: folder.appendingPathComponent("a.mov"))
         let marker = left.appendingPathComponent(".kerf-export")
-        let descriptor = open(left.path, O_RDONLY)
+        let lockFile = try WorkFolders.lockFile(for: #require(folders.id(of: left)))
+        let descriptor = open(lockFile.path, O_RDONLY | O_CREAT, 0o600)
         try #require(flock(descriptor, LOCK_EX) == 0)
         next.removeLeftovers()
         try await Task.sleep(nanoseconds: 200_000_000)
@@ -477,6 +500,7 @@ final class WorkFoldersTests {
         try await Task.sleep(nanoseconds: 200_000_000)
         #expect(exists(marker))
         #expect(folders.id(of: left) == "newer")
+        #expect(!exists(lockFile))
         folders.remove(left, at: left, id: "newer")
         #expect(!exists(left))
     }
