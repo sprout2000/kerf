@@ -110,8 +110,8 @@ enum KeyframeScanner {
     /// What was found in the frames that are there, and the parts that need missing ones.
     private static func scan(asset: AVAsset, track: AVAssetTrack, edits: [CMTimeMapping], file: SourceFile)
         async throws -> (result: Result, missing: [CMTimeRange]) {
-        let isStream = TransportStream.splitsFrames(track)
-        let isH264 = try await track.load(.formatDescriptions).contains { $0.mediaSubType == .h264 }
+        let isStream = try await TransportStream.isStream(track)
+        let isH264 = try await track.load(.formatDescriptions).contains(where: FrameChecker.isH264)
         // At the first missing frame, the reader fails and drops all frames it has read ahead, so it must stop
         // before that one. Usually, the last frame is missing, too. If not, only the reader finds out, and what is
         // before the missing part is read again. In streams, it isn't known where frames are.
@@ -134,13 +134,24 @@ enum KeyframeScanner {
                                 isH264: isH264, upTo: end)
         }
         var found = try await scan()
-        // The file can grow meanwhile, as during a download, but not forever.
+        // The file can grow meanwhile, as during a download, but that may take long.
         for _ in 0..<3 where start(of: found.missing) != end {
             end = start(of: found.missing)
-            found = try await scan()
+            do {
+                found = try await scan()
+            } catch let error where !(error is CancellationError) && !found.missing.isEmpty {
+                return found
+            }
         }
-        // The rest wasn't read.
-        if end != nil, found.missing.isEmpty { throw CocoaError(.fileReadUnknown) }
+        if let read = end {
+            if let start = start(of: found.missing) {
+                // What has arrived since wasn't checked for damage.
+                if read < start { found.missing.insert(CMTimeRange(start: read, end: start), at: 0) }
+            } else {
+                end = nil
+                found = try await scan()
+            }
+        }
         return found
     }
 
@@ -265,13 +276,13 @@ enum KeyframeScanner {
     private static func isOpenKeyframe(at time: CMTime, of track: AVAssetTrack, asset: AVAsset) -> Bool {
         guard let frame = track.makeSampleCursor(presentationTimeStamp: time),
               frame.currentSampleSyncInfo.sampleIsFullSync.boolValue,
+              let next = frame.copy() as? AVSampleCursor else { return false }
+        // Such frames come right after it. Checked first, as this doesn't read the keyframe.
+        guard next.stepInDecodeOrder(byCount: 1) == 1, !next.currentSampleSyncInfo.sampleIsFullSync.boolValue,
+              next.presentationTimeStamp < frame.presentationTimeStamp,
               let sample = try? AVSampleBufferGenerator(asset: asset, timebase: nil)
-                  .makeSampleBuffer(for: AVSampleBufferRequest(start: frame)),
-              FrameChecker.isH264WithoutIDR(sample) else { return false }
-        let start = frame.presentationTimeStamp
-        // Such frames come right after it.
-        return frame.stepInDecodeOrder(byCount: 1) == 1 && !frame.currentSampleSyncInfo.sampleIsFullSync.boolValue
-            && frame.presentationTimeStamp < start
+                  .makeSampleBuffer(for: AVSampleBufferRequest(start: frame)) else { return false }
+        return FrameChecker.isH264WithoutIDR(sample)
     }
 
     /// When the last frame that a reader gets to is decoded.
