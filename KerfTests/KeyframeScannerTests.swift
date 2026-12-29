@@ -929,6 +929,17 @@ final class KeyframeScannerTests {
         }
     }
 
+    @Test func openKeyframesAreFound() async throws {
+        let open = try await result(TestVideo.makeWithOpenKeyframes(in: folder))
+        #expect(open.keyframes.count == 3)
+        #expect(open.openKeyframes == Array(open.keyframes.dropFirst()))
+        // Reordered frames alone don't matter.
+        let video = try await TestVideo.make(seconds: 2, frameTimes: (0..<60).map { $0 * 20 })
+        defer { try? FileManager.default.removeItem(at: video) }
+        #expect(try await result(video).openKeyframes.isEmpty)
+        #expect(try await result(source).openKeyframes.isEmpty)
+    }
+
     @Test func firstKeyframeIsAtZero() async throws {
         let keyframes = try await scan()
         #expect(isApproximately(try #require(keyframes.first), 0, tolerance: 0.001))

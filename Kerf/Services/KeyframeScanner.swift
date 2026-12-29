@@ -16,6 +16,9 @@ enum KeyframeScanner {
         /// asset's timeline. They can be exported, but can't be played properly. In an incomplete video,
         /// only those before the first missing frame.
         var damaged: [CMTimeRange] = []
+        /// Those of the keyframes that frames shown before them are stored after, in H.264. If an export starts
+        /// before or at one, but not at another keyframe, macOS shows hardly any picture from it.
+        var openKeyframes: [CMTime] = []
     }
 
     /// The file ends before some of its frames or sound.
@@ -122,6 +125,9 @@ enum KeyframeScanner {
             // Only streams lose whole frames without a trace: other files list them all.
             var stream = TransportStream.splitsFrames(track) ? StreamFrames() : nil
             var hasKeyframes = false
+            var openKeyframes: [CMTime] = []
+            /// The last keyframe, if it may be an open one.
+            var candidate: (shown: CMTime, output: CMTime)?
             // The reader often stops at missing frames without an error, but only marks the real end with
             // `permanentEmptyMedia`, and never in some formats, such as AVI. With several edits, the times
             // can't tell: an earlier one, or its hidden frames, may reach the last frame.
@@ -146,6 +152,13 @@ enum KeyframeScanner {
                 stream?.add(sample, decodeTime: lastRead, isSync: isSync)
                 // Only decoded to reach later frames; an edit list hides it.
                 let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
+                if isSync {
+                    candidate = FrameChecker.isOpenKeyframe(sample)
+                        ? (sample.presentationTimeStamp, sample.outputPresentationTimeStamp) : nil
+                } else if let open = candidate, sample.presentationTimeStamp < open.shown {
+                    if open.output.isNumeric { openKeyframes.append(open.output) }
+                    candidate = nil
+                }
                 if isSync, !isHidden {
                     let t = sample.outputPresentationTimeStamp
                     if t.isNumeric { times.append(t) }
@@ -161,7 +174,7 @@ enum KeyframeScanner {
                 if !missing.isEmpty {
                     // Not those read above: there can be more after the missing frames.
                     return (Result(keyframes: keyframes.flatMap { shown($0, edits: edits) }.sorted(),
-                                   damaged: damaged),
+                                   damaged: damaged, openKeyframes: openKeyframes),
                             shown(missing, across: reorderingGap, edits: edits))
                 }
                 // After damage in a transport stream, the reader can stop early even though the file is there.
@@ -172,12 +185,13 @@ enum KeyframeScanner {
                     let rest = CMTimeRange(start: end, end: max(end, edits[0].source.end))
                     let later = keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: edits) }
                     return (Result(keyframes: (times + later).sorted(),
-                                   damaged: merged(damaged + shown([rest], edits: edits))), [])
+                                   damaged: merged(damaged + shown([rest], edits: edits)),
+                                   openKeyframes: openKeyframes), [])
                 }
                 if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
             }
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
-            return (Result(keyframes: times.sorted(), damaged: damaged), [])
+            return (Result(keyframes: times.sorted(), damaged: damaged, openKeyframes: openKeyframes), [])
         }
     }
 

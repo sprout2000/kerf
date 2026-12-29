@@ -220,6 +220,10 @@ macOS plays the AC-3 sound of a merged file about 6 milliseconds too early after
 - **Chapters** are kept in MOV and M4V files, but not in MP4.
 - The options say so if timecode or chapters will be left out.
 
+### H.264 videos with open GOPs
+
+In some H.264 videos, such as those made by x264 with `open-gop`, frames shown before a keyframe are stored after it and need earlier ones. macOS can only play such videos from a keyframe without these (an IDR frame), often just the first one. Exports that start anywhere else and go on past such a keyframe are complete, but QuickTime Player shows hardly any picture from them. The options warn about it. Some of these videos play anyway.
+
 ### File names
 
 | Output | Name |

@@ -25,6 +25,27 @@ enum FrameChecker {
         }) ?? false
     }
 
+    /// Whether this is an H.264 frame that decoding can't surely start at, although it may be marked as a keyframe:
+    /// frames stored after it may build on those before it.
+    static func isOpenKeyframe(_ frame: CMSampleBuffer) -> Bool {
+        guard let format = frame.formatDescription, let data = frame.dataBuffer else { return false }
+        var lengthSize: Int32 = 0
+        guard CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+            format, parameterSetIndex: 0, parameterSetPointerOut: nil, parameterSetSizeOut: nil,
+            parameterSetCountOut: nil, nalUnitHeaderLengthOut: &lengthSize) == noErr, lengthSize > 0 else { return false }
+        return (try? data.withContiguousStorage { frame in
+            var rest = frame[...]
+            while rest.count > Int(lengthSize) {
+                let length = rest.prefix(Int(lengthSize)).reduce(0) { $0 << 8 | Int($1) }
+                rest = rest.dropFirst(Int(lengthSize))
+                // The type of its first picture unit: 5 is one that nothing after it looks back beyond.
+                if length > 0, let type = rest.first.map({ $0 & 0x1F }), (1...5).contains(type) { return type != 5 }
+                rest = rest.dropFirst(length)
+            }
+            return false
+        }) ?? false
+    }
+
     /// `frame` consists of units that each start with their length, in `lengthSize` bytes.
     static func isDamaged(_ frame: UnsafeRawBufferPointer, lengthSize: Int, isHEVC: Bool) -> Bool {
         guard lengthSize > 0, !frame.isEmpty else { return false }

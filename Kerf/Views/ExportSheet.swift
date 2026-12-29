@@ -43,8 +43,8 @@ struct ExportSheet: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         footnote(cutModeDescription)
-                        if let keptPartsWarning {
-                            Label { footnote(keptPartsWarning) } icon: {
+                        ForEach([keptPartsWarning, playbackWarning].compactMap { $0 }, id: \.self) { warning in
+                            Label { footnote(warning) } icon: {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .font(.caption)
                                     .foregroundStyle(.orange)
@@ -123,6 +123,11 @@ struct ExportSheet: View {
     private var keptPartsWarning: String? {
         guard let kept = merge?.keptBetweenSegments, kept > TimeFormat.shortestSpoken else { return nil }
         return String(localized: "A keyframe cut can't leave out everything between the segments: \(TimeFormat.spoken(kept)) in total will still play. A precise cut hides it.")
+    }
+
+    private var playbackWarning: String? {
+        guard model.mayNotPlayOnMac(mode: mode, cutMode: cutMode) else { return nil }
+        return String(localized: "QuickTime Player and other apps that rely on macOS may show hardly any picture from the exported video, because of how the original was encoded. Some other players can play it.")
     }
 
     private var cutModeDescription: String {

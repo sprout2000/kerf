@@ -1328,6 +1328,35 @@ final class EditorModelTests {
         #expect(try await TestVideo.videoCodec(of: precise) == kCMVideoCodecType_H264)
     }
 
+    /// The system plays such a video from its first keyframe, but not from later ones.
+    @Test func exportsThatMayNotPlayOnMacAreNoticed() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(!model.mayNotPlayOnMac(mode: .separate, cutMode: .precise))
+        let video = try TestVideo.makeWithOpenKeyframes(in: folder)
+        try #require(await model.load(video))
+        try await waitForKeyframes()
+        try #require(model.keyframeTimes.count == 3)
+
+        func expect(_ start: Double, _ end: Double, mayNotPlay: Bool, _ cutMode: CutMode = .precise) {
+            model.segments = [Segment(start: start, end: end, colorIndex: 0)]
+            for mode in [ExportMode.separate, .merge] {
+                #expect(model.mayNotPlayOnMac(mode: mode, cutMode: cutMode) == mayNotPlay, "\(start) to \(end)")
+            }
+        }
+        expect(0, 1, mayNotPlay: false)
+        expect(0.1, 0.25, mayNotPlay: false)
+        expect(0.1, 1, mayNotPlay: true)
+        expect(0.1, 1, mayNotPlay: false, .keyframe)
+        expect(0.5, 0.6, mayNotPlay: true)
+        expect(0.5, 1, mayNotPlay: true, .keyframe)
+
+        // So that the note can go if a later system can play them.
+        let output = folder.appendingPathComponent("cut.mov")
+        try await Exporter.export(asset: AVURLAsset(url: video), timeRange: range(0.5, 1), to: output, fileType: .mov) { _ in }
+        await #expect(throws: (any Error).self) { try await TestVideo.grayLevel(of: output, at: CMTime(value: 1, timescale: 10)) }
+    }
+
     // MARK: Merge ranges
 
     /// The frames just before a keyframe need the GOP before, which the system leaves out of an export.

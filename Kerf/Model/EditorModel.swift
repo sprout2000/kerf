@@ -165,6 +165,8 @@ final class EditorModel: ObservableObject {
     }
     /// The parts with damaged frames, in order. They can be exported, but stay damaged.
     @Published private(set) var damagedRanges: [ClosedRange<Double>] = []
+    /// See `KeyframeScanner.Result`.
+    private var openKeyframes: [CMTime] = []
     private var assetDuration = CMTime.zero
     /// A multiple of the video track's timescale, so frame times convert without rounding.
     private var timescale: CMTimeScale = 90_000
@@ -587,6 +589,7 @@ final class EditorModel: ObservableObject {
             self.hasChapters = !chapterLocales.isEmpty
             self.keyframeTimes = []
             self.damagedRanges = []
+            self.openKeyframes = []
             if isBack {
                 // So is the folder, if it's on the same disk.
                 if let volume, let folder = chosenExportFolder {
@@ -662,6 +665,8 @@ final class EditorModel: ObservableObject {
     }
 
     private func setScanResult(_ result: KeyframeScanner.Result) {
+        // First, as only the others are published.
+        openKeyframes = result.openKeyframes
         keyframeTimes = frameStepper?.undoingRounding(of: result.keyframes) ?? result.keyframes
         damagedRanges = seconds(of: result.damaged)
     }
@@ -1262,6 +1267,23 @@ final class EditorModel: ObservableObject {
     func losesChapters(container: ContainerFormat) -> Bool {
         guard hasChapters, let url else { return false }
         return !Exporter.keepsChapters(in: Exporter.fileType(for: container, source: url).0)
+    }
+
+    /// Whether macOS may show hardly any picture from an export with these options, although it's complete: its
+    /// decoder can't get over the open keyframes of some H.264 videos unless it starts at another keyframe.
+    func mayNotPlayOnMac(mode: ExportMode, cutMode: CutMode) -> Bool {
+        guard !openKeyframes.isEmpty else { return false }
+        let ranges = mode == .merge ? merge(enabledSegments, cutMode: cutMode).ranges
+            : enabledSegments.map { exportRange(for: $0, cutMode: cutMode) }
+        let tolerance = KeyframeScanner.roundingGap
+        func isOpen(_ keyframe: CMTime) -> Bool {
+            openKeyframes.contains { CMTimeAbsoluteValue($0 - keyframe) <= tolerance }
+        }
+        return ranges.contains { range in
+            let start = keyframeTimes.last { $0 <= range.start + tolerance && !isOpen($0) }
+            if let start, range.start <= start + tolerance { return false }
+            return openKeyframes.contains { $0 > (start ?? .negativeInfinity) && $0 < range.end }
+        }
     }
 
     func presentExportSheet() {
