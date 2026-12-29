@@ -204,6 +204,20 @@ final class FrameStepperEditTests {
                 sourceLocation: sourceLocation)
     }
 
+    /// Such as after the start of an export, however many frames a gap there would hold.
+    @Test func theNextFrameIsFoundAfterAGap() async throws {
+        let edits = [(source: range(0, 0.5), target: range(0, 0.5)), (source: range(1, 1.5), target: range(0.75, 1.25))]
+        try await withStepper(edits: edits, duration: seconds(1.5)) { stepper in
+            #expect(stepper.firstTimeWithFrame(from: .zero) == .zero)
+            // In the middle of a frame.
+            #expect(stepper.firstTimeWithFrame(from: seconds(0.25)) == seconds(0.25))
+            for time in [0.5, 0.6, 0.74, 0.75] {
+                #expect(stepper.firstTimeWithFrame(from: seconds(time)) == seconds(0.75), "\(time)")
+            }
+            #expect(stepper.firstTimeWithFrame(from: seconds(1.25)) == nil)
+        }
+    }
+
     /// The frame at 1 s is held for a second.
     @Test func aFreezeFrameIsOneFrame() async throws {
         let edits = [(source: range(0, 1), target: range(0, 1)),

@@ -135,15 +135,13 @@ struct UnreadableSoundTests {
         let first = programTable([(0x1B, 1, []), (0x82, 2, [])])
         let second = programTable([(0x1B, 3, []), (0x0F, 4, [])])
         let split = first.count / 2
+        // Fills up a packet, so that the first table ends in the next.
+        let filler = table(0x42, [UInt8](repeating: 0, count: 183 - split - 12))
         let tables: [String: [Data]] = [
             "in packets of their own": [packet(0x20, [0] + first), packet(0x20, [0] + second)],
             "one after another in a packet": [packet(0x20, [0] + first + second)],
-            // The first one fills up a packet with others, and ends in the next, which has a new one as well.
-            "across packets": {
-                let filler = table(0x42, [UInt8](repeating: 0, count: 183 - split - 12))
-                return [packet(0x20, [0] + filler + first.prefix(split)),
-                        packet(0x20, [UInt8(first.count - split)] + first.dropFirst(split) + second)]
-            }(),
+            "across packets": [packet(0x20, [0] + filler + first.prefix(split)),
+                               packet(0x20, [UInt8(first.count - split)] + first.dropFirst(split) + second)],
         ]
         for (name, tables) in tables {
             let stream = stream(programs: 2, tables: tables, sound: [0x102, 0x104])

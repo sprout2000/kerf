@@ -11,13 +11,9 @@ enum LostReferences {
     static func areMissing(in exported: FrameStepper, parts: [CMTimeMapping], of source: FrameStepper,
                            isCancelled: () -> Bool) -> Bool {
         parts.contains { part in
-            guard !isCancelled() else { return false }
-            var (start, savedStart) = (part.source.start, part.target.start)
             // The system may leave a short gap before the first picture.
-            if exported.framesSinceKeyframe(at: savedStart) == nil {
-                savedStart = exported.time(from: savedStart, by: 1)
-                start = start + (savedStart - part.target.start)
-            }
+            guard !isCancelled(), let savedStart = exported.firstTimeWithFrame(from: part.target.start) else { return false }
+            let start = part.source.start + (savedStart - part.target.start)
             guard start < part.source.end,
                   let original = source.framesSinceKeyframe(at: start),
                   let saved = exported.framesSinceKeyframe(at: savedStart),

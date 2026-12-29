@@ -119,6 +119,14 @@ struct FrameStepper {
         }.first ?? time
     }
 
+    /// `time` if a frame is shown then, or else when the next one appears. Nil if there's none.
+    func firstTimeWithFrame(from time: CMTime) -> CMTime? {
+        if shownFrame(at: time + tolerance) != nil { return time }
+        return edits.lazy.filter { $0.target.end > time + tolerance }.compactMap { edit in
+            cursor(at: max(edit.target.start, time), in: edit).flatMap { shownStart(of: $0, in: edit) }
+        }.first { $0 >= time }
+    }
+
     /// How long the frame shown at `time` lasts.
     func frameDuration(at time: CMTime) -> CMTime { frameRange(at: time).duration }
 

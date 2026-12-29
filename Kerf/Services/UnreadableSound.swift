@@ -80,13 +80,12 @@ enum UnreadableSound {
             // Nothing is lost with an empty track. In fragmented files, the data may only come later.
             if let sizes = try content("mdia", "minf", "stbl", "stsz", in: track.content),
                try MovieBox.number(read(12, at: sizes.lowerBound, of: file).suffix(4)) == 0 {
-                guard isFragmented else { continue }
-                withoutData.insert(id)
+                if isFragmented, !tracks.contains(id) { withoutData.insert(id) }
+                continue
             }
             program.sound.insert(id)
         }
-        let unlisted = withoutData.subtracting(tracks)
-        guard !unlisted.isEmpty else { return program }
+        guard !withoutData.isEmpty else { return program }
 
         var found: Set<CMPersistentTrackID> = []
         var fragments = 0
@@ -101,9 +100,9 @@ enum UnreadableSound {
                 return true
             }
             fragments += 1
-            return fragments < fragmentsToRead && !unlisted.isSubset(of: found)
+            return fragments < fragmentsToRead && !withoutData.isSubset(of: found)
         }
-        program.sound.subtract(unlisted.subtracting(found))
+        program.sound.formUnion(withoutData.intersection(found))
         return program
     }
 
@@ -141,24 +140,24 @@ enum UnreadableSound {
         var heard: Set<CMPersistentTrackID> = []
         /// Reads those that are complete. One may follow right after another.
         func readTables(_ id: Int) {
-            while let table = tables[id], table.count >= 3 {
+            guard var rest = tables[id]?[...] else { return }
+            // The rest is filled up with 0xFF.
+            while rest.count >= 3, rest.first != 0xFF {
                 // The length leaves out the first three bytes, but has a checksum of four.
-                let length = 3 + number(at: 1, of: table[...], bits: 12)
-                // The rest is filled up with these.
-                guard table[0] != 0xFF else { break }
-                guard table.count >= length else { return }
-                tables[id] = Array(table.dropFirst(length))
-                let end = length - 4
-                guard end >= 8 else { continue }
+                let length = 3 + number(at: rest.startIndex + 1, of: rest, bits: 12)
+                guard rest.count >= length else { break }
+                let table = Array(rest.prefix(max(0, length - 4)))[...]
+                rest = rest.dropFirst(length)
+                guard table.count >= 8 else { continue }
                 if id == 0, table[0] == 0 {
-                    for entry in stride(from: 8, through: end - 4, by: 4) where number(at: entry, of: table[...], bits: 16) != 0 {
-                        tableIDs.insert(number(at: entry + 2, of: table[...], bits: 13))
+                    for entry in stride(from: 8, through: table.count - 4, by: 4) where number(at: entry, of: table, bits: 16) != 0 {
+                        tableIDs.insert(number(at: entry + 2, of: table, bits: 13))
                     }
                 } else if id != 0, table[0] == 2 {
-                    programs.insert(streams(in: table[..<end]))
+                    programs.insert(streams(in: table))
                 }
             }
-            if tables[id]?.first == 0xFF || tables[id]?.isEmpty == true { tables[id] = nil }
+            tables[id] = rest.isEmpty || rest.first == 0xFF ? nil : Array(rest)
         }
         for offset in stride(from: start, through: data.count - 188, by: packetLength) where data[offset] == 0x47 {
             let id = number(at: offset + 1, of: data[...], bits: 13)

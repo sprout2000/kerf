@@ -65,20 +65,6 @@ struct LostReferencesTests {
         }
     }
 
-    /// How many pictures can be decoded.
-    private func countPictures(in video: URL) async throws -> Int {
-        let asset = AVURLAsset(url: video)
-        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
-        let reader = try AVAssetReader(asset: asset)
-        let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: format)
-        reader.add(output)
-        try #require(reader.startReading())
-        var count = 0
-        while let sample = output.copyNextSampleBuffer() { count += sample.imageBuffer == nil ? 0 : 1 }
-        return count
-    }
-
     /// The keyframe before a range is often in another edit then. The part from 1.2 s lasts 1.5 s, and the keyframes
     /// are at 0 and 1.83 s.
     @Test(arguments: [false, true], [false, true])
@@ -94,6 +80,7 @@ struct LostReferencesTests {
         try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
 
         let asset = AVURLAsset(url: video)
+        try #require(try await asset.load(.isPlayable), "This Mac can't play AV1")
         var saved: [Double] = []
         for start in [0, 1.2, 1.35, 2.85, 3] {
             let output = folder.appendingPathComponent("\(start).mov")
@@ -105,7 +92,8 @@ struct LostReferencesTests {
                     try await Exporter.export(asset: asset, timeRange: part, to: output, fileType: .mov) { _ in }
                 }
                 saved.append(start)
-                #expect(try await countPictures(in: output) >= 4, "from \(start) s")
+                let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+                #expect(try await TestVideo.samples(of: output, .video, decodedAs: format).count >= 4, "from \(start) s")
             } catch ExportError.startsBetweenKeyframes {
             } catch ExportError.changedSpeed {}
         }

@@ -195,17 +195,17 @@ extension TestVideo {
         return url
     }
 
-    /// The compressed samples of the first track of this type.
-    static func samples(of url: URL, _ type: AVMediaType) async throws -> [CMSampleBuffer] {
+    /// The samples of the first track of this type, compressed unless there are settings to decode them.
+    static func samples(of url: URL, _ type: AVMediaType, decodedAs settings: [String: Any]? = nil) async throws -> [CMSampleBuffer] {
         let asset = AVURLAsset(url: url)
         let track = try #require(try await asset.loadTracks(withMediaType: type).first)
         let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
         reader.add(output)
         try #require(reader.startReading())
         var samples: [CMSampleBuffer] = []
         while let sample = output.copyNextSampleBuffer() {
-            if sample.numSamples > 0, sample.dataBuffer != nil { samples.append(sample) }
+            if sample.numSamples > 0, sample.dataBuffer != nil || sample.imageBuffer != nil { samples.append(sample) }
         }
         return samples
     }
