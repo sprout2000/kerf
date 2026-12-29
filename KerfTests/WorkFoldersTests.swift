@@ -369,6 +369,25 @@ final class WorkFoldersTests {
         #expect(next.leftovers().isEmpty)
     }
 
+    /// As when the disk was replaced by another one during the export.
+    @Test func finishingAnExportKeepsAnotherOneInTheSamePlace() throws {
+        let used = try folders.make(for: folder.appendingPathComponent("a.mov"))
+        defer { try? FileManager.default.removeItem(at: used) }
+        let marker = used.appendingPathComponent(".kerf-export"), video = used.appendingPathComponent("a.mov")
+        let own = try Data(contentsOf: marker)
+        try Data("another".utf8).write(to: marker)
+        try Data([1]).write(to: video)
+        folders.remove(used, at: used)
+        #expect(exists(video))
+        // Its own may still be on the other disk.
+        #expect(next.leftovers().map(\.path) == [used.path])
+
+        try own.write(to: marker)
+        removeLeftovers()
+        #expect(!exists(used))
+        #expect(next.leftovers().isEmpty)
+    }
+
     /// The system may give a new folder the same name as an earlier one.
     @Test func aNewerFolderInTheSamePlaceOnARenamedDiskIsKept() throws {
         let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))

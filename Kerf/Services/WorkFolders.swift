@@ -56,9 +56,15 @@ struct WorkFolders {
 
     /// Removes the folder with its contents, and forgets it unless that failed. Then it counts as left behind,
     /// even in this launch. `location` is where the folder is now, as far as that's known.
+    ///
+    /// The contents are kept if the marker is of another export, as on another disk in the same place.
     func remove(_ folder: URL, at location: URL) {
+        remove(folder, at: location, entry: entry(for: folder))
+    }
+
+    /// `entry` is the one that the folder was found with: a newer export may use the same path by now.
+    private func remove(_ folder: URL, at location: URL, entry: [String: Any]?) {
         var location = location
-        let entry = entry(for: folder)
         if Self.isMissing(location), let entry {
             location = Self.location(of: folder, entry: entry) ?? location
         }
@@ -69,7 +75,9 @@ struct WorkFolders {
         let isRecognized = entry.map { Self.isMarker(marker, of: $0) } ?? false
         let volume = isRecognized ? currentVolume : entry?["volume"] as? String
         // The marker goes last: without it, the next launch wouldn't remove what is left.
-        let items = try? FileManager.default.contentsOfDirectory(at: location, includingPropertiesForKeys: nil)
+        let isOwn = isRecognized || Self.isMissing(marker)
+        let items = isOwn ? try? FileManager.default.contentsOfDirectory(at: location, includingPropertiesForKeys: nil)
+            : nil
         var isEmpty = items != nil
         for item in items ?? [] where item.lastPathComponent != marker.lastPathComponent {
             do { try FileManager.default.removeItem(at: item) } catch { isEmpty = false }
@@ -97,7 +105,7 @@ struct WorkFolders {
         else { return }
         let marker = Self.marker(in: location)
         if Self.isMarker(marker, of: entry) {
-            remove(folder, at: location)
+            remove(folder, at: location, entry: entry)
         } else if Self.isMissing(marker) || (try? Data(contentsOf: marker)) != nil {
             // Gone, or of another export, such as one from another Mac to a shared disk.
             if Self.isVolume(entry["volume"] as? String, at: location) { replace(entry, of: folder, with: nil) }
