@@ -67,7 +67,7 @@ struct WorkFolders {
             guard folder.deletingLastPathComponent().path == target.path, let entry = entry(for: folder),
                   entry["isFinished"] as? Bool == true, !mayGetFile(entry) else { return false }
             let marker = Self.marker(in: folder)
-            return Self.withLock(on: marker, waits: false) {
+            return Self.withLock(on: entry, waits: false) {
                 guard Self.isMarker(marker, of: entry),
                       (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) == [marker.lastPathComponent]
                 else { return false }
@@ -83,15 +83,30 @@ struct WorkFolders {
             || (entry["process"] as? pid_t).map(Self.isOtherCopyRunning) ?? false
     }
 
-    /// Keeps other copies of the app, and other threads, from using or removing the folder with this marker.
-    /// Nil if that isn't possible.
-    private static func withLock<Result>(on marker: URL, waits: Bool, _ body: () -> Result) -> Result? {
-        let descriptor = open(marker.path, O_RDONLY | O_CLOEXEC)
-        guard descriptor >= 0 else { return nil }
-        // Also unlocks it.
-        defer { close(descriptor) }
-        guard flock(descriptor, waits ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else { return nil }
-        return body()
+    /// Keeps other copies of the app, and other threads, from using or removing the folder with this entry. Nil if
+    /// that isn't possible. Only those with the same defaults look for it, so the lock is on the startup disk: not
+    /// all volumes can lock files, and some servers may not let a locked one be read.
+    private static func withLock<Result>(on entry: [String: Any], waits: Bool, _ body: () -> Result) -> Result? {
+        guard let file = id(of: entry).map(lockFile) else { return nil }
+        while true {
+            let descriptor = open(file.path, O_RDONLY | O_CREAT | O_CLOEXEC, 0o600)
+            guard descriptor >= 0 else { return nil }
+            // Also unlocks it.
+            defer { close(descriptor) }
+            guard flock(descriptor, waits ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else { return nil }
+            var locked = stat(), current = stat()
+            guard fstat(descriptor, &locked) == 0 else { return nil }
+            // The one who had the lock before has removed the file. Another one may be there by now.
+            guard stat(file.path, &current) == 0, locked.st_ino == current.st_ino else { continue }
+            defer { unlink(file.path) }
+            return body()
+        }
+    }
+
+    static func lockFile(for id: String) -> URL {
+        // Damaged defaults may have any text.
+        let name = "kerf-lock-" + id.replacingOccurrences(of: "/", with: ":")
+        return FileManager.default.temporaryDirectory.appendingPathComponent(name)
     }
 
     /// Remembers that this process uses the folder. Its marker has the `id`: the system may give a new folder
@@ -128,8 +143,7 @@ struct WorkFolders {
             location = Self.location(of: folder, entry: entry) ?? location
         }
         func remove() { removeContents(of: folder, at: location, entry: entry) }
-        // Not all volumes can lock files.
-        Self.withLock(on: Self.marker(in: location), waits: true, remove) ?? remove()
+        entry.flatMap { Self.withLock(on: $0, waits: true, remove) } ?? remove()
     }
 
     private func removeContents(of folder: URL, at location: URL, entry: [String: Any]?) {
@@ -259,12 +273,15 @@ struct WorkFolders {
         return address == other || name(address) != nil && name(address) == name(other)
     }
 
-    /// Shares that only have the same name come last.
+    /// Those that may be the volume; the marker tells. Shares that only have the same name come last.
+    /// Local volumes without a UUID can't be told apart otherwise.
     /// Unlike `FileManager`, this asks no volume on the network for its properties: it may not respond.
     private static func mountedVolumes(identifiedBy id: String, includingSameName: Bool) -> [MountedVolume] {
         var list: UnsafeMutablePointer<statfs>?
         let count = getmntinfo_r_np(&list, MNT_NOWAIT)
         defer { free(list) }
+        // Neither a UUID nor the address of a share.
+        let isPath = id.hasPrefix("/") && !id.hasPrefix("//")
         var sameName: [MountedVolume] = []
         let same = UnsafeBufferPointer(start: list, count: Int(max(0, count))).compactMap { volume -> MountedVolume? in
             let url = URL(fileURLWithPath: volume.mountPath, isDirectory: true)
@@ -275,7 +292,7 @@ struct WorkFolders {
                 return nil
             }
             let uuid = (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString
-            return uuid == id ? MountedVolume(url: url, localID: volume.f_fsid) : nil
+            return uuid == id || uuid == nil && isPath ? MountedVolume(url: url, localID: volume.f_fsid) : nil
         }
         return same + sameName
     }

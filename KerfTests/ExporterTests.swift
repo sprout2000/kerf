@@ -304,6 +304,18 @@ final class ExporterExportTests {
         try await expectNoGap(in: output, of: still)
     }
 
+    /// Where work folders can't be removed, a merge leaves only one, however often it has to try.
+    @Test func furtherAttemptsUseTheSameWorkFolder() async throws {
+        let still = try await TestVideo.makeStill()
+        defer { try? FileManager.default.removeItem(at: still) }
+        let volume = folder.appendingPathComponent("volume")
+        defer { try? hdiutil("detach", volume.path, "-force") }
+        let exports = try await BlockingIO.runToEnd { [folder] in try attachDiskWithoutRemoval(at: volume, in: folder) }
+        let output = exports.appendingPathComponent("merged.mov")
+        #expect(try await exportWithGap(still, to: output, placements: [.unchanged, .frameEnd]) == 2)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: exports.path).count == 2)
+    }
+
     @Test func theProgressNeverGoesBack() async throws {
         let still = try await TestVideo.makeStill()
         defer { try? FileManager.default.removeItem(at: still) }
@@ -1212,10 +1224,11 @@ final class ExporterExportTests {
     }
 
     /// Some disks have no other place for the unfinished video than the export folder.
-    @Test func theUnfinishedVideoIsRemovedFromAFolderMovedDuringTheExport() async throws {
+    @Test(arguments: [false, true])
+    func theUnfinishedVideoIsRemovedFromAFolderMovedDuringTheExport(isReadAgain: Bool) async throws {
         let (before, after) = (folder.appendingPathComponent("Before"), folder.appendingPathComponent("After"))
         try FileManager.default.createDirectory(at: before, withIntermediateDirectories: false)
-        await #expect(throws: ExportError.self) {
+        do {
             try await Exporter.export(
                 asset: AVURLAsset(url: self.source), timeRange: nil,
                 to: before.appendingPathComponent("holiday.mov"), fileType: .mov,
@@ -1225,7 +1238,13 @@ final class ExporterExportTests {
                     return workFolder
                 },
                 progress: { _ in },
-                finish: { _ in try FileManager.default.moveItem(at: before, to: after) })
+                finish: { file in
+                    try FileManager.default.moveItem(at: before, to: after)
+                    if isReadAgain { _ = try await AVURLAsset(url: file).load(.tracks) }
+                })
+            Issue.record("The export succeeded")
+        } catch ExportError.folderNotFound(let name) {
+            #expect(name == "Before")
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: after.path).isEmpty)
     }

@@ -341,18 +341,58 @@ final class WorkFoldersTests {
         #expect(next.leftovers().isEmpty)
     }
 
+    private func makeDiskWithoutID() throws -> URL {
+        let disk = folder.appendingPathComponent("disk.img")
+        try run("/usr/sbin/mkfile", ["-n", "20m", disk.path])
+        try run("/sbin/newfs_msdos", ["-I", "0", "-s", "40960", "-S", "512", "-h", "16", "-u", "63", disk.path])
+        return disk
+    }
+
+    private func attachDiskWithoutID(_ disk: URL, at place: URL) throws {
+        try hdiutil("attach", "-imagekey", "diskimage-class=CRawDiskImage", disk.path, "-nobrowse",
+                    "-mountpoint", place.path)
+    }
+
+    @Test(arguments: [nil, "//me@server/Videos"])
+    func aCopyOnADiskWithoutAnIDIsNotMistakenForTheFolder(share: String?) throws {
+        let (volume, other) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("other"))
+        defer { for url in [volume, other] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
+        try hdiutil("attach", makeDisk("disk").path, "-nobrowse", "-mountpoint", volume.path)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        let path = try #require(left.pathOnVolume)
+        if let share { folders.remember(left, volume: share, id: try #require(folders.id(of: left))) }
+        try attachDiskWithoutID(makeDiskWithoutID(), at: other)
+        let copy = other.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: left, to: copy)
+        try hdiutil("detach", volume.path, "-force")
+        removeLeftovers()
+        #expect(exists(copy))
+        #expect(folders.id(of: left) != nil)
+    }
+
+    /// As some FAT disks. Then only the marker tells whether it's the same disk.
+    @Test func aFolderIsFoundWhereADiskWithoutAnIDIsNow() throws {
+        let disk = try makeDiskWithoutID()
+        let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
+        defer { for url in [volume, moved] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
+        try attachDiskWithoutID(disk, at: volume)
+        try #require(volume.diskUUID == nil)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        let path = try #require(left.pathOnVolume)
+        try hdiutil("detach", volume.path, "-force")
+        try attachDiskWithoutID(disk, at: moved)
+        #expect(exists(moved.appendingPathComponent(path)))
+        removeLeftovers()
+        #expect(!exists(moved.appendingPathComponent(path)))
+        #expect(folders.id(of: left) == nil)
+    }
+
     /// As in a shared folder that files can only be added to.
     @Test func aFolderThatCannotBeReplacedIsUsed() throws {
         let volume = folder.appendingPathComponent("volume")
-        try hdiutil("attach", makeDisk("disk").path, "-nobrowse", "-owners", "on", "-mountpoint", volume.path)
         defer { try? hdiutil("detach", volume.path, "-force") }
-        let place = volume.appendingPathComponent(".TemporaryItems")
-        try? FileManager.default.removeItem(at: place)
-        try Data().write(to: place)
-        let exports = volume.appendingPathComponent("Exports")
-        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
-        try run("/bin/chmod", ["+a", "everyone deny delete_child", exports.path])
-        try run("/bin/chmod", ["+a", "everyone deny delete,directory_inherit,only_inherit", exports.path])
+        let exports = try attachDiskWithoutRemoval(at: volume, in: folder)
 
         let made = try folders.make(for: exports.appendingPathComponent("a.mov"))
         #expect(exists(made.appendingPathComponent(".kerf-export")))
@@ -448,18 +488,21 @@ final class WorkFoldersTests {
     @Test func aLockedFolderIsRemovedOnceItIsUnlocked() async throws {
         let left = try folders.make(for: folder.appendingPathComponent("a.mov"))
         let marker = left.appendingPathComponent(".kerf-export")
-        let descriptor = open(marker.path, O_RDONLY)
+        let lockFile = try WorkFolders.lockFile(for: #require(folders.id(of: left)))
+        let descriptor = open(lockFile.path, O_RDONLY | O_CREAT, 0o600)
         try #require(flock(descriptor, LOCK_EX) == 0)
         next.removeLeftovers()
         try await Task.sleep(nanoseconds: 200_000_000)
         #expect(exists(left))
-        // It's used by that one now.
+        // It's used by that one now, which made a new marker.
+        try FileManager.default.removeItem(at: marker)
         try Data("newer".utf8).write(to: marker)
         folders.remember(left, volume: WorkFolders.volume(of: left), id: "newer")
         close(descriptor)
         try await Task.sleep(nanoseconds: 200_000_000)
         #expect(exists(marker))
         #expect(folders.id(of: left) == "newer")
+        #expect(!exists(lockFile))
         folders.remove(left, at: left, id: "newer")
         #expect(!exists(left))
     }
