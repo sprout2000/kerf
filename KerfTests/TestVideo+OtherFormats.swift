@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Testing
+@testable import Kerf
 
 /// Formats that AVAssetWriter can't make.
 extension TestVideo {
@@ -122,6 +123,78 @@ extension TestVideo {
         VrcfmYjs9k+obrcAup2Rfc0gdTsv10Mkt88Wgri9HppXLUFul3QYrG4PNER2uxHY7W3//y3v7wAA
         """
 
+    /// An AV1 video of 4 s by SVT-AV1 and FFmpeg, with 40 frames and a keyframe every 20. Its `sdtp` box says of frames
+    /// that others need that they don't. Without it, the file is the same but exports are complete.
+    static func makeAV1(saysWhichFramesAreNeeded: Bool = true, in folder: URL) throws -> URL {
+        let url = folder.appendingPathComponent("av1.mp4")
+        let compressed = try #require(NSData(base64Encoded: av1, options: .ignoreUnknownCharacters))
+        var data = try compressed.decompressed(using: .zlib) as Data
+        if !saysWhichFramesAreNeeded {
+            data.replaceSubrange(try #require(data.range(of: Data("sdtp".utf8))), with: Data("free".utf8))
+        }
+        try data.write(to: url)
+        return url
+    }
+
+    private static let av1 = """
+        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
+        oBjakbqYenrgNXAFrwFSlXIN/g0=
+        """
+
+    /// An MP4 file whose sound the system can't read, as it says that it's MP3.
+    static func makeWithUnreadableSound(in folder: URL) async throws -> URL {
+        let movie = try await makeWithSound(seconds: 2, compressed: true, in: folder)
+        let url = folder.appendingPathComponent("unreadable-sound.mp4")
+        try await Exporter.export(asset: AVURLAsset(url: movie), timeRange: nil, to: url, fileType: .mp4) { _ in }
+        var data = try Data(contentsOf: url)
+        let description = try #require(data.range(of: Data("esds".utf8)))
+        // The kind of the data: AAC, as sound.
+        let kind = try #require(data.range(of: Data([0x40, 0x15]), in: description.upperBound..<data.count)
+                                ?? data.range(of: Data([0x40, 0x14]), in: description.upperBound..<data.count))
+        data[kind.lowerBound] = 0x6B
+        try data.write(to: url)
+        return url
+    }
+
     /// The compressed samples of the first track of this type.
     static func samples(of url: URL, _ type: AVMediaType) async throws -> [CMSampleBuffer] {
         let asset = AVURLAsset(url: url)
@@ -171,9 +244,10 @@ extension TestVideo {
     /// Puts the H.264 frames of `video` and `seconds` of AAC silence into an MPEG transport stream, as
     /// TV recordings and camcorders do. `lost` frames are left out, as after damage. The frames can be there twice,
     /// as with two cameras, or the second track can be empty.
+    /// `soundType` is what the stream says the sound is: 0x0F for AAC, 0x82 for DTS, which the system can't read.
     /// `zerosAfterFrames` fill up the stream, as some encoders do to keep its data rate.
     static func makeTransportStream(from video: URL, seconds: Int = 2, lost: Set<Int> = [], videoTracks: Int = 1,
-                                    isSecondEmpty: Bool = false, zerosAfterFrames: Int = 0,
+                                    isSecondEmpty: Bool = false, zerosAfterFrames: Int = 0, soundType: UInt8 = 0x0F,
                                     in folder: URL) async throws -> URL {
         let sound = folder.appendingPathComponent("sound.m4a")
         try writeSilence(seconds: seconds, compressed: true, to: sound)
@@ -246,7 +320,7 @@ extension TestVideo {
             if isSync {
                 addTable(0, [0, 1, 0xE0 | UInt8(tableID >> 8), UInt8(tableID & 0xFF)], id: 0)
                 func place(_ id: Int) -> [UInt8] { [0xE0 | UInt8(id >> 8), UInt8(id & 0xFF), 0xF0, 0] }
-                addTable(2, place(videoIDs[0]) + videoIDs.flatMap { [0x1B] + place($0) } + [0x0F] + place(soundID),
+                addTable(2, place(videoIDs[0]) + videoIDs.flatMap { [0x1B] + place($0) } + [soundType] + place(soundID),
                          id: tableID)
             }
             var frame = startCode + Data([9, 0xF0]) + (isSync ? parameterSets : Data())

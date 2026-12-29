@@ -99,6 +99,9 @@ struct SegmentListView: View {
             if !model.damagedRanges.isEmpty {
                 notice(Text("Part of this video is damaged and may not play properly. It can be exported, but stays damaged."))
             }
+            if model.hasUnreadableSound {
+                notice(Text("macOS can't read some of this video's sound. It can't be played, and exports leave it out."))
+            }
             VStack(alignment: .leading, spacing: 3) {
                 if !model.mediaSummary.isEmpty {
                     Text(model.mediaSummary)

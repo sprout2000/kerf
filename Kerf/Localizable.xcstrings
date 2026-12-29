@@ -808,6 +808,46 @@
         }
       }
     },
+    "Because of how this video was encoded, macOS can't export it correctly from between two keyframes. Choose a keyframe cut once the keyframes have been scanned, or start the segment at a keyframe." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aufgrund der Kodierung dieses Videos kann macOS es nicht korrekt exportieren, wenn der Export zwischen zwei Schlüsselbildern beginnt. Wähle einen Schnitt am Schlüsselbild, sobald die Schlüsselbilder erfasst sind, oder lass das Segment an einem Schlüsselbild beginnen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Debido a cómo se codificó este vídeo, macOS no puede exportarlo correctamente si se empieza entre dos fotogramas clave. Elige un corte en fotograma clave cuando se hayan analizado los fotogramas clave, o haz que el segmento empiece en uno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "En raison de l’encodage de cette vidéo, macOS ne peut pas l’exporter correctement à partir d’un point situé entre deux images clés. Choisissez une coupe sur image clé une fois les images clés analysées, ou faites commencer le segment sur une image clé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "この動画はエンコード方法の都合で、キーフレームとキーフレームの間からは macOS で正しく書き出せません。キーフレームのスキャンが終わってから「キーフレームカット」を選ぶか、セグメントの開始位置をキーフレームに合わせてください。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Devido à forma como este vídeo foi codificado, o macOS não consegue exportá-lo corretamente a partir de um ponto entre dois quadros-chave. Escolha um corte no quadro-chave depois que os quadros-chave forem analisados ou faça o segmento começar em um deles."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "由于此视频的编码方式，macOS 无法从两个关键帧之间正确导出。请在关键帧扫描完成后选择关键帧剪切，或让片段从关键帧开始。"
+          }
+        }
+      }
+    },
     "Cancel" : {
       "localizations" : {
         "de" : {
@@ -2769,6 +2809,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "关键帧不可用"
+          }
+        }
+      }
+    },
+    "macOS can't read some of this video's sound. It can't be played, and exports leave it out." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "macOS kann einen Teil des Tons dieses Videos nicht lesen. Er lässt sich nicht wiedergeben und fehlt in Exporten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "macOS no puede leer parte del sonido de este vídeo. No se puede reproducir ni se incluye al exportar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "macOS ne peut pas lire une partie du son de cette vidéo. Elle ne peut pas être écoutée et n’est pas incluse dans les exports."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "この動画には、macOS で読み込めない音声があります。その音声は再生できず、書き出したファイルにも含まれません。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O macOS não consegue ler parte do som deste vídeo. Ela não pode ser reproduzida e não é incluída na exportação."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "macOS 无法读取此视频的部分声音。这部分声音无法播放，导出时也不会保留。"
           }
         }
       }
@@ -5343,6 +5423,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在访达中显示"
+          }
+        }
+      }
+    },
+    "Some of this video's sound will be left out, because macOS can't read it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ein Teil des Tons dieses Videos wird weggelassen, weil macOS ihn nicht lesen kann."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Parte del sonido de este vídeo no se incluirá, porque macOS no puede leerlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Une partie du son de cette vidéo ne sera pas incluse, car macOS ne peut pas la lire."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "この動画の音声の一部は、macOS で読み込めないため書き出されません。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Parte do som deste vídeo não será incluída, porque o macOS não consegue lê-la."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "导出时将不保留此视频的部分声音，因为 macOS 无法读取。"
           }
         }
       }

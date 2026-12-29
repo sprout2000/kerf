@@ -184,6 +184,10 @@ In HEVC videos with open GOPs, as x265 makes them by default, the few frames jus
 
 Some MOV files, such as those from some camcorders, mark keyframes as partial: a few frames shown just before one also need it. Kerf cuts there too, but the file then contains some hidden frames from before the cut, as with a precise cut.
 
+### AV1 videos
+
+Some AV1 files, such as those that FFmpeg makes with SVT-AV1, say of some frames that no others need them, although they do. If an export starts between two keyframes, macOS leaves these frames out, and nothing can be shown up to the next keyframe. Kerf checks this before saving. If pictures are missing or wrong, it saves nothing and suggests starting at a keyframe.
+
 ### Missing pictures
 
 Before saving, Kerf checks that the pictures aren't missing from the exported file and don't end more than 0.1 seconds too early. Otherwise, it tries another way to export them. If that doesn't work either, it saves nothing and says that the export failed. TS files are treated differently; see [Damaged TS files](#damaged-ts-files).
@@ -219,7 +223,8 @@ macOS plays the AC-3 sound of a merged file about 6 milliseconds too early after
 
 ### What is kept
 
-- All tracks are kept, including subtitles and alternate audio, unless the format can't hold them.
+- All tracks are kept, including subtitles and alternate audio, unless the format can't hold them or macOS can't read them.
+- Sound that macOS can't read, such as MP3 in MP4 files or DTS, can't be played and is left out. The sidebar and the options say so.
 - **Timecode** is kept only in MOV files, and not if merged ranges have gaps or overlap.
 - **Chapters** are kept in MOV and M4V files, but not in MP4.
 - The options say so if timecode or chapters will be left out.

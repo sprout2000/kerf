@@ -50,6 +50,8 @@ enum ExportError: LocalizedError {
     case incompleteTimecode
     /// The system exported the wrong frames, or none, as a part of the video plays at a changed speed.
     case changedSpeed
+    /// The system left out frames that others need, as a range starts between two keyframes; see `LostReferences`.
+    case startsBetweenKeyframes
     /// The file of the video with this name can't be read.
     case unreadableVideo(String)
 
@@ -76,6 +78,8 @@ enum ExportError: LocalizedError {
             return String(localized: "The timecode of this video is missing from its file, so it can't be exported as it is. If you merge several segments with gaps between them into one file, it's exported without the timecode. If that doesn't work, choose a precise cut or widen the gaps.")
         case .changedSpeed:
             return String(localized: "Part of this video plays faster or slower than it was recorded, and macOS can't export it correctly without re-encoding. Segments that leave out this part can still be exported.")
+        case .startsBetweenKeyframes:
+            return String(localized: "Because of how this video was encoded, macOS can't export it correctly from between two keyframes. Choose a keyframe cut once the keyframes have been scanned, or start the segment at a keyframe.")
         case .unreadableVideo(let name):
             return String(localized: "“\(name)” can no longer be played. Its disk may have been disconnected, or the file may be damaged.")
         }
@@ -88,7 +92,7 @@ enum Exporter {
     static func mayOnlyAffectOneRange(_ error: Error) -> Bool {
         switch error {
         case ExportError.incompleteVideo, ExportError.incompleteTimecodeOrChapters, ExportError.incompleteTimecode,
-             ExportError.noPictureOrSound, ExportError.changedSpeed, ExportError.failed: return true
+             ExportError.noPictureOrSound, ExportError.changedSpeed, ExportError.startsBetweenKeyframes, ExportError.failed: return true
         case let error as AVError: return error.code != .diskFull
         default: return false
         }
@@ -404,6 +408,26 @@ enum Exporter {
             let rounding = Double(count) * longestRounding
             guard end.seconds < shownEnd(of: track).seconds - longestIgnoredGap - rounding else { continue }
             if try await !TransportStream.isStream(track.original) { throw UnexpectedGap() }
+        }
+    }
+
+    /// Throws if an exported composition of `source` lacks frames that others need. Only AV1 videos are checked, as no
+    /// others are known to be wrong about which frames are needed.
+    static func checkForLostReferences(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
+        let chapters = try await chapterTrackIDs(of: source)
+        // Nobody sees the others, and their keyframes may be elsewhere.
+        for track in try await videoTracks(of: output, composition: composition, source: source)
+        where track.composed.isEnabled && !chapters.contains(track.original.trackID) {
+            let formats = try await track.original.load(.formatDescriptions)
+            guard formats.contains(where: { $0.mediaSubType.rawValue == kCMVideoCodecType_AV1 }) else { continue }
+            let exported = try await FrameStepper.Source(track.exported, duration: output.load(.duration))
+            let original = try await FrameStepper.Source(track.original, duration: source.load(.duration))
+            let parts = partsAsExported(of: track.composed, in: exported.segments)
+            let areMissing = try await BlockingIO.run { isCancelled in
+                LostReferences.areMissing(in: exported.frames(), parts: parts, of: original.frames(),
+                                          isCancelled: isCancelled)
+            }
+            if areMissing { throw ExportError.startsBetweenKeyframes }
         }
     }
 
@@ -753,6 +777,7 @@ enum Exporter {
                     let output = AVURLAsset(url: file)
                     try await checkForMissingVideo(in: output, composition: composition, source: asset)
                     try await checkForGaps(in: output, composition: composition, source: asset)
+                    try await checkForLostReferences(in: output, composition: composition, source: asset)
                     if await hasChangedSpeed(asset) {
                         try await checkFrames(in: output, composition: composition, source: asset,
                                               acceptsEarlyFrames: hasCuts)
@@ -1074,6 +1099,7 @@ enum Exporter {
                         }
                         if let composition {
                             try await checkForMissingVideo(in: output, composition: composition, source: asset)
+                            try await checkForLostReferences(in: output, composition: composition, source: asset)
                         }
                         if changesSpeed, let composition {
                             try await checkFrames(in: output, composition: composition, source: asset,
@@ -1274,6 +1300,34 @@ enum Exporter {
 extension URL {
     /// The name of the file as the Finder shows it: a slash there is a colon on disk.
     var shownName: String { lastPathComponent.replacingOccurrences(of: ":", with: "/") }
+
+    /// The same for its whole path.
+    var shownPath: String { path(percentEncoded: false).replacingOccurrences(of: ":", with: "/") }
+}
+
+/// Where a part of a movie file is, and what it holds.
+struct MovieBox {
+    let type: String
+    let size: UInt64
+    let content: Range<UInt64>
+
+    /// Only reads its header. Nil if that is damaged, or if the box goes on after `end`.
+    init?(at offset: UInt64, before end: UInt64, of file: FileHandle) throws {
+        // A box starts with its size and type. Size 1 means a 64-bit size follows the type,
+        // 0 that the box goes on to the end of the file.
+        try file.seek(toOffset: offset)
+        let start = try file.read(upToCount: 16) ?? Data()
+        guard start.count >= 8 else { return nil }
+        var size = Self.number(start.prefix(4)), header: UInt64 = 8
+        if size == 1 { (size, header) = (Self.number(start.dropFirst(8)), 16) }
+        if size == 0 { size = end - offset }
+        guard size >= header, size <= end - offset else { return nil }
+        type = String(decoding: start.dropFirst(4).prefix(4), as: UTF8.self)
+        self.size = size
+        content = offset + header..<offset + size
+    }
+
+    static func number(_ bytes: some Sequence<UInt8>) -> UInt64 { bytes.reduce(0) { $0 << 8 | UInt64($1) } }
 }
 
 /// Everything in a movie file but its media data, which can be many gigabytes.
@@ -1287,21 +1341,12 @@ struct MovieHeaderBackup {
         fileSize = try handle.seekToEnd()
         var offset: UInt64 = 0
         while offset < fileSize {
-            // A box starts with its size and type. Size 1 means a 64-bit size follows the type,
-            // 0 that the box goes on to the end of the file.
+            guard let box = try MovieBox(at: offset, before: fileSize, of: handle) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
             try handle.seek(toOffset: offset)
-            let start = try handle.read(upToCount: 16) ?? Data()
-            guard start.count >= 8 else { throw CocoaError(.fileReadCorruptFile) }
-            func number(_ bytes: Data) -> UInt64 { bytes.reduce(0) { $0 << 8 | UInt64($1) } }
-            var size = number(start.prefix(4))
-            if size == 1 { size = number(start.dropFirst(8)) }
-            if size == 0 { size = fileSize - offset }
-            guard size >= 8, size <= fileSize - offset else { throw CocoaError(.fileReadCorruptFile) }
-
-            let isMedia = start.dropFirst(4).prefix(4) == Data("mdat".utf8)
-            try handle.seek(toOffset: offset)
-            parts.append((offset, try handle.read(upToCount: Int(isMedia ? min(size, 16) : size)) ?? Data()))
-            offset += size
+            parts.append((offset, try handle.read(upToCount: Int(box.type == "mdat" ? min(box.size, 16) : box.size)) ?? Data()))
+            offset += box.size
         }
     }
 

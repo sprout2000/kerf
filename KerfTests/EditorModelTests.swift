@@ -1739,6 +1739,12 @@ final class EditorModelTests {
         #expect(CGImageSourceCreateImageAtIndex(image, 0, nil)?.width == 64)
     }
 
+    /// The panel would show a colon as it is, but saves a slash as one.
+    @Test func snapshotsAreNamedAsInTheFinder() {
+        let name = EditorModel.snapshotName(for: URL(fileURLWithPath: "/10:12 clip.mov"), at: CMTime(value: 1, timescale: 1))
+        #expect(name == "10/12 clip-00.00.01.000.png")
+    }
+
     @Test func aSnapshotThatCannotBeSavedIsReported() async throws {
         let output = URL(fileURLWithPath: "/missing-\(UUID().uuidString)/frame.png")
         await model.saveSnapshot(of: try #require(model.asset), at: .zero, to: output).value

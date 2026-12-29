@@ -170,6 +170,29 @@ struct FrameStepper {
         return false
     }
 
+    /// How many frames are stored from the last keyframe up to the one shown at `time`, and when that keyframe is shown.
+    /// Nil if there's no frame, or if it has no keyframe.
+    func framesSinceKeyframe(at time: CMTime) -> (count: Int, keyframe: CMTime)? {
+        guard let (edit, cursor) = shownFrame(at: time + tolerance) else { return nil }
+        var count = 0
+        while !cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue {
+            guard cursor.stepInDecodeOrder(byCount: -1) == -1 else { return nil }
+            count += 1
+        }
+        return (count, timelineTime(cursor.presentationTimeStamp, in: edit))
+    }
+
+    /// When the first keyframe after the frame shown at `time` is shown. Nil if there's none in the same edit.
+    func nextKeyframe(after time: CMTime) -> CMTime? {
+        guard let (edit, cursor) = shownFrame(at: time + tolerance) else { return nil }
+        while cursor.stepInDecodeOrder(byCount: 1) == 1, cursor.presentationTimeStamp < edit.source.end {
+            if cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue {
+                return timelineTime(cursor.presentationTimeStamp, in: edit)
+            }
+        }
+        return nil
+    }
+
     /// The size of the data of the frame shown at `time`, in bytes. Nil if there's no frame.
     func dataSize(ofFrameAt time: CMTime) -> Int64? {
         shownFrame(at: time)?.cursor.currentSampleStorageRange.length
