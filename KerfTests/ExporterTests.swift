@@ -749,6 +749,31 @@ final class ExporterExportTests {
         }
     }
 
+    /// As in uncompressed and DV videos. The wrong frames are as large and as long as the right ones.
+    @Test func wrongFramesOfTheSameSizeAreNoticed() async throws {
+        let video = folder.appendingPathComponent("uncompressed.mov")
+        try await TestVideo.write(TestVideo.uncompressedSamples(count: 60), to: video)
+        let asset = AVURLAsset(url: video)
+        let expected = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 2)])
+        for (name, ranges, isRight) in [
+            ("right", [range(0, 2)], true),
+            ("wrong", [range(0, 1), range(0.5, 1.5)], false),
+        ] {
+            let composition = try await Exporter.makeComposition(asset: asset, ranges: ranges)
+            let output = folder.appendingPathComponent("\(name).mov")
+            try await Exporter.export(asset: composition, timeRange: nil, to: output, fileType: .mov) { _ in }
+            func check() async throws {
+                try await Exporter.checkFrames(in: AVURLAsset(url: output), composition: expected, source: asset,
+                                               acceptsEarlyFrames: false)
+            }
+            if isRight {
+                try await check()
+            } else {
+                await #expect(throws: Exporter.WrongFrames.self) { try await check() }
+            }
+        }
+    }
+
     /// Such a frame isn't worth a warning, so it mustn't look like a wrong one either.
     @Test func anEarlyFrameThatCutsAShortOneShorterIsAccepted() async throws {
         // Each frame is shown for 60 ms. The one at 2.7 s is a keyframe, whose size differs.

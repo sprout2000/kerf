@@ -172,6 +172,15 @@ struct FrameStepper {
         shownFrame(at: time)?.cursor.currentSampleStorageRange.length
     }
 
+    /// The data of the frame shown at `time`. Nil if there's no frame, or if it can't be read.
+    func data(ofFrameAt time: CMTime) -> Data? {
+        // Unlike the file at its URL, the asset stays the same if that is replaced.
+        guard let cursor = shownFrame(at: time)?.cursor, let asset = track.asset,
+              let sample = try? AVSampleBufferGenerator(asset: asset, timebase: nil)
+                  .makeSampleBuffer(for: AVSampleBufferRequest(start: cursor)) else { return nil }
+        return try? sample.dataBuffer?.dataBytes()
+    }
+
     /// A cursor on the frame shown at `time`, and the edit that shows it. Nil if there's no frame.
     private func shownFrame(at time: CMTime) -> (edit: CMTimeMapping, cursor: AVSampleCursor)? {
         guard let edit = edits.last(where: { $0.target.containsTime(time) }),

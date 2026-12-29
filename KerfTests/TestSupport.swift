@@ -354,6 +354,22 @@ enum TestVideo {
         return url
     }
 
+    /// Each frame has another gray, at 30 fps.
+    static func uncompressedSamples(count: Int) throws -> [CMSampleBuffer] {
+        let format = try CMFormatDescription(videoCodecType: .init(rawValue: kCMVideoCodecType_422YpCbCr8),
+                                             width: 64, height: 64)
+        return try (0..<count).map { index in
+            let data = Data(repeating: UInt8(index + 1), count: 64 * 64 * 2)
+            let block = try CMBlockBuffer(length: data.count, flags: .assureMemoryNow)
+            try data.withUnsafeBytes { try block.replaceDataBytes(with: $0) }
+            let timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30),
+                                            presentationTimeStamp: CMTime(value: Int64(index), timescale: 30),
+                                            decodeTimeStamp: .invalid)
+            return try CMSampleBuffer(dataBuffer: block, formatDescription: format, numSamples: 1,
+                                      sampleTimings: [timing], sampleSizes: [data.count])
+        }
+    }
+
     /// Writes compressed frames as they are, in groups of `groupDuration` if it's given.
     static func write(_ samples: [CMSampleBuffer], to url: URL, groupDuration: CMTime? = nil) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
