@@ -67,7 +67,7 @@ After opening a video, Kerf scans the whole file in the background. Editing and 
 
 - **Keyframes** are shown as ticks on the timeline.
 - **Missing parts**, such as after a download that stopped early, can't be exported. Neither can segments that include them.
-- **Damaged parts** are H.264 or HEVC frames that are clearly broken. They can be exported, but stay damaged. Small damage isn't detected. In TS files, macOS sometimes can't read all pictures after damage. The part from there to the end is marked as damaged, too. If H.264 frames that others need are gone from a TS file, the part up to the next keyframe is marked as well.
+- **Damaged parts** are H.264 or HEVC frames that are clearly broken. They can be exported, but stay damaged. Small damage isn't detected. In TS files, macOS sometimes can't read all pictures after damage. The part from there to the end is marked as damaged, too. If H.264 frames that others need are gone from a TS file, the part up to the next keyframe is marked as well. Some of these gaps look the same as frames that were never recorded, such as those right before a keyframe, and aren't marked. Some TS files are filled up with zeros to keep their data rate. Frames followed by more than 184 zeros aren't marked, as damage leaves fewer. But exports contain the zeros, too, and are marked as damaged when opened, as the zeros look like a gap in a download.
 
 Missing and damaged parts are hatched on the timeline, with lines in opposite directions, and a notice appears in the sidebar.
 

@@ -121,9 +121,10 @@ enum KeyframeScanner {
             }
 
             var times: [CMTime] = []
-            var damage = Damage()
+            let isStream = TransportStream.splitsFrames(track)
+            var damage = Damage(isStream: isStream)
             // Only streams lose whole frames without a trace: other files list them all.
-            var stream = TransportStream.splitsFrames(track) ? StreamFrames() : nil
+            var stream = isStream ? StreamFrames() : nil
             var hasKeyframes = false
             var openKeyframes: [CMTime] = []
             /// The last keyframe, if it may be an open one.
@@ -189,7 +190,7 @@ enum KeyframeScanner {
                 // After damage in a transport stream, the reader can stop early even though the file is there.
                 // It does so at the same frame each time, unlike when the file can't be read for a moment.
                 if reader.status == .completed, !isAtEnd, hasKeyframes, edits.count == 1, end.isNumeric,
-                   TransportStream.splitsFrames(track), file.canRead,
+                   isStream, file.canRead,
                    try lastFrameRead(of: track, asset: asset, isCancelled: isCancelled) == lastRead {
                     let rest = CMTimeRange(start: end, end: max(end, edits[0].source.end))
                     let later = keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: edits) }
@@ -253,6 +254,7 @@ enum KeyframeScanner {
 
     /// Collects the parts of a track that need damaged frames, from its frames in decoding order.
     struct Damage {
+        private let isStream: Bool
         private(set) var parts: [CMTimeRange] = []
         /// A frame since the last keyframe is damaged. The later ones build on it.
         private var isOngoing = false
@@ -267,6 +269,8 @@ enum KeyframeScanner {
         /// The last frame can have no duration. It's shown for a while anyway.
         private var lastDuration = typicalDuration
 
+        init(isStream: Bool = false) { self.isStream = isStream }
+
         mutating func add(_ sample: CMSampleBuffer) {
             let start = sample.presentationTimeStamp
             if sample.duration != .zero { lastDuration = sample.duration }
@@ -276,7 +280,7 @@ enum KeyframeScanner {
             let isSync = isKeyframe(attachments)
             if isSync { keyframe = start }
             // Until the next keyframe, it makes no difference whether more are damaged.
-            let isDamaged = (isSync || !isOngoing) && FrameChecker.isDamaged(sample)
+            let isDamaged = (isSync || !isOngoing) && FrameChecker.isDamaged(sample, inStream: isStream)
             if isDamaged {
                 // Many files say which frames no others build on.
                 if isSync || attachments?[.isDependedOnByOthers] as? Bool != false {
