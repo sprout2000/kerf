@@ -53,6 +53,14 @@ enum ExportResult {
     }
 }
 
+/// How many items a message lists at most. An alert can't be scrolled.
+private let mostListed = 10
+
+/// The first of too many items to list in a message. Nil if there aren't too many.
+private func firstOnes(of items: [String]) -> String? {
+    items.count > mostListed ? items.prefix(mostListed).joined(separator: ", ") + ", …" : nil
+}
+
 /// Why segments couldn't be exported.
 struct ExportFailures {
     private var reasons: [(text: String, segments: [Int])] = []
@@ -73,9 +81,8 @@ struct ExportFailures {
         if exported == 0, reasons.count == 1, !isCancelled { return reasons[0].text }
         var parts = reasons.map { reason in
             guard !reason.segments.isEmpty else { return reason.text }
-            // An alert can't be scrolled.
-            let shown = reason.segments.prefix(10).map { "#\($0)" }.joined(separator: ", ")
-            let list = reason.segments.count > 10 ? shown + ", …" : shown
+            let numbers = reason.segments.map { "#\($0)" }
+            let list = firstOnes(of: numbers) ?? numbers.joined(separator: ", ")
             return String(localized: "Segments not exported: \(list)") + "\n" + reason.text
         }
         parts.append(isCancelled
@@ -1472,14 +1479,13 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Each time once, but only the first ones if there are many: an alert can't be scrolled.
+    /// Each time once, but only the first ones if there are many.
     static func list(ofTimes times: [Double]) -> String {
         var shown: [String] = []
-        for time in times.lazy.map(TimeFormat.string) where !shown.contains(time) {
-            if shown.count == 10 { return shown.joined(separator: ", ") + ", …" }
+        for time in times.lazy.map(TimeFormat.string) where shown.count <= mostListed && !shown.contains(time) {
             shown.append(time)
         }
-        return shown.formatted(.list(type: .and))
+        return firstOnes(of: shown) ?? shown.formatted(.list(type: .and))
     }
 
     /// The message about an export, with the notes on its sound and pictures if there are any.

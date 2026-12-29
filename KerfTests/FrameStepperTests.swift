@@ -292,18 +292,19 @@ final class FrameStepperEditTests {
         CMTimeRange(start: CMTime(value: start, timescale: 90_000), end: CMTime(value: end, timescale: 90_000))
     }
 
-    private func stopsGoingBack(from start: CMTimeValue, count: Int, in stepper: FrameStepper) -> [CMTimeValue] {
-        (1...count).map {
-            CMTimeConvertScale(stepper.time(from: CMTime(value: start, timescale: 90_000), by: -$0),
+    private func stops(from start: CMTimeValue, by counts: [Int], in stepper: FrameStepper) -> [CMTimeValue] {
+        counts.map {
+            CMTimeConvertScale(stepper.time(from: CMTime(value: start, timescale: 90_000), by: $0),
                                timescale: 90_000, method: .roundHalfAwayFromZero).value
         }
     }
 
+    private func stopsGoingBack(from start: CMTimeValue, count: Int, in stepper: FrameStepper) -> [CMTimeValue] {
+        stops(from: start, by: (1...count).map { -$0 }, in: stepper)
+    }
+
     private func stopsGoingForward(from start: CMTimeValue, count: Int, in stepper: FrameStepper) -> [CMTimeValue] {
-        (1...count).map {
-            CMTimeConvertScale(stepper.time(from: CMTime(value: start, timescale: 90_000), by: $0),
-                               timescale: 90_000, method: .roundHalfAwayFromZero).value
-        }
+        stops(from: start, by: Array(1...count), in: stepper)
     }
 
     /// The second edit shows a tick of the frame before the first whole one.
