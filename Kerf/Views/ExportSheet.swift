@@ -43,6 +43,9 @@ struct ExportSheet: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         footnote(cutModeDescription)
+                        if model.isPlaybackOnMacUnknown {
+                            footnote(String(localized: "Without the keyframes, it isn't known whether QuickTime Player can show the exported video properly."))
+                        }
                         ForEach([keptPartsWarning, playbackWarning].compactMap { $0 }, id: \.self) { warning in
                             Label { footnote(warning) } icon: {
                                 Image(systemName: "exclamationmark.triangle.fill")
@@ -133,7 +136,9 @@ struct ExportSheet: View {
     private var cutModeDescription: String {
         switch cutMode {
         case .keyframe:
-            var text = String(localized: "Each segment starts at the nearest keyframe before the cut start. Plays everywhere, but may begin slightly earlier than marked.")
+            var text = playbackWarning == nil && !model.isPlaybackOnMacUnknown
+                ? String(localized: "Each segment starts at the nearest keyframe before the cut start. Plays everywhere, but may begin slightly earlier than marked.")
+                : String(localized: "Each segment starts at the nearest keyframe before the cut start, so it may begin slightly earlier than marked.")
             if model.isScanningKeyframes {
                 text += " " + String(localized: "Keyframes are still being scanned. Until the scan finishes, segments will start exactly where marked, as in a precise cut.")
             } else if model.areKeyframesUnavailable {
@@ -144,10 +149,16 @@ struct ExportSheet: View {
             if merge?.startsSomeWhereMarked == true {
                 text += " " + String(localized: "Some segments will start exactly where marked, as in a precise cut, so that no frames are repeated.")
             }
-            return text
+            return text + earlierStartNote
         case .precise:
             return String(localized: "Each segment starts exactly where marked. Frames before the cut are kept in the file but hidden with an edit list, which some players and editors ignore.")
+                + earlierStartNote
         }
+    }
+
+    private var earlierStartNote: String {
+        guard model.startsSomeEarlier(mode: mode, cutMode: cutMode) else { return "" }
+        return " " + String(localized: "Some segments will start a few frames earlier, because macOS can't export their first frames otherwise.")
     }
 
     private func chooseFolder() {

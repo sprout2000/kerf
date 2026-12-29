@@ -1407,6 +1407,14 @@ final class EditorModelTests {
 
         let moved = (1..<45).filter { start($0) != time($0) }
         try #require(!moved.isEmpty, "The video has no open GOPs")
+        // The options say so.
+        let late = try #require(moved.last)
+        for mode in [ExportMode.separate, .merge] {
+            model.segments = [segment(late, 50)]
+            #expect(model.startsSomeEarlier(mode: mode, cutMode: .precise))
+            model.segments = [segment(0, 50)]
+            #expect(!model.startsSomeEarlier(mode: mode, cutMode: .precise))
+        }
         // The system exports these frames if the file says what kind of keyframe comes after them.
         for frame in 1..<45 {
             #expect(range(frame, in: known).start == time(frame))
@@ -2866,6 +2874,12 @@ final class EditorModelTests {
         }
         #expect(await !model.load(source))
         #expect(wasAsked)
+    }
+
+    @Test func theExportOptionsNeedSegments() throws {
+        model.setEnabled(false, for: try #require(model.segments.first).id)
+        model.presentExportSheet()
+        #expect(!model.isExportSheetPresented)
     }
 
     @Test func theExportOptionsPausePlayback() {

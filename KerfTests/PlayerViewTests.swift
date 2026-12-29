@@ -40,6 +40,11 @@ struct PlayerViewTests {
         #expect(layer.animationKeys() == nil)
     }
 
+    @Test func voiceOverFindsTheVideo() {
+        defer { close() }
+        #expect(accessibilityTexts(in: view).contains(String(localized: "Video")))
+    }
+
     @Test func scrollingDoesNotSeek() async throws {
         defer { close() }
         let target = try #require(view.hitTest(CGPoint(x: 150, y: 100)))

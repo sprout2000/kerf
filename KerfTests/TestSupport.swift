@@ -32,9 +32,10 @@ func makeWindow(showing view: some View, width: CGFloat, height: CGFloat) -> (wi
 }
 
 @MainActor
-func mouseEvent(_ type: NSEvent.EventType, at location: CGPoint, in window: NSWindow) throws -> NSEvent {
+func mouseEvent(_ type: NSEvent.EventType, at location: CGPoint, in window: NSWindow,
+                modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
     try #require(NSEvent.mouseEvent(
-        with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        with: type, location: location, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
 }
 

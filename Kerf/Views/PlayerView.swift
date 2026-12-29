@@ -20,6 +20,9 @@ final class PlayerLayerView: NSView {
         self.player = player
         super.init(frame: .zero)
         wantsLayer = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel(String(localized: "Video", comment: "VoiceOver label of the picture of the video."))
     }
 
     override func makeBackingLayer() -> CALayer {
