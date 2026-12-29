@@ -482,6 +482,29 @@ final class KeyframeScannerTests {
         }
     }
 
+    /// The system doesn't list an empty track.
+    @Test(arguments: [false, true])
+    func exportsOfTwoVideoTracksLoseNoPictures(isSecondEmpty: Bool) async throws {
+        let video = try await TestVideo.make(seconds: 4, keyframeInterval: 30)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, videoTracks: 2,
+                                                             isSecondEmpty: isSecondEmpty, in: folder)
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let ranges = [range(0, 1), range(2, 4)]
+        let merged = folder.appendingPathComponent("merged.mov"), cut = folder.appendingPathComponent("cut.mov")
+        try await Exporter.exportMerged(asset: asset, ranges: ranges, to: merged, fileType: .mov) { _ in }
+        try await Exporter.export(asset: asset, timeRange: ranges[1], to: cut, fileType: .mov) { _ in }
+        for (output, ranges) in [(merged, ranges), (cut, [ranges[1]])] {
+            let output = AVURLAsset(url: output)
+            #expect(try await output.loadTracks(withMediaType: .video).count == (isSecondEmpty ? 1 : 2))
+            #expect(try await TransportStream.lostPictures(in: output, ranges: ranges, of: asset).isEmpty)
+        }
+        // The first track ends early.
+        let short = folder.appendingPathComponent("short.mov")
+        try await TestVideo.combine([(source, .video)], to: short) { _, _ in }
+        #expect(try await !TransportStream.lostPictures(in: AVURLAsset(url: short), ranges: [range(0, 4)], of: asset).isEmpty)
+    }
+
     /// The sound can still be there, so that the export succeeds.
     @Test func picturesThatEndBeforeTheSoundAreNoticed() async throws {
         let stream = try await TestVideo.makeTransportStream(seconds: 4, damagedPackets: 0, in: folder)
