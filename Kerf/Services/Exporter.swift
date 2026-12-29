@@ -1045,10 +1045,10 @@ enum Exporter {
             // Such an export often needs another attempt. Leaves room for it, so that the progress never goes back.
             let changesSpeed = timeRange == nil ? false : await hasChangedSpeed(asset)
             // It can be in the export folder, which may have been moved.
-            @Sendable func removeWorkFolder(mayGetFile: Bool) {
-                WorkFolders().remove(workFolder, at: work.movedURL, id: workFolderID, mayGetFile: mayGetFile)
+            @Sendable func removeWorkFolder() {
+                WorkFolders().remove(workFolder, at: work.movedURL, id: workFolderID,
+                                     mayGetFile: session.status != .completed)
             }
-            var isWritten = false
             do {
                 session.outputURL = try await work.currentURL.appendingPathComponent(name)
                 session.outputFileType = fileType
@@ -1057,7 +1057,6 @@ enum Exporter {
                 if let metadata { session.metadata = metadata }
                 try await run(session, asset: asset, source: source, fileType: fileType,
                               progress: { progress(changesSpeed ? $0 / 2 : $0) })
-                isWritten = true
                 try await check(name, in: work, for: folder) { file in
                     if let timeRange {
                         let output = AVURLAsset(url: file)
@@ -1081,12 +1080,12 @@ enum Exporter {
                 }
                 let saved = try await moveIntoPlace(name, from: work, to: folder, suffix: suffix)
                 // Not waited for: cancelling meanwhile could make the saved file count as cancelled.
-                DispatchQueue(label: "Exporter", qos: .utility).async { removeWorkFolder(mayGetFile: false) }
+                DispatchQueue(label: "Exporter", qos: .utility).async(execute: removeWorkFolder)
                 // The caller may have given up, and another export may be showing its progress.
                 if !Task.isCancelled { progress(1) }
                 return saved
             } catch {
-                try? await BlockingIO.runToEnd { [isWritten] in removeWorkFolder(mayGetFile: !isWritten) }
+                try? await BlockingIO.runToEnd(removeWorkFolder)
                 if case ExportError.incompleteVideo = error, let timeRange {
                     throw await whatIsIncomplete(in: asset, source: source, ranges: [timeRange], fileType: fileType)
                 }

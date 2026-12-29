@@ -264,14 +264,13 @@ struct WorkFolders {
         return address == other || name(address) != nil && name(address) == name(other)
     }
 
-    /// Shares that only have the same name come last. Without a UUID, the ID is only where the volume was, so
-    /// that can be any other one without a UUID.
+    /// Those that may be the volume; the marker tells. Shares that only have the same name come last.
+    /// Local volumes without a UUID can't be told apart otherwise.
     /// Unlike `FileManager`, this asks no volume on the network for its properties: it may not respond.
     private static func mountedVolumes(identifiedBy id: String, includingSameName: Bool) -> [MountedVolume] {
         var list: UnsafeMutablePointer<statfs>?
         let count = getmntinfo_r_np(&list, MNT_NOWAIT)
         defer { free(list) }
-        let isPath = id.hasPrefix("/") && !id.hasPrefix("//")
         var sameName: [MountedVolume] = []
         let same = UnsafeBufferPointer(start: list, count: Int(max(0, count))).compactMap { volume -> MountedVolume? in
             let url = URL(fileURLWithPath: volume.mountPath, isDirectory: true)
@@ -282,7 +281,7 @@ struct WorkFolders {
                 return nil
             }
             let uuid = (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString
-            return uuid == id || uuid == nil && isPath ? MountedVolume(url: url, localID: volume.f_fsid) : nil
+            return uuid == id || uuid == nil ? MountedVolume(url: url, localID: volume.f_fsid) : nil
         }
         return same + sameName
     }
