@@ -8,7 +8,12 @@ enum UnreadableSound {
                        isCancelled: () -> Bool = { false }) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
         defer { try? handle.close() }
-        let programs = (try? streamPrograms(in: handle) ?? [movieTracks(in: handle, besides: tracks, isCancelled: isCancelled)]) ?? []
+        return exists(in: handle, besides: tracks, isCancelled: isCancelled)
+    }
+
+    static func exists(in file: some SeekableFile, besides tracks: Set<CMPersistentTrackID>,
+                       isCancelled: () -> Bool = { false }) -> Bool {
+        let programs = (try? streamPrograms(in: file) ?? [movieTracks(in: file, besides: tracks, isCancelled: isCancelled)]) ?? []
         // The system only lists the tracks of one program of a stream. Its track IDs are those in the file.
         return programs.contains { program in
             !tracks.isEmpty && tracks.isSubset(of: program.all) && !program.sound.isSubset(of: tracks)
@@ -23,13 +28,13 @@ enum UnreadableSound {
     // MARK: - Movies
 
     /// Only reads what is needed, as the tables of long videos are large.
-    private static func read(_ count: Int, at offset: UInt64, of file: FileHandle) throws -> [UInt8] {
+    private static func read(_ count: Int, at offset: UInt64, of file: some SeekableFile) throws -> [UInt8] {
         try file.seek(toOffset: offset)
         return [UInt8](try file.read(upToCount: count) ?? Data())
     }
 
     /// Of the sound that isn't among `tracks`, only that which has data.
-    private static func movieTracks(in file: FileHandle, besides tracks: Set<CMPersistentTrackID>,
+    private static func movieTracks(in file: some SeekableFile, besides tracks: Set<CMPersistentTrackID>,
                                     isCancelled: () -> Bool) throws -> Program {
         /// Up to the first box that is damaged, or for which `body` returns false.
         func forEachBox(in range: Range<UInt64>, _ body: (MovieBox) throws -> Bool) throws {
@@ -107,7 +112,7 @@ enum UnreadableSound {
     private static let lengthToRead = 8 << 20
 
     /// The programs of a transport stream, with the sound that is found at its start. Nil for other files.
-    private static func streamPrograms(in file: FileHandle) throws -> [Program]? {
+    private static func streamPrograms(in file: some SeekableFile) throws -> [Program]? {
         let beginning = try read(1024, at: 0, of: file)
         // Camcorders and Blu-ray discs put four more bytes before each packet.
         for length in [188, 192] {
