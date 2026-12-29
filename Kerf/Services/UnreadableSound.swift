@@ -8,7 +8,7 @@ enum UnreadableSound {
                        isCancelled: () -> Bool = { false }) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
         defer { try? handle.close() }
-        let programs = (try? streamPrograms(in: handle) ?? [movieTracks(in: handle, isCancelled: isCancelled)]) ?? []
+        let programs = (try? streamPrograms(in: handle) ?? [movieTracks(in: handle, besides: tracks, isCancelled: isCancelled)]) ?? []
         // The system only lists the tracks of one program of a stream. Its track IDs are those in the file.
         return programs.contains { program in
             !tracks.isEmpty && tracks.isSubset(of: program.all) && !program.sound.isSubset(of: tracks)
@@ -28,7 +28,9 @@ enum UnreadableSound {
         return [UInt8](try file.read(upToCount: count) ?? Data())
     }
 
-    private static func movieTracks(in file: FileHandle, isCancelled: () -> Bool) throws -> Program {
+    /// Of the sound that isn't among `tracks`, only that which has data.
+    private static func movieTracks(in file: FileHandle, besides tracks: Set<CMPersistentTrackID>,
+                                    isCancelled: () -> Bool) throws -> Program {
         /// Up to the first box that is damaged, or for which `body` returns false.
         func forEachBox(in range: Range<UInt64>, _ body: (MovieBox) throws -> Bool) throws {
             var offset = range.lowerBound
@@ -52,7 +54,8 @@ enum UnreadableSound {
             return range
         }
         var program = Program()
-        guard let movie = try content("moov", in: 0..<file.seekToEnd()) else { return program }
+        let whole = try 0..<file.seekToEnd()
+        guard let movie = try content("moov", in: whole) else { return program }
         var parts: [MovieBox] = []
         try forEachBox(in: movie) { box in
             parts.append(box)
@@ -68,13 +71,35 @@ enum UnreadableSound {
             let id = CMPersistentTrackID(truncatingIfNeeded: MovieBox.number(start[0] == 1 ? start[20..<24] : start[12..<16]))
             program.all.insert(id)
             guard try read(12, at: handler.lowerBound, of: file).suffix(4) == Array("soun".utf8)[...] else { continue }
-            // Nothing is lost with an empty track. Those of fragmented files are described elsewhere.
+            // Nothing is lost with an empty track. In fragmented files, the fragments tell.
             if !isFragmented, let sizes = try content("mdia", "minf", "stbl", "stsz", in: track.content),
                try MovieBox.number(read(12, at: sizes.lowerBound, of: file).suffix(4)) == 0 { continue }
             program.sound.insert(id)
         }
+        let unlisted = program.sound.subtracting(tracks)
+        guard isFragmented, !unlisted.isEmpty else { return program }
+
+        var found: Set<CMPersistentTrackID> = []
+        var fragments = 0
+        try forEachBox(in: whole) { fragment in
+            guard fragment.type == "moof" else { return true }
+            try forEachBox(in: fragment.content) { part in
+                if part.type == "traf", let header = try content("tfhd", in: part.content) {
+                    // After the version and flags.
+                    let id = try MovieBox.number(read(8, at: header.lowerBound, of: file).suffix(4))
+                    found.insert(CMPersistentTrackID(truncatingIfNeeded: id))
+                }
+                return true
+            }
+            fragments += 1
+            return fragments < fragmentsToRead && !unlisted.isSubset(of: found)
+        }
+        program.sound.subtract(unlisted.subtracting(found))
         return program
     }
+
+    /// Sound usually has data in each. Long files have thousands.
+    private static let fragmentsToRead = 100
 
     // MARK: - Transport streams
 

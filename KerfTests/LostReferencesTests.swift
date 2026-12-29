@@ -44,4 +44,24 @@ struct LostReferencesTests {
         try await Exporter.exportMerged(asset: asset, ranges: [range(0.5, 1), range(1.5, 2.5), range(3, 4)],
                                         to: folder.appendingPathComponent("merged.mp4"), fileType: .mp4) { _ in }
     }
+
+    /// Its keyframes may be elsewhere than those of the video that is shown.
+    @Test(arguments: [false, true])
+    func onlyVideoThatIsShownIsChecked(isShown: Bool) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let video = try await TestVideo.make(seconds: 4)
+        defer { [folder, video].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let source = folder.appendingPathComponent("two.mov")
+        try await TestVideo.combine([(video, .video), (TestVideo.makeAV1(in: folder), .video)], to: source) { i, track in
+            track.isEnabled = i == 0 || isShown
+        }
+        let output = folder.appendingPathComponent("cut.mov")
+        do {
+            try await Exporter.export(asset: AVURLAsset(url: source), timeRange: range(1, 2), to: output,
+                                      fileType: .mov) { _ in }
+            #expect(!isShown)
+        } catch ExportError.startsBetweenKeyframes {
+            #expect(isShown)
+        }
+    }
 }

@@ -414,7 +414,10 @@ enum Exporter {
     /// Throws if an exported composition of `source` lacks frames that others need. Only AV1 videos are checked, as no
     /// others are known to be wrong about which frames are needed.
     static func checkForLostReferences(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
-        for track in try await videoTracks(of: output, composition: composition, source: source) {
+        let chapters = try await chapterTrackIDs(of: source)
+        // Nobody sees the others, and their keyframes may be elsewhere.
+        for track in try await videoTracks(of: output, composition: composition, source: source)
+        where track.composed.isEnabled && !chapters.contains(track.original.trackID) {
             let formats = try await track.original.load(.formatDescriptions)
             guard formats.contains(where: { $0.mediaSubType.rawValue == kCMVideoCodecType_AV1 }) else { continue }
             let exported = try await FrameStepper.Source(track.exported, duration: output.load(.duration))

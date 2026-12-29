@@ -51,4 +51,28 @@ struct UnreadableSoundTests {
             _ = UnreadableSound.exists(in: part, besides: [1])
         }
     }
+
+    /// Recorders may declare sound in fragmented files, but never write any.
+    @Test(arguments: [false, true])
+    func soundOfFragmentedFilesOnlyCountsIfThereIsAny(hasSound: Bool) throws {
+        func box(_ type: String, _ content: Data...) -> Data {
+            let content = Data(content.joined())
+            return Data([0, 0, UInt8((content.count + 8) >> 8), UInt8((content.count + 8) & 0xFF)]) + Data(type.utf8) + content
+        }
+        func track(_ id: UInt8, _ type: String) -> Data {
+            box("trak", box("tkhd", Data(count: 15) + [id] + Data(count: 68)),
+                box("mdia", box("hdlr", Data(count: 8) + Data(type.utf8) + Data(count: 13)),
+                    box("minf", box("stbl", box("stsz", Data(count: 12))))))
+        }
+        func fragment(_ ids: [UInt8]) -> Data {
+            box("moof", Data(ids.map { box("traf", box("tfhd", Data(count: 7) + [$0])) }.joined())) + box("mdat", Data(count: 9))
+        }
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("fragmented.mp4")
+        let header = box("ftyp", Data("isom".utf8)) + box("moov", track(1, "vide"), track(2, "soun"), box("mvex"))
+        try (header + fragment([1]) + fragment(hasSound ? [1, 2] : [1])).write(to: file)
+        #expect(UnreadableSound.exists(in: file, besides: [1]) == hasSound)
+        #expect(!UnreadableSound.exists(in: file, besides: [1, 2]))
+    }
 }
