@@ -1305,6 +1305,15 @@ extension URL {
     var shownPath: String { path(percentEncoded: false).replacingOccurrences(of: ":", with: "/") }
 }
 
+/// What is needed of a `FileHandle` to look something up in a file. Tests count what is read.
+protocol SeekableFile {
+    func seek(toOffset offset: UInt64) throws
+    func seekToEnd() throws -> UInt64
+    func read(upToCount count: Int) throws -> Data?
+}
+
+extension FileHandle: SeekableFile {}
+
 /// Where a part of a movie file is, and what it holds.
 struct MovieBox {
     let type: String
@@ -1312,7 +1321,7 @@ struct MovieBox {
     let content: Range<UInt64>
 
     /// Only reads its header. Nil if that is damaged, or if the box goes on after `end`.
-    init?(at offset: UInt64, before end: UInt64, of file: FileHandle) throws {
+    init?(at offset: UInt64, before end: UInt64, of file: some SeekableFile) throws {
         // A box starts with its size and type. Size 1 means a 64-bit size follows the type,
         // 0 that the box goes on to the end of the file.
         try file.seek(toOffset: offset)
