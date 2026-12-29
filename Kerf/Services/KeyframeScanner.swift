@@ -110,13 +110,34 @@ enum KeyframeScanner {
     /// What was found in the frames that are there, and the parts that need missing ones.
     private static func scan(asset: AVAsset, track: AVAssetTrack, edits: [CMTimeMapping], file: SourceFile)
         async throws -> (result: Result, missing: [CMTimeRange]) {
+        // At the first missing frame, the reader fails and drops all frames it has read ahead, so it must stop
+        // before that one. Usually, the last frame is missing, too. If not, only the reader finds out.
+        var end = try await BlockingIO.run { isCancelled in
+            let (_, missing, _) = try missingFrames(of: track, after: .positiveInfinity, file: file,
+                                                    isCancelled: isCancelled)
+            return start(of: shown(missing, across: reorderingGap, edits: edits))
+        }
+        while true {
+            let found = try await scan(asset: asset, track: track, edits: edits, file: file, upTo: end)
+            guard let start = start(of: found.missing), end.map({ start < $0 }) ?? true else { return found }
+            end = start
+        }
+    }
+
+    private static func start(of ranges: [CMTimeRange]) -> CMTime? { ranges.map(\.start).min() }
+
+    private static func scan(asset: AVAsset, track: AVAssetTrack, edits: [CMTimeMapping], file: SourceFile,
+                             upTo limit: CMTime?) async throws -> (result: Result, missing: [CMTimeRange]) {
         try await BlockingIO.run { isCancelled in
             let reader = try AVAssetReader(asset: asset)
+            if let limit { reader.timeRange = CMTimeRange(start: .zero, end: limit) }
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
             guard reader.canAdd(output) else { throw CocoaError(.fileReadUnknown) }
             reader.add(output)
-            guard reader.startReading() else {
+            // An empty range can't be read.
+            let isEmpty = limit.map { $0 <= .zero } ?? false
+            guard isEmpty || reader.startReading() else {
                 throw reader.error ?? CocoaError(.fileReadUnknown)
             }
 
@@ -135,7 +156,7 @@ enum KeyframeScanner {
             var isComplete = false
             var lastRead = CMTime.negativeInfinity
             var end = CMTime.negativeInfinity
-            while let sample = output.copyNextSampleBuffer() {
+            while !isEmpty, let sample = output.copyNextSampleBuffer() {
                 if isCancelled() {
                     // Not from another thread: that isn't allowed during `copyNextSampleBuffer`.
                     reader.cancelReading()
@@ -170,14 +191,16 @@ enum KeyframeScanner {
                 + shown(stream?.lostParts() ?? [], edits: edits))
             // The reader may leave out what these show, or everything if there are no others.
             let stills = edits.filter { $0.source.duration == .zero }
-            if reader.status == .failed || !isComplete || !stills.isEmpty {
+            if reader.status == .failed || !isComplete || limit != nil || !stills.isEmpty {
                 let (isAtEnd, missing, keyframes) = try missingFrames(
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, file: file,
                     isCancelled: isCancelled)
                 // The kind of those after the last frame read isn't known. They're most likely like the others.
-                if !openKeyframes.isEmpty {
+                let unread = keyframes.filter { $0.start >= end }
+                if !openKeyframes.isEmpty
+                    || unread.contains(where: { isOpenKeyframe(at: $0.start, of: track, asset: asset) }) {
                     let others = edits.filter { $0.source.duration != .zero }
-                    openKeyframes += keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: others) }
+                    openKeyframes += unread.flatMap { shown($0, edits: others) }
                 }
                 openKeyframes += stills.filter { isOpenKeyframe(at: $0.source.start, of: track, asset: asset) }
                     .map(\.target.start)
@@ -187,6 +210,8 @@ enum KeyframeScanner {
                                    damaged: damaged, openKeyframes: openKeyframes),
                             shown(missing, across: reorderingGap, edits: edits))
                 }
+                // The file has changed since the limit was found. The rest wasn't read.
+                guard limit == nil else { throw CocoaError(.fileReadUnknown) }
                 // After damage in a transport stream, the reader can stop early even though the file is there.
                 // It does so at the same frame each time, unlike when the file can't be read for a moment.
                 if reader.status == .completed, !isAtEnd, hasKeyframes, edits.count == 1, end.isNumeric,

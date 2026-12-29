@@ -428,12 +428,21 @@ final class KeyframeScannerTests {
                                   groupDuration: CMTime(value: 1, timescale: 10))
         let all = try await result(video)
         try #require(all.keyframes.count == 3 && all.openKeyframes.count == 2)
-        // After the second keyframe.
+        let complete = try Data(contentsOf: video)
+        // After the second keyframe. A reader that gets to missing frames drops some of those before them, but not
+        // each time.
         try TestVideo.moveFramesPastTheEnd(of: video) { $0 / 2 }
+        for _ in 0..<500 {
+            let found = try await incompleteVideo(video).found
+            expect(found.keyframes.map(\.seconds), toMatch: all.keyframes.map(\.seconds))
+            expect(found.openKeyframes.map(\.seconds).sorted(), toMatch: all.openKeyframes.map(\.seconds))
+        }
+        // Nothing can be read before the first frames.
+        try complete.write(to: video)
+        try TestVideo.moveFramesPastTheEnd(of: video) { _ in 0 }
         let found = try await incompleteVideo(video).found
-        let last = try #require(all.keyframes.last).seconds
-        #expect(isApproximately(try #require(found.keyframes.last).seconds, last))
-        #expect(isApproximately(try #require(found.openKeyframes.last).seconds, last))
+        expect(found.keyframes.map(\.seconds), toMatch: all.openKeyframes.map(\.seconds))
+        expect(found.openKeyframes.map(\.seconds).sorted(), toMatch: all.openKeyframes.map(\.seconds))
     }
 
     @Test func lostPicturesOfADamagedTransportStreamAreNoticed() async throws {
