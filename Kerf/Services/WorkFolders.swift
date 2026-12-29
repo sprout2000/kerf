@@ -9,6 +9,7 @@ struct WorkFolders {
     /// Tells the folders of this launch from those of earlier ones. The process ID doesn't: it can be
     /// the same again.
     var launch = currentLaunch
+    var now = { Date() }
 
     private static let currentLaunch = UUID().uuidString
 
@@ -19,10 +20,18 @@ struct WorkFolders {
     /// So that an entry isn't replaced between checking and changing it.
     private static let lock = OSAllocatedUnfairLock()
 
+    /// The paths of the leftovers being removed, and whether to try again after that. If their volume doesn't
+    /// respond, that doesn't end.
+    private static let beingRemoved = OSAllocatedUnfairLock(initialState: [String: Bool]())
+
+    /// How long folders are remembered that aren't found on their disk: it can be a copy with the same ID.
+    private static let longestMissing: TimeInterval = 30 * 24 * 60 * 60
+
     /// Creates a temporary folder on the volume `url` is on. The system doesn't follow a
     /// symbolic link to another volume by itself.
     func make(for url: URL) throws -> URL {
         let target = url.deletingLastPathComponent().resolvingSymlinksInPath()
+        if let folder = reusableFolder(in: target) { return folder }
         var folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                  appropriateFor: target.appendingPathComponent(url.lastPathComponent),
                                                  create: true)
@@ -33,16 +42,37 @@ struct WorkFolders {
             folder = target.appendingPathComponent(".kerf-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         }
-        let id = UUID().uuidString
         do {
-            try Data(id.utf8).write(to: Self.marker(in: folder))
+            try use(folder)
         } catch {
             // It couldn't be recognized after a crash.
             try? FileManager.default.removeItem(at: folder)
             throw error
         }
-        remember(folder, volume: Self.volume(of: folder), id: id)
         return folder
+    }
+
+    private func use(_ folder: URL) throws {
+        let id = UUID().uuidString
+        try Data(id.utf8).write(to: Self.marker(in: folder))
+        remember(folder, volume: Self.volume(of: folder), id: id)
+    }
+
+    /// An empty folder of an earlier export that couldn't be removed from `target`. Otherwise there would be one
+    /// more with each export.
+    private func reusableFolder(in target: URL) -> URL? {
+        leftovers().first { folder in
+            // Without resolving links: other folders can be on volumes that don't respond.
+            guard folder.deletingLastPathComponent().path == target.path, let entry = entry(for: folder), entry["isFinished"] as? Bool == true,
+                  Self.isVolume(entry["volume"] as? String, at: folder), Self.startRemoving(folder) else { return false }
+            defer { Self.beingRemoved.withLock { $0[folder.path] = nil } }
+            let marker = Self.marker(in: folder)
+            guard Self.isMarker(marker, of: entry),
+                  (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) == [marker.lastPathComponent],
+                  // Only one copy of the app can do this.
+                  unlink(marker.path) == 0 else { return false }
+            return (try? use(folder)) != nil
+        }
     }
 
     /// Remembers that this process uses the folder. Its marker has the `id`: the system may give a new folder
@@ -51,6 +81,7 @@ struct WorkFolders {
         var entry: [String: Any] = ["process": Int(getpid()), "launch": launch, "id": id]
         entry["volume"] = volume
         entry["pathOnVolume"] = folder.pathOnVolume
+        entry["fileNumber"] = try? FileManager.default.attributesOfItem(atPath: folder.path)[.systemFileNumber]
         Self.lock.withLockUnchecked { defaults.set(entry, forKey: Self.keyPrefix + folder.path) }
     }
 
@@ -92,7 +123,7 @@ struct WorkFolders {
         if isEmpty { try? FileManager.default.removeItem(at: location) }
         guard var entry else { return }
         if Self.isMissing(location), Self.isVolume(volume, at: location) {
-            replace(entry, of: folder, with: nil)
+            if isEmpty { replace(entry, of: folder, with: nil) } else { forgetLater(folder, entry: entry) }
             return
         }
         if isEmpty, Self.isMissing(marker), let id = Self.id(of: entry) {
@@ -100,6 +131,7 @@ struct WorkFolders {
             try? Data(id.utf8).write(to: marker)
         }
         entry["isFinished"] = true
+        entry["missingSince"] = nil
         replace(entry, of: folder, with: entry)
     }
 
@@ -115,8 +147,21 @@ struct WorkFolders {
             remove(folder, at: location, entry: entry)
         } else if Self.isMissing(marker) || (try? Data(contentsOf: marker)) != nil {
             // Gone, or of another export, such as one from another Mac to a shared disk.
-            if Self.isVolume(entry["volume"] as? String, at: location) { replace(entry, of: folder, with: nil) }
+            if Self.isVolume(entry["volume"] as? String, at: location) { forgetLater(folder, entry: entry) }
         }
+    }
+
+    /// Forgets a folder that isn't found. Not right away if it was on another disk than the startup disk: the one
+    /// in its place can be a copy, or just have the same name if it has no ID.
+    private func forgetLater(_ folder: URL, entry: [String: Any]) {
+        let volume = entry["volume"] as? String
+        let missingSince = entry["missingSince"] as? Date ?? now()
+        let isOnStartupDisk = volume == nil || volume == Self.volume(of: FileManager.default.temporaryDirectory)
+        var new = entry
+        new["missingSince"] = missingSince
+        new["isFinished"] = true
+        let isForgotten = isOnStartupDisk || now().timeIntervalSince(missingSince) > Self.longestMissing
+        replace(entry, of: folder, with: isForgotten ? nil : new)
     }
 
     /// Earlier versions used the launch.
@@ -135,11 +180,19 @@ struct WorkFolders {
         let hasMarker = isMarker(marker(in: folder), of: entry)
         if isInPlace, hasMarker { return folder }
         // Even if a volume with the same UUID is in place, that can be a copy.
-        if let volume, let path = entry["pathOnVolume"] as? String,
-           let found = mountedVolumes(identifiedBy: volume).lazy
-            .map({ $0.appendingPathComponent(path, isDirectory: true) })
+        if let volume {
+            let volumes = mountedVolumes(identifiedBy: volume)
+            let path = entry["pathOnVolume"] as? String
+            let places = volumes.lazy.compactMap { volume in
+                path.map { volume.appendingPathComponent($0, isDirectory: true) }
+            }
             // A newer export may be using the same path there.
-            .first(where: { isMarker(marker(in: $0), of: entry) }) { return found }
+            if let found = places.first(where: { isMarker(marker(in: $0), of: entry) }) { return found }
+            // It may have been moved, or a folder that it's in.
+            if let number = (entry["fileNumber"] as? NSNumber)?.uint64Value,
+               let found = volumes.lazy.compactMap({ item(number, on: $0) })
+                .first(where: { isMarker(marker(in: $0), of: entry) }) { return found }
+        }
         if isInPlace { return folder }
         // A network drive's address can change, and earlier versions stored other IDs for them. But a local
         // volume with another UUID is a copy.
@@ -147,11 +200,27 @@ struct WorkFolders {
         return hasMarker && canHaveOtherID ? folder : nil
     }
 
+    /// Where the item with this number is now. Nil if it's gone, or if the volume can't tell, as with exFAT.
+    private static func item(_ number: UInt64, on volume: URL) -> URL? {
+        var disk = statfs()
+        var path = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard statfs(volume.path, &disk) == 0, disk.networkAddress == nil,
+              fsgetpath(&path, path.count, &disk.f_fsid, number) > 0 else { return nil }
+        return URL(fileURLWithPath: String(cString: path), isDirectory: true)
+    }
+
     private static func isOnNetwork(_ folder: URL) -> Bool {
         var volume = statfs()
         return statfs(folder.path, &volume) == 0 && volume.networkAddress != nil
     }
 
+    /// Whether these can be addresses of the same shared folder: that of its server can change.
+    static func isSameShare(_ address: String, _ other: String) -> Bool {
+        func name(_ address: String) -> Substring? { address.contains("/") ? address.split(separator: "/").last : nil }
+        return address == other || name(address) != nil && name(address) == name(other)
+    }
+
+    /// Those on the network may only have the same name.
     /// Unlike `FileManager`, this asks no volume on the network for its properties: it may not respond.
     private static func mountedVolumes(identifiedBy id: String) -> [URL] {
         var list: UnsafeMutablePointer<statfs>?
@@ -159,7 +228,7 @@ struct WorkFolders {
         defer { free(list) }
         return UnsafeBufferPointer(start: list, count: Int(max(0, count))).compactMap { volume in
             let url = URL(fileURLWithPath: volume.mountPath, isDirectory: true)
-            if let address = volume.networkAddress { return address == id ? url : nil }
+            if let address = volume.networkAddress { return isSameShare(address, id) ? url : nil }
             let uuid = (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString
             return uuid == id ? url : nil
         }
@@ -202,7 +271,27 @@ struct WorkFolders {
     /// Removes the folders that are no longer in use, each on its own queue: its volume may not respond.
     func removeLeftovers() {
         for folder in leftovers() {
-            DispatchQueue(label: "WorkFolders", qos: .utility).async { removeLeftover(folder) }
+            guard Self.startRemoving(folder) else { continue }
+            DispatchQueue(label: "WorkFolders", qos: .utility).async {
+                repeat { removeLeftover(folder) } while Self.endRemoving(folder)
+            }
+        }
+    }
+
+    /// False if the folder is already being removed. Then that is tried again afterwards.
+    private static func startRemoving(_ folder: URL) -> Bool {
+        beingRemoved.withLock { $0.updateValue($0[folder.path] != nil, forKey: folder.path) == nil }
+    }
+
+    /// Whether to try again. Otherwise the folder no longer counts as being removed.
+    private static func endRemoving(_ folder: URL) -> Bool {
+        beingRemoved.withLock { folders in
+            guard folders[folder.path] == true else {
+                folders[folder.path] = nil
+                return false
+            }
+            folders[folder.path] = false
+            return true
         }
     }
 
