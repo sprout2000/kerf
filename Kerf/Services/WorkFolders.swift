@@ -58,11 +58,18 @@ struct WorkFolders {
     /// even in this launch. `location` is where the folder is now, as far as that's known.
     ///
     /// The contents are kept if the marker is of another export, as on another disk in the same place.
-    func remove(_ folder: URL, at location: URL) {
-        remove(folder, at: location, entry: entry(for: folder))
+    /// `id` is what `id(of:)` returned when the folder was made: a newer export may use the same path by now.
+    func remove(_ folder: URL, at location: URL, id: String?) {
+        var entry = entry(for: folder)
+        // Only the marker can tell then.
+        if let id, entry.flatMap(Self.id) != id { entry = ["id": id] }
+        remove(folder, at: location, entry: entry)
     }
 
-    /// `entry` is the one that the folder was found with: a newer export may use the same path by now.
+    /// Tells the folder from others that are made in the same place. Nil if it isn't remembered.
+    func id(of folder: URL) -> String? { entry(for: folder).flatMap(Self.id) }
+
+    /// `entry` is the one that the folder was found with.
     private func remove(_ folder: URL, at location: URL, entry: [String: Any]?) {
         var location = location
         if Self.isMissing(location), let entry {
@@ -74,11 +81,11 @@ struct WorkFolders {
         let currentVolume = Self.volume(of: location)
         let isRecognized = entry.map { Self.isMarker(marker, of: $0) } ?? false
         let volume = isRecognized ? currentVolume : entry?["volume"] as? String
-        // The marker goes last: without it, the next launch wouldn't remove what is left.
         let isOwn = isRecognized || Self.isMissing(marker)
         let items = isOwn ? try? FileManager.default.contentsOfDirectory(at: location, includingPropertiesForKeys: nil)
             : nil
         var isEmpty = items != nil
+        // The marker goes last: without it, the next launch wouldn't remove what is left.
         for item in items ?? [] where item.lastPathComponent != marker.lastPathComponent {
             do { try FileManager.default.removeItem(at: item) } catch { isEmpty = false }
         }

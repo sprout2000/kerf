@@ -38,14 +38,14 @@ final class WorkFoldersTests {
 
     @Test func aFinishedExportLeavesNothingToRemove() throws {
         let used = try folders.make(for: folder.appendingPathComponent("a.mov"))
-        folders.remove(used, at: used)
+        folders.remove(used, at: used, id: nil)
         #expect(!exists(used))
         #expect(next.leftovers().isEmpty)
     }
 
     @Test func foldersInUseByAnotherCopyAreKept() throws {
         let used = try folders.make(for: folder.appendingPathComponent("a.mov"))
-        defer { folders.remove(used, at: used) }
+        defer { folders.remove(used, at: used, id: nil) }
         var asked: [pid_t] = []
         #expect(next.leftovers { asked.append($0); return true }.isEmpty)
         #expect(asked == [getpid()])
@@ -55,7 +55,7 @@ final class WorkFoldersTests {
     /// They are looked for again whenever a disk is connected.
     @Test func foldersOfThisLaunchAreKept() throws {
         let used = try folders.make(for: folder.appendingPathComponent("a.mov"))
-        defer { folders.remove(used, at: used) }
+        defer { folders.remove(used, at: used, id: nil) }
         #expect(folders.leftovers { _ in false }.isEmpty)
         folders.removeLeftover(used)
         #expect(exists(used))
@@ -85,7 +85,7 @@ final class WorkFoldersTests {
         let video = left.appendingPathComponent("a.mov")
         try Data([1]).write(to: video)
         try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: video.path)
-        folders.remove(left, at: left)
+        folders.remove(left, at: left, id: nil)
         #expect(exists(video))
         removeLeftovers()
         #expect(next.leftovers().map(\.path) == [left.path])
@@ -104,7 +104,7 @@ final class WorkFoldersTests {
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: parent.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path) }
         removeLeftovers()
-        folders.remove(left, at: left)
+        folders.remove(left, at: left, id: nil)
         #expect(next.leftovers().map(\.path) == [left.path])
     }
 
@@ -148,7 +148,7 @@ final class WorkFoldersTests {
             try FileManager.default.attributesOfItem(atPath: url.path)[.systemNumber] as? Int
         }
         let made = try folders.make(for: link.appendingPathComponent("a.mov"))
-        defer { folders.remove(made, at: made) }
+        defer { folders.remove(made, at: made, id: nil) }
         #expect(try device(made) == device(volume))
         #expect(try device(made) != device(folder))
     }
@@ -281,7 +281,7 @@ final class WorkFoldersTests {
         try Data([1]).write(to: video)
         try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: video.path)
         #expect(folders.leftovers().isEmpty)
-        folders.remove(left, at: left)
+        folders.remove(left, at: left, id: nil)
         #expect(folders.leftovers().map(\.path) == [left.path])
 
         try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: video.path)
@@ -299,7 +299,7 @@ final class WorkFoldersTests {
             try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: files[3].path)
             try? FileManager.default.removeItem(at: left)
         }
-        folders.remove(left, at: left)
+        folders.remove(left, at: left, id: nil)
         #expect(files.filter(exists) == [files[3]])
         #expect(exists(left.appendingPathComponent(".kerf-export")))
     }
@@ -377,7 +377,7 @@ final class WorkFoldersTests {
         let own = try Data(contentsOf: marker)
         try Data("another".utf8).write(to: marker)
         try Data([1]).write(to: video)
-        folders.remove(used, at: used)
+        folders.remove(used, at: used, id: nil)
         #expect(exists(video))
         // Its own may still be on the other disk.
         #expect(next.leftovers().map(\.path) == [used.path])
@@ -386,6 +386,25 @@ final class WorkFoldersTests {
         removeLeftovers()
         #expect(!exists(used))
         #expect(next.leftovers().isEmpty)
+    }
+
+    /// Also if the newer one has replaced what is remembered.
+    @Test func finishingAnExportKeepsANewerOneInTheSamePlace() throws {
+        let used = try folders.make(for: folder.appendingPathComponent("a.mov"))
+        defer { try? FileManager.default.removeItem(at: used) }
+        let id = try #require(folders.id(of: used))
+        let video = used.appendingPathComponent("a.mov")
+        try Data([1]).write(to: video)
+        folders.remember(used, volume: WorkFolders.volume(of: used), id: "newer")
+        try Data("newer".utf8).write(to: used.appendingPathComponent(".kerf-export"))
+        folders.remove(used, at: used, id: id)
+        #expect(exists(video))
+        #expect(folders.id(of: used) == "newer")
+        #expect(folders.leftovers().isEmpty)
+
+        folders.remove(used, at: used, id: "newer")
+        #expect(!exists(used))
+        #expect(folders.id(of: used) == nil)
     }
 
     /// The system may give a new folder the same name as an earlier one.

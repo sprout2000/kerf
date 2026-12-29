@@ -8,9 +8,8 @@ enum FrameChecker {
         guard let format = frame.formatDescription, let data = frame.dataBuffer else { return false }
         var lengthSize: Int32 = 0
         let isHEVC: Bool
-        if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-            format, parameterSetIndex: 0, parameterSetPointerOut: nil, parameterSetSizeOut: nil,
-            parameterSetCountOut: nil, nalUnitHeaderLengthOut: &lengthSize) == noErr {
+        if let size = h264LengthSize(of: format) {
+            lengthSize = size
             isHEVC = false
         } else if CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
             format, parameterSetIndex: 0, parameterSetPointerOut: nil, parameterSetSizeOut: nil,
@@ -25,20 +24,26 @@ enum FrameChecker {
         }) ?? false
     }
 
-    /// Whether this is an H.264 frame that decoding can't surely start at, although it may be marked as a keyframe:
-    /// frames stored after it may build on those before it.
-    static func isOpenKeyframe(_ frame: CMSampleBuffer) -> Bool {
-        guard let format = frame.formatDescription, let data = frame.dataBuffer else { return false }
-        var lengthSize: Int32 = 0
-        guard CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+    /// How many bytes the length of each unit takes. Nil if it isn't H.264.
+    private static func h264LengthSize(of format: CMFormatDescription) -> Int32? {
+        var size: Int32 = 0
+        let status = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
             format, parameterSetIndex: 0, parameterSetPointerOut: nil, parameterSetSizeOut: nil,
-            parameterSetCountOut: nil, nalUnitHeaderLengthOut: &lengthSize) == noErr, lengthSize > 0 else { return false }
+            parameterSetCountOut: nil, nalUnitHeaderLengthOut: &size)
+        return status == noErr ? size : nil
+    }
+
+    /// Whether this is an H.264 frame other than an IDR frame. Even if it's marked as a keyframe, frames stored
+    /// after it may then build on those before it.
+    static func isH264WithoutIDR(_ frame: CMSampleBuffer) -> Bool {
+        guard let format = frame.formatDescription, let data = frame.dataBuffer,
+              let lengthSize = h264LengthSize(of: format), lengthSize > 0 else { return false }
         return (try? data.withContiguousStorage { frame in
             var rest = frame[...]
             while rest.count > Int(lengthSize) {
                 let length = rest.prefix(Int(lengthSize)).reduce(0) { $0 << 8 | Int($1) }
                 rest = rest.dropFirst(Int(lengthSize))
-                // The type of its first picture unit: 5 is one that nothing after it looks back beyond.
+                // The type of its first unit with a picture. That of IDR frames is 5.
                 if length > 0, let type = rest.first.map({ $0 & 0x1F }), (1...5).contains(type) { return type != 5 }
                 rest = rest.dropFirst(length)
             }

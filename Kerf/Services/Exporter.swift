@@ -957,7 +957,7 @@ enum Exporter {
                 assetToRead = try await TransportStream.ownAsset(for: asset, reading: [timeRange],
                                                                  at: source?.currentURL) ?? asset
             }
-            let (session, workFolder, work) = try await BlockingIO.runToEnd { [assetToRead] in
+            let (session, workFolder, workFolderID, work) = try await BlockingIO.runToEnd { [assetToRead] in
                 guard let session = AVAssetExportSession(asset: assetToRead, presetName: AVAssetExportPresetPassthrough)
                 else { throw ExportError.sessionUnavailable }
                 guard session.supportedFileTypes.contains(fileType) else {
@@ -971,12 +971,14 @@ enum Exporter {
                 // A cancelled session can still create its file late, and `url` may have been taken by
                 // another app in the meantime; neither may leave or delete anything at `url`.
                 let workFolder = try makeWorkFolder(url)
-                return (session, workFolder, FollowedItem(workFolder))
+                return (session, workFolder, WorkFolders().id(of: workFolder), FollowedItem(workFolder))
             }
             // Leaves room for another attempt, so that the progress never goes back.
             let mayTryAgain = timeRange == nil ? false : await hasChangedSpeed(asset)
             // It can be in the export folder, which may have been moved.
-            @Sendable func removeWorkFolder() { WorkFolders().remove(workFolder, at: work.movedURL) }
+            @Sendable func removeWorkFolder() {
+                WorkFolders().remove(workFolder, at: work.movedURL, id: workFolderID)
+            }
             do {
                 session.outputURL = try await work.currentURL.appendingPathComponent(name)
                 session.outputFileType = fileType

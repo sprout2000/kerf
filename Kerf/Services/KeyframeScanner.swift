@@ -153,7 +153,7 @@ enum KeyframeScanner {
                 // Only decoded to reach later frames; an edit list hides it.
                 let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
                 if isSync {
-                    candidate = FrameChecker.isOpenKeyframe(sample)
+                    candidate = FrameChecker.isH264WithoutIDR(sample)
                         ? (sample.presentationTimeStamp, sample.outputPresentationTimeStamp) : nil
                 } else if let open = candidate, sample.presentationTimeStamp < open.shown {
                     if open.output.isNumeric { openKeyframes.append(open.output) }
@@ -259,7 +259,6 @@ enum KeyframeScanner {
     struct StreamFrames {
         /// In seconds, to keep them small: there can be millions.
         private var frames: [(decoded: Double, shown: Double, isSync: Bool)] = []
-        private var end = 0.0
 
         mutating func add(_ sample: CMSampleBuffer, decodeTime: CMTime, isSync: Bool) {
             let shown = sample.presentationTimeStamp
@@ -269,7 +268,6 @@ enum KeyframeScanner {
 
         mutating func add(decoded: Double, shown: Double, isSync: Bool) {
             frames.append((decoded, shown, isSync))
-            end = max(end, shown)
         }
 
         /// From each gap to the next keyframe, as the frames up to it build on the lost ones. None if the frame
@@ -287,7 +285,7 @@ enum KeyframeScanner {
             let delay = frames.map { $0.shown - $0.decoded }.min() ?? 0
             var parts: [CMTimeRange] = []
             var next = frames.endIndex
-            var nextKeyframe = end + typical
+            var nextKeyframe = (frames.map(\.shown).max() ?? 0) + typical
             for gap in gaps.reversed() {
                 if let keyframe = frames[(gap + 1)..<next].first(where: \.isSync) { nextKeyframe = keyframe.shown }
                 next = gap + 1
