@@ -3725,6 +3725,20 @@ final class EditorModelTests {
         }
     }
 
+    /// Some keys for brackets are others than in the US layout, but the brackets aren't the other way round.
+    @Test(arguments: [("InuttitutNunavik", 40), ("InuttitutNunavik", 41), ("Greek", 42), ("Hebrew", 42)] as [(String, UInt32)])
+    func bracketsOfOtherLayoutsStayWhatTheyAre(name: String, keyboard: UInt32) throws {
+        let layout = try #require(KeyboardLayout.layout(named: name))
+        let us = try #require(KeyboardLayout.us)
+        let events = (UInt16(0)..<128).compactMap { keyEvent(in: layout, keyCode: $0, keyboard: keyboard) }
+            .filter { ["[", "]"].contains($0.charactersIgnoringModifiers) }
+        try #require(!events.isEmpty)
+        for event in events {
+            #expect(KeyboardLayout.shortcutCharacters(for: event, latin: us, selected: layout, keyboard: keyboard)
+                    == event.charactersIgnoringModifiers, "\(event.keyCode)")
+        }
+    }
+
     /// It's a shortcut itself. In these Latin layouts, its key may type a bracket or a letter.
     @Test(arguments: [("Russian", "Polish"), ("Serbian", "Dvorak"), ("2SetHangul", "Dvorak"), ("Russian", "US")])
     func aPlusSignIsNotLookedUpInTheLatinLayout(selected: String, latin: String) throws {

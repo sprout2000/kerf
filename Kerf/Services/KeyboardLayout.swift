@@ -40,10 +40,16 @@ enum KeyboardLayout {
             return small
         }
         if let small = smallTurkishI(for: typed) { return small }
-        // Layouts for scripts written from right to left have them the other way round. Like the system's shortcuts,
-        // these go by the Latin layout.
-        if ["[", "]"].contains(typed) {
-            return bracket(in: latin) ?? bracket(in: us) ?? typed
+        // Many layouts for scripts written from right to left have both the other way round. Like the system's
+        // shortcuts, they go by the Latin layout.
+        if ["[", "]"].contains(typed), let reference = [latin, us].first(where: { bracket(in: $0) != nil }),
+           let latinBracket = bracket(in: reference), latinBracket != typed {
+            func types(_ character: String, _ layout: TISInputSource?, _ key: UInt16) -> Bool {
+                self.characters(in: layout, keyCode: key, modifiers: shift, keyboard: keyboard) == character
+            }
+            let selected = selected()
+            let isMirrored = (0..<128).contains { types(typed, reference, $0) && types(latinBracket, selected, $0) }
+            return isMirrored ? latinBracket : typed
         }
         // What is a shortcut already stays one.
         if isLetterOrBracket(typed) { return typed }
