@@ -2,8 +2,10 @@ import Testing
 @testable import Kerf
 
 struct FrameCheckerTests {
-    private func isDamaged(_ frame: [UInt8], lengthSize: Int = 4, isHEVC: Bool = false) -> Bool {
-        frame.withUnsafeBytes { FrameChecker.isDamaged($0, lengthSize: lengthSize, isHEVC: isHEVC) }
+    private func isDamaged(_ frame: [UInt8], lengthSize: Int = 4, isHEVC: Bool = false, isStream: Bool = false) -> Bool {
+        frame.withUnsafeBytes {
+            FrameChecker.isDamaged($0, lengthSize: lengthSize, isHEVC: isHEVC, isStream: isStream)
+        }
     }
 
     /// A unit after its length. Type 1 is a picture in both formats.
@@ -58,6 +60,17 @@ struct FrameCheckerTests {
     @Test func aFewZerosAtTheEndAreNotDamage() {
         #expect(!isDamaged(unit(picture) + zeros))
         #expect(!isDamaged(unit(picture + zeros)))
+    }
+
+    /// The reader leaves out packets with only zeros, so what a gap leaves is shorter than a packet.
+    @Test func onlyLongPaddingInStreamsIsNotDamage() {
+        func zeros(_ count: Int) -> [UInt8] { [UInt8](repeating: 0, count: count) }
+        #expect(!isDamaged(unit(picture + zeros(200)), isStream: true))
+        #expect(isDamaged(unit(picture + zeros(200))))
+        #expect(isDamaged(unit(picture + zeros(100)), isStream: true))
+        #expect(isDamaged(unit(picture + zeros(184)), isStream: true))
+        #expect(isDamaged(unit(zeros(200), header: 0), isStream: true), "No picture")
+        #expect(isDamaged(unit(picture + zeros(100) + picture), isStream: true))
     }
 
     /// Each of them can have a few zeros after it.

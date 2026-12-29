@@ -4,8 +4,8 @@ import CoreMedia
 /// with gaps. Only finds what no intact frame can have, so not small damage, such as a few changed bytes.
 enum FrameChecker {
     /// Whether the data of a compressed frame is damaged. Frames in other formats never seem to be.
-    /// In a transport stream, any number of zeros can follow a unit, to keep the data rate. Exports keep them, but in
-    /// other files, they can't be told from a gap.
+    /// In a transport stream, many zeros can follow a unit, to keep the data rate. Exports keep them, but in other
+    /// files, they can't be told from a gap.
     static func isDamaged(_ frame: CMSampleBuffer, inStream isStream: Bool) -> Bool {
         guard let format = frame.formatDescription, let data = frame.dataBuffer else { return false }
         let hevcSize = hevcLengthSize(of: format)
@@ -77,7 +77,6 @@ enum FrameChecker {
     static func isDamaged(_ frame: UnsafeRawBufferPointer, lengthSize: Int, isHEVC: Bool,
                           isStream: Bool = false) -> Bool {
         guard lengthSize > 0, !frame.isEmpty else { return false }
-        let maximumPadding = isStream ? Int.max : maximumPadding
         var rest = frame[...]
         var hasPicture = false, hasPadding = false
         /// Since the last unit.
@@ -97,7 +96,8 @@ enum FrameChecker {
             if isPicture { hasPicture = true }
             // A gap may have begun before the header: H.264 has no units of type 0.
             if isPicture || header == 0,
-               hasGap(UnsafeRawBufferPointer(rebasing: rest.prefix(length)), maximumPadding: maximumPadding) { return true }
+               hasGap(UnsafeRawBufferPointer(rebasing: rest.prefix(length)),
+                      allowsLongPadding: isStream && isPicture) { return true }
             rest = rest.dropFirst(length)
             padding = 0
         }
@@ -108,15 +108,21 @@ enum FrameChecker {
     /// Some files may have a few zeros after units. More are a gap that goes on to the end.
     private static let maximumPadding = 64
 
+    /// What a packet of a transport stream holds. The reader leaves out packets with only zeros, so a gap leaves no
+    /// more than this at the end of a unit.
+    private static let packetSize = 184
+
     /// Whether there are many zeros in a row, other than padding at the end. Encoders never write even
     /// three: they would look like the start of a unit in a stream.
-    private static func hasGap(_ unit: UnsafeRawBufferPointer, maximumPadding: Int) -> Bool {
+    private static func hasGap(_ unit: UnsafeRawBufferPointer, allowsLongPadding: Bool) -> Bool {
         let size = MemoryLayout<UInt64>.size
         var offset = 0
         // Eight at a time, as this goes through the whole video.
         while offset + size <= unit.count {
             if unit.loadUnaligned(fromByteOffset: offset, as: UInt64.self) == 0 {
-                return unit.count - offset > maximumPadding || unit[(offset + size)...].contains { $0 != 0 }
+                let count = unit.count - offset
+                return count > maximumPadding && !(allowsLongPadding && count > packetSize)
+                    || unit[(offset + size)...].contains { $0 != 0 }
             }
             offset += size
         }
