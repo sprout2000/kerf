@@ -40,6 +40,29 @@ struct ExportSheetTests {
         #expect(!texts.contains(promise) && !texts.contains(unknown))
     }
 
+    @Test func theOptionsSayIfSoundIsLeftOut() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = EditorModel()
+        let note = String(localized: "Some of this video's sound will be left out, because macOS can't read it.")
+        try #require(await model.load(TestVideo.makeWithUnreadableSound(in: folder)))
+        #expect(try texts(of: model, cutMode: .keyframe).contains(note))
+        try #require(await model.load(folder.appendingPathComponent("with-sound.mov")))
+        #expect(try !texts(of: model, cutMode: .keyframe).contains(note))
+    }
+
+    /// A slash in the Finder is a colon on disk.
+    @Test func theFolderIsNamedAsInTheFinder() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let video = try await TestVideo.make(seconds: 1)
+        defer { [folder, video].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let model = EditorModel()
+        try #require(await model.load(video))
+        model.chosenExportFolder = folder.appendingPathComponent("10:12", isDirectory: true)
+        let texts = try texts(of: model, cutMode: .keyframe)
+        #expect(texts.contains("/10/12/") && !texts.contains("10:12"), "\(texts)")
+    }
+
     /// Only H.264 videos may have such keyframes.
     @Test(arguments: [(AVVideoCodecType.h264, true), (.hevc, false)])
     func theOptionsSayIfTheKeyframesAreNotKnown(codec: AVVideoCodecType, isUnknown: Bool) async throws {

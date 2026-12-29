@@ -147,6 +147,8 @@ final class EditorModel: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var frameRate: Double = 30
     @Published private(set) var mediaSummary: String = ""
+    /// Exports leave it out; see `UnreadableSound`.
+    @Published private(set) var hasUnreadableSound = false
     private var isH264 = false
     private var hasTimecode = false
     private var hasChapters = false
@@ -566,6 +568,10 @@ final class EditorModel: ObservableObject {
             let frameStepper = frameSource.frames()
             let isH264 = try await videoTrack.load(.formatDescriptions).contains { $0.mediaSubType == .h264 }
             let summary = await MediaSummary.describe(tracks)
+            let trackIDs = Set(tracks.map(\.trackID))
+            let hasUnreadableSound = try await BlockingIO.run { _ in
+                UnreadableSound.exists(in: url, besides: trackIDs)
+            }
             let chapterLocales = (try? await asset.load(.availableChapterLocales)) ?? []
             guard generation == loadGeneration else { return false }
             loadingURL = nil
@@ -604,6 +610,7 @@ final class EditorModel: ObservableObject {
             self.frameStepper = frameStepper
             self.frameRate = frameSource.frameRate
             self.mediaSummary = summary
+            self.hasUnreadableSound = hasUnreadableSound
             self.isH264 = isH264
             self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
             self.hasChapters = !chapterLocales.isEmpty
@@ -1122,13 +1129,17 @@ final class EditorModel: ObservableObject {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .jpeg]
         panel.directoryURL = url.deletingLastPathComponent()
-        // Fits everywhere, as another folder can be chosen.
-        panel.nameFieldStringValue = Exporter.fileName(url.deletingPathExtension().lastPathComponent,
-                                                       suffix: "-\(TimeFormat.fileStamp(time.seconds)).png",
-                                                       isOnNetwork: true)
+        panel.nameFieldStringValue = Self.snapshotName(for: url, at: time)
         guard panel.runModal() == .OK, let output = panel.url else { return }
 
         saveSnapshot(of: asset, at: time, to: output)
+    }
+
+    /// The name to suggest. The panel shows and expects a slash where the name on disk has a colon.
+    static func snapshotName(for video: URL, at time: CMTime) -> String {
+        // Fits everywhere, as another folder can be chosen.
+        Exporter.fileName(video.deletingPathExtension().shownName,
+                          suffix: "-\(TimeFormat.fileStamp(time.seconds)).png", isOnNetwork: true)
     }
 
     /// Counts as being saved right away, so that quitting can't miss it.

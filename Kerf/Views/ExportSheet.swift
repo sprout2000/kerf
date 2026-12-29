@@ -29,7 +29,7 @@ struct ExportSheet: View {
                         Text("MPEG-4 (.mp4)").tag(ContainerFormat.mp4)
                     }
                 } footer: {
-                    let notes = [timecodeNote, chapterNote].compactMap { $0 }
+                    let notes = [timecodeNote, chapterNote, soundNote].compactMap { $0 }
                     // Even an empty footer would take up space.
                     if !notes.isEmpty { footnote(notes.joined(separator: "\n")) }
                 }
@@ -63,7 +63,7 @@ struct ExportSheet: View {
                 Section {
                     LabeledContent("Save to") {
                         HStack {
-                            Text(model.exportFolder?.path(percentEncoded: false) ?? "")
+                            Text(model.exportFolder?.shownPath ?? "")
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .foregroundStyle(.secondary)
@@ -125,6 +125,10 @@ struct ExportSheet: View {
     private var chapterNote: String? {
         guard model.losesChapters(container: container) else { return nil }
         return String(localized: "This video's chapters will be left out. QuickTime (.mov) files keep them.")
+    }
+
+    private var soundNote: String? {
+        model.hasUnreadableSound ? String(localized: "Some of this video's sound will be left out, because macOS can't read it.") : nil
     }
 
     private var keptPartsWarning: String? {
