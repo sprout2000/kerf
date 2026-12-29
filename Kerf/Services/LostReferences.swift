@@ -33,20 +33,20 @@ enum LostReferences {
             originals.stop()
             saved.stop()
         }
-        var compared = 0
+        var hasCompared = false
         while !isCancelled() {
-            let isSame: Bool? = autoreleasepool {
+            /// Nil to go on.
+            let result: Bool? = autoreleasepool {
                 // Nothing to compare with if the source can't be shown either.
-                guard let original = originals.next(from: range.start - KeyframeScanner.roundingGap) else { return nil }
+                guard let original = originals.next(from: range.start - KeyframeScanner.roundingGap) else { return true }
+                // Rounding may leave out the last one.
                 guard let picture = saved.next() else {
-                    // Rounding may leave out the last one.
-                    return compared > 0 && !saved.hasFailed && originals.next() == nil ? nil : false
+                    return hasCompared && !saved.hasFailed && originals.next() == nil
                 }
-                return Pictures.areEqual(original, picture)
+                return Pictures.areEqual(original, picture) ? nil : false
             }
-            guard let isSame else { return true }
-            if !isSame { return false }
-            compared += 1
+            if let result { return result }
+            hasCompared = true
         }
         return true
     }

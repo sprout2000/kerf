@@ -569,8 +569,8 @@ final class EditorModel: ObservableObject {
             let isH264 = try await videoTrack.load(.formatDescriptions).contains { $0.mediaSubType == .h264 }
             let summary = await MediaSummary.describe(tracks)
             let trackIDs = Set(tracks.map(\.trackID))
-            let hasUnreadableSound = try await BlockingIO.run { _ in
-                UnreadableSound.exists(in: url, besides: trackIDs)
+            let hasUnreadableSound = try await BlockingIO.run { isCancelled in
+                UnreadableSound.exists(in: url, besides: trackIDs, isCancelled: isCancelled)
             }
             let chapterLocales = (try? await asset.load(.availableChapterLocales)) ?? []
             guard generation == loadGeneration else { return false }

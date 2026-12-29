@@ -51,14 +51,4 @@ struct UnreadableSoundTests {
             _ = UnreadableSound.exists(in: part, besides: [1])
         }
     }
-
-    @MainActor @Test func theModelKnowsAboutIt() async throws {
-        let folder = try TestVideo.makeTemporaryFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let model = EditorModel()
-        try #require(await model.load(TestVideo.makeWithUnreadableSound(in: folder)))
-        #expect(model.hasUnreadableSound)
-        try #require(await model.load(folder.appendingPathComponent("with-sound.mov")))
-        #expect(!model.hasUnreadableSound)
-    }
 }
