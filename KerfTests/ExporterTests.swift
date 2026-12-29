@@ -369,6 +369,30 @@ final class ExporterExportTests {
         }
     }
 
+    /// The file would be saved with sound only, or without a picture from some point on.
+    @Test func missingVideoIsNoticed() async throws {
+        let video = try await TestVideo.makeWithSound(seconds: 3, compressed: true, in: folder)
+        let asset = AVURLAsset(url: video)
+        let expected = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 3)])
+        func check(_ name: String, videoEnd: Double) async throws {
+            let shorter = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 3)])
+            for track in shorter.tracks(withMediaType: .video) {
+                if videoEnd == 0 {
+                    shorter.removeTrack(track)
+                } else {
+                    track.removeTimeRange(range(videoEnd, 3))
+                }
+            }
+            let output = folder.appendingPathComponent(name)
+            try await Exporter.export(asset: shorter, timeRange: nil, to: output, fileType: .mov) { _ in }
+            try await Exporter.checkForMissingVideo(in: AVURLAsset(url: output), composition: expected, source: asset)
+        }
+        try await check("whole.mov", videoEnd: 3)
+        try await check("rounded.mov", videoEnd: 2.95)
+        await #expect(throws: Exporter.UnexpectedGap.self) { try await check("short.mov", videoEnd: 2) }
+        await #expect(throws: Exporter.UnexpectedGap.self) { try await check("sound.mov", videoEnd: 0) }
+    }
+
     /// Without the frame, the picture would be black until the next one.
     @Test(arguments: [AVFileType.mov, .mp4])
     func aCutWithinAFrameLeavesNoGap(fileType: AVFileType) async throws {
