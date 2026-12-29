@@ -18,15 +18,38 @@ final class FollowedItem: Sendable {
     init(_ url: URL) {
         original = url
         lastURL = OSAllocatedUnfairLock(initialState: url)
-        descriptor = open(url.path, O_EVTONLY | O_CLOEXEC)
-        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
-        guard let disk = Self.disk(of: descriptor), fcntl(descriptor, F_GETPATH, &buffer) == 0 else {
-            (pathOnDisk, fixedURL) = (nil, nil)
-            return
+        var descriptor = open(url.path, O_EVTONLY | O_CLOEXEC)
+        // Files can still be added to some folders that can't be read.
+        if descriptor < 0, errno == EACCES { descriptor = open(url.path, O_EVTONLY | O_SEARCH | O_CLOEXEC) }
+        self.descriptor = descriptor
+        let place = Self.whenRenamed { Self.place(of: descriptor) }
+        pathOnDisk = place?.pathOnDisk
+        fixedURL = place.flatMap { place in
+            place.pathOnDisk == nil ? URL(fileURLWithPath: place.path, isDirectory: url.hasDirectoryPath) : nil
         }
+    }
+
+    /// The path of an open file, also within its disk. Nil if they don't fit together, as while the disk is renamed.
+    private static func place(of descriptor: Int32) -> (path: String, pathOnDisk: String?)? {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard let disk = disk(of: descriptor), fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return nil }
         let path = String(cString: buffer)
-        pathOnDisk = path == disk ? "" : path.dropping(prefix: disk + "/").map { "/" + $0 }
-        fixedURL = pathOnDisk == nil ? URL(fileURLWithPath: path, isDirectory: url.hasDirectoryPath) : nil
+        if path == disk { return (path, "") }
+        if let rest = path.dropping(prefix: disk + "/") { return (path, "/" + rest) }
+        // On the startup disk, paths don't start with where it's mounted.
+        var item = stat(), root = stat()
+        guard fstat(descriptor, &item) == 0, stat(disk, &root) == 0, item.st_dev == root.st_dev else { return nil }
+        return (path, nil)
+    }
+
+    /// Tries again for a moment while there's no result: a disk that is being renamed is at neither place, and the
+    /// system still tells the old one.
+    private static func whenRenamed<Result>(_ find: () -> Result?) -> Result? {
+        for _ in 0..<10 {
+            if let result = find() { return result }
+            usleep(2000)
+        }
+        return find()
     }
 
     deinit {
@@ -81,9 +104,14 @@ final class FollowedItem: Sendable {
             do {
                 return try work(url)
             } catch {
-                if self.url == url { throw error }
+                if !hasMoved(from: url) { throw error }
             }
         }
+    }
+
+    /// Whether the disk was renamed since the item was at `place`. Waits if that is just happening.
+    func hasMoved(from place: URL) -> Bool {
+        Self.whenRenamed { url != place ? true : isAt(place) ? false : nil } ?? false
     }
 
     /// Another disk may have taken the place.

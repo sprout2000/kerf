@@ -131,9 +131,8 @@ struct CutTimeline: View {
                 segments.filter { $0.id == selectedID }.forEach(draw)
                 // Over the segments, which may include these parts, but not over the handles.
                 for (range, isDamaged) in hatchedRanges {
-                    let startX = x(range.lowerBound)
-                    let part = CGRect(x: startX, y: band.minY,
-                                      width: max(2, x(range.upperBound) - startX), height: band.height)
+                    let span = Self.hatchedSpan(from: x(range.lowerBound), to: x(range.upperBound), bandEnd: band.maxX)
+                    let part = CGRect(x: span.startX, y: band.minY, width: span.width, height: band.height)
                     var hatched = ctx
                     hatched.clip(to: Path(roundedRect: band, cornerRadius: 6))
                     hatched.clip(to: Path(part))
@@ -217,13 +216,21 @@ struct CutTimeline: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 
+    /// Wide enough to be seen, also at the end of the video beside the outline of a segment.
+    static func hatchedSpan(from startX: CGFloat, to endX: CGFloat,
+                            bandEnd: CGFloat) -> (startX: CGFloat, width: CGFloat) {
+        let width = max(4, endX - startX)
+        return (min(startX, bandEnd - width), width)
+    }
+
     /// What VoiceOver finds of a hatched part.
     private func hatchedPart(_ range: ClosedRange<Double>, size: CGSize) -> some View {
-        let startX = position(of: range.lowerBound, width: size.width)
+        let span = Self.hatchedSpan(from: position(of: range.lowerBound, width: size.width),
+                                    to: position(of: range.upperBound, width: size.width), bandEnd: size.width - inset)
         return Rectangle()
-            .frame(width: max(2, position(of: range.upperBound, width: size.width) - startX), height: 4)
+            .frame(width: span.width, height: 4)
             // Below the segments, so it doesn't overlap them.
-            .offset(x: startX, y: size.height - 4)
+            .offset(x: span.startX, y: size.height - 4)
             .accessibilityElement()
             .accessibilityValue(TimeFormat.spokenRange(from: range.lowerBound, to: range.upperBound))
     }

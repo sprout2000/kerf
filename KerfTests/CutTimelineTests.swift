@@ -334,6 +334,12 @@ struct CutTimelineTests {
         #expect(try linesGoLeft(start + 4...760, in: image))
     }
 
+    @Test func shortHatchedPartsStayWithinTheVideo() {
+        #expect(CutTimeline.hatchedSpan(from: 100, to: 300, bandEnd: 790) == (100, 200))
+        #expect(CutTimeline.hatchedSpan(from: 100, to: 100.1, bandEnd: 790) == (100, 4))
+        #expect(CutTimeline.hatchedSpan(from: 789.6, to: 790, bandEnd: 790) == (786, 4))
+    }
+
     @MainActor @Test func theDamagedPartIsHatched() async throws {
         let video = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: video) }

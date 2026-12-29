@@ -172,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func isForListBehindPopover(_ event: NSEvent) -> Bool {
         guard let window = event.window, window.hasOpenPopover, window.firstResponder is NSTableView
         else { return false }
-        return event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+        return event.modifierFlags.isDisjoint(with: [.command, .control, .option]) && !event.isGlobeShortcut
             && event.keyCode != 48 && event.keyCode != 53
     }
 
