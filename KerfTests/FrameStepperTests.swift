@@ -39,6 +39,19 @@ final class FrameStepperTests {
         return times.sorted()
     }
 
+    /// H.264 frames contain their number, so those of a still picture differ even if they are as large.
+    @Test func onlyDataWithoutNumbersTellsWhetherPicturesDiffer() async throws {
+        let uncompressed = folder.appendingPathComponent("uncompressed.mov")
+        try await TestVideo.write(TestVideo.uncompressedSamples(count: 3), to: uncompressed)
+        for (video, expected) in [(uncompressed, true), (source, false)] {
+            let asset = AVURLAsset(url: video)
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            let stepper = try await FrameStepper.Source(track, duration: asset.load(.duration)).frames()
+            #expect(stepper.dataOnlyDependsOnPicture(at: .zero) == expected)
+            withExtendedLifetime(asset) {}
+        }
+    }
+
     private func expectSteppingVisitsEveryFrame(of url: URL) async throws {
         let frames = try await shownFrames(of: url)
         try #require(frames.count > 20)

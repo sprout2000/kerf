@@ -280,13 +280,13 @@ enum TestVideo {
         return (input, try singleSample(title, format: format, seconds: seconds))
     }
 
-    /// A sample that covers the whole video.
-    private static func singleSample(_ data: [UInt8], format: CMFormatDescription,
+    /// A sample that covers the whole video, or this part of it.
+    private static func singleSample(_ data: [UInt8], format: CMFormatDescription, start: CMTime = .zero,
                                      seconds: Double) throws -> CMSampleBuffer {
         let block = try CMBlockBuffer(length: data.count, flags: .assureMemoryNow)
         try data.withUnsafeBytes { try block.replaceDataBytes(with: $0) }
         let timing = CMSampleTimingInfo(duration: CMTime(seconds: seconds, preferredTimescale: 600),
-                                        presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+                                        presentationTimeStamp: start, decodeTimeStamp: .invalid)
         return try CMSampleBuffer(dataBuffer: block, formatDescription: format, numSamples: 1,
                                   sampleTimings: [timing], sampleSizes: [data.count])
     }
@@ -354,6 +354,16 @@ enum TestVideo {
         return url
     }
 
+    /// Each frame has another gray, at 30 fps.
+    static func uncompressedSamples(count: Int) throws -> [CMSampleBuffer] {
+        let format = try CMFormatDescription(videoCodecType: .init(rawValue: kCMVideoCodecType_422YpCbCr8),
+                                             width: 64, height: 64)
+        return try (0..<count).map { index in
+            try singleSample([UInt8](repeating: UInt8(index + 1), count: 64 * 64 * 2), format: format,
+                             start: CMTime(value: Int64(index), timescale: 30), seconds: 1.0 / 30)
+        }
+    }
+
     /// Writes compressed frames as they are, in groups of `groupDuration` if it's given.
     static func write(_ samples: [CMSampleBuffer], to url: URL, groupDuration: CMTime? = nil) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
@@ -389,29 +399,73 @@ enum TestVideo {
         try data.write(to: video)
     }
 
+    /// Makes the last frame last for no time, although the video goes on. It must have had another length than the
+    /// one before it.
+    static func removeLastDuration(of video: URL) throws {
+        var data = try Data(contentsOf: video)
+        let table = try #require(data.range(of: Data("stts".utf8))).upperBound + 4
+        let last = table + 4 + (Int(data.number(at: table)) - 1) * 8
+        try #require(data.number(at: last) == 1)
+        data.replaceSubrange(last + 4..<last + 8, with: Data(bigEndian: 0))
+        try data.write(to: video)
+    }
+
+    /// Makes the last edit of the video show just one frame all the time, the one at `time` in the track.
+    static func stopLastEdit(of video: URL, at time: CMTime = .zero) throws {
+        var data = try Data(contentsOf: video)
+        let edits = try #require(data.range(of: Data("elst".utf8))).upperBound
+        try #require(data[edits] == 0)
+        // Each has a duration, a start in the track, and a rate.
+        let last = edits + 8 + (Int(data.number(at: edits + 4)) - 1) * 12
+        data.replaceSubrange(last + 4..<last + 12, with: Data(bigEndian: UInt32(time.value)) + Data(count: 4))
+        try data.write(to: video)
+    }
+
+    /// Makes room for `count` more bytes at `index` in the sizes of these parts of the header, which contain it.
+    private static func growHeader(_ parts: [String], around index: Int, by count: Int, in data: inout Data) throws {
+        for part in parts {
+            let size = try #require(data.range(of: Data(part.utf8), options: .backwards, in: 0..<index)).lowerBound - 4
+            // Otherwise the places of the frames would change.
+            if part == "moov" { try #require(size + Int(data.number(at: size)) == data.count) }
+            data.add(count, at: size)
+        }
+    }
+
+    /// Makes the sound, the second track, say that decoding must start this many packets earlier, as other apps do
+    /// for Opus. The header must be at the end of the file, as it gets longer.
+    static func requireEarlierPackets(_ count: Int16, in video: URL) throws {
+        var data = try Data(contentsOf: video)
+        let first = try #require(data.range(of: Data("stts".utf8)))
+        let table = try #require(data.range(of: Data("stts".utf8), in: first.upperBound..<data.count)).lowerBound - 4
+        let sizes = try #require(data.range(of: Data("stsz".utf8), in: table..<data.count)).upperBound
+        let packets = UInt32(data.number(at: sizes + 8))
+        func part(_ name: String, _ numbers: [UInt32], _ rest: Data = Data()) -> Data {
+            let content = numbers.reduce(Data(name.utf8)) { $0 + Data(bigEndian: $1) } + rest
+            return Data(bigEndian: UInt32(content.count + 4)) + content
+        }
+        let roll = Data("roll".utf8).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        let distance = UInt16(bitPattern: -count)
+        // One kind of group, with entries of 2 bytes, and all packets in it.
+        let groups = part("sgpd", [1 << 24, roll, 2, 1], Data([UInt8(distance >> 8), UInt8(distance & 0xFF)]))
+            + part("sbgp", [0, roll, 1, packets, 1])
+        try growHeader(["moov", "trak", "mdia", "minf", "stbl"], around: table, by: groups.count, in: &data)
+        data.insert(contentsOf: groups, at: table)
+        try data.write(to: video)
+    }
+
     /// Makes the first or last packet of compressed sound last for this many samples. The header must be at the
     /// end of the file, as it gets longer.
     static func changePacket(isFirst: Bool, of video: URL, to length: UInt32) throws {
         var data = try Data(contentsOf: video)
-        func add(_ change: Int, at index: Int) {
-            data.replaceSubrange(index..<index + 4, with: Data(bigEndian: UInt32(Int(data.number(at: index)) + change)))
-        }
         // How many packets have which length: a version, the number of entries, and the entries.
         let packet = Data(bigEndian: 1024)
         var table = data.startIndex
         repeat {
             table = try #require(data.range(of: Data("stts".utf8), in: table..<data.count)).upperBound
         } while data[table + 12..<table + 16] != packet || data.number(at: table + 4) != 1
-        // The parts of the header that contain it all get longer.
-        for part in ["moov", "trak", "mdia", "minf", "stbl", "stts"] {
-            let name = try #require(data.range(of: Data(part.utf8), options: .backwards, in: 0..<table))
-            if part == "moov" {
-                try #require(name.lowerBound - 4 + Int(data.number(at: name.lowerBound - 4)) == data.count)
-            }
-            add(8, at: name.lowerBound - 4)
-        }
-        add(1, at: table + 4)
-        add(-1, at: table + 8)
+        try growHeader(["moov", "trak", "mdia", "minf", "stbl", "stts"], around: table, by: 8, in: &data)
+        data.add(1, at: table + 4)
+        data.add(-1, at: table + 8)
         data.insert(contentsOf: Data(bigEndian: 1) + Data(bigEndian: length), at: table + (isFirst ? 8 : 16))
         try data.write(to: video)
     }
@@ -440,22 +494,24 @@ enum TestVideo {
     }
 
     /// Writes silence, as AAC if it's `compressed`.
-    static func writeSilence(seconds: Int = 1, compressed: Bool = false, to url: URL) throws {
-        let length = AVAudioFrameCount(seconds * 44_100)
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1),
+    static func writeSilence(seconds: Int = 1, compressed: Bool = false, codec: AudioFormatID = kAudioFormatMPEG4AAC,
+                             to url: URL) throws {
+        let rate = codec == kAudioFormatOpus ? 48_000 : 44_100
+        let length = AVAudioFrameCount(seconds * rate)
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: length)
         else { throw TestSupportError.writerFailed(nil) }
         buffer.frameLength = length
-        let aac: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100,
-                                  AVNumberOfChannelsKey: 1]
-        try AVAudioFile(forWriting: url, settings: compressed ? aac : format.settings).write(from: buffer)
+        let settings: [String: Any] = [AVFormatIDKey: codec, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1]
+        try AVAudioFile(forWriting: url, settings: compressed ? settings : format.settings).write(from: buffer)
     }
 
-    static func makeWithSound(seconds: Int, compressed: Bool, in folder: URL) async throws -> URL {
+    static func makeWithSound(seconds: Int, compressed: Bool, codec: AudioFormatID = kAudioFormatMPEG4AAC,
+                              in folder: URL) async throws -> URL {
         let video = try await make(seconds: Double(seconds))
         defer { try? FileManager.default.removeItem(at: video) }
-        let sound = folder.appendingPathComponent(compressed ? "sound.m4a" : "sound.caf")
-        try writeSilence(seconds: seconds, compressed: compressed, to: sound)
+        let sound = folder.appendingPathComponent(compressed && codec == kAudioFormatMPEG4AAC ? "sound.m4a" : "sound.caf")
+        try writeSilence(seconds: seconds, compressed: compressed, codec: codec, to: sound)
         let url = folder.appendingPathComponent("with-sound.mov")
         try await combine([(video, .video), (sound, .audio)], to: url) { _, _ in }
         return url
@@ -579,6 +635,11 @@ enum TestVideo {
 private extension Data {
     init(bigEndian number: UInt32) {
         self = Swift.withUnsafeBytes(of: number.bigEndian) { Data($0) }
+    }
+
+    /// Changes the big-endian number at this index.
+    mutating func add(_ change: Int, at index: Int) {
+        replaceSubrange(index..<index + 4, with: Data(bigEndian: UInt32(Int(number(at: index)) + change)))
     }
 
     /// The big-endian number at this index, as in the header of a movie.

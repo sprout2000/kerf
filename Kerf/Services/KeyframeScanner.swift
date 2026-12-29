@@ -167,14 +167,19 @@ enum KeyframeScanner {
             let gap = damage.isReordered ? reorderingGap : roundingGap
             let damaged = merged(shown(damage.parts, across: gap, edits: edits)
                 + shown(stream?.lostParts() ?? [], edits: edits))
-            if reader.status == .failed || !isComplete {
+            // The reader may leave out what these show, or everything if there are no others.
+            let stills = edits.filter { $0.source.duration == .zero }
+            if reader.status == .failed || !isComplete || !stills.isEmpty {
                 let (isAtEnd, missing, keyframes) = try missingFrames(
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, file: file,
                     isCancelled: isCancelled)
                 // The kind of those after the last frame read isn't known. They're most likely like the others.
                 if !openKeyframes.isEmpty {
-                    openKeyframes += keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: edits) }
+                    let others = edits.filter { $0.source.duration != .zero }
+                    openKeyframes += keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: others) }
                 }
+                openKeyframes += stills.filter { isOpenKeyframe(at: $0.source.start, of: track, asset: asset) }
+                    .map(\.target.start)
                 if !missing.isEmpty {
                     // Not those read above: there can be more after the missing frames.
                     return (Result(keyframes: keyframes.flatMap { shown($0, edits: edits) }.sorted(),
@@ -192,11 +197,30 @@ enum KeyframeScanner {
                                    damaged: merged(damaged + shown([rest], edits: edits)),
                                    openKeyframes: openKeyframes), [])
                 }
-                if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
+                if reader.status == .failed || !isComplete && !isAtEnd {
+                    throw reader.error ?? CocoaError(.fileReadUnknown)
+                }
+                if !stills.isEmpty {
+                    if !keyframes.isEmpty { hasKeyframes = true }
+                    times += keyframes.flatMap { shown($0, edits: stills) }.filter { !times.contains($0) }
+                }
             }
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
             return (Result(keyframes: times.sorted(), damaged: damaged, openKeyframes: openKeyframes), [])
         }
+    }
+
+    /// Whether the frame shown at `time` is an open keyframe: frames stored after it are shown before it.
+    private static func isOpenKeyframe(at time: CMTime, of track: AVAssetTrack, asset: AVAsset) -> Bool {
+        guard let frame = track.makeSampleCursor(presentationTimeStamp: time),
+              frame.currentSampleSyncInfo.sampleIsFullSync.boolValue,
+              let sample = try? AVSampleBufferGenerator(asset: asset, timebase: nil)
+                  .makeSampleBuffer(for: AVSampleBufferRequest(start: frame)),
+              FrameChecker.isH264WithoutIDR(sample) else { return false }
+        let start = frame.presentationTimeStamp
+        // Such frames come right after it.
+        return frame.stepInDecodeOrder(byCount: 1) == 1 && !frame.currentSampleSyncInfo.sampleIsFullSync.boolValue
+            && frame.presentationTimeStamp < start
     }
 
     /// When the last frame that a reader gets to is decoded.
@@ -235,27 +259,36 @@ enum KeyframeScanner {
         /// The start of the frame that ended the damage. Frames shown before it can still build on the
         /// damaged ones.
         private var end: CMTime?
+        /// The start of the last keyframe.
+        private var keyframe = CMTime.negativeInfinity
         /// Frames are stored in another order than they're shown in.
         private(set) var isReordered = false
         private var latestStart = CMTime.negativeInfinity
+        /// The last frame can have no duration. It's shown for a while anyway.
+        private var lastDuration = typicalDuration
 
         mutating func add(_ sample: CMSampleBuffer) {
             let start = sample.presentationTimeStamp
+            if sample.duration != .zero { lastDuration = sample.duration }
             if start < latestStart { isReordered = true }
             latestStart = max(latestStart, start)
             let attachments = sample.sampleAttachments.first
             let isSync = isKeyframe(attachments)
+            if isSync { keyframe = start }
             // Until the next keyframe, it makes no difference whether more are damaged.
             let isDamaged = (isSync || !isOngoing) && FrameChecker.isDamaged(sample)
             if isDamaged {
                 // Many files say which frames no others build on.
-                isOngoing = isSync || attachments?[.isDependedOnByOthers] as? Bool != false
+                if isSync || attachments?[.isDependedOnByOthers] as? Bool != false {
+                    // Those from the keyframe on don't build on frames shown before it.
+                    if start < keyframe { end = keyframe } else { isOngoing = true }
+                }
             } else if isSync {
                 end = isOngoing ? start : nil
                 isOngoing = false
             }
             guard isOngoing || isDamaged || end.map({ start < $0 }) == true else { return }
-            KeyframeScanner.add(CMTimeRange(start: start, duration: sample.duration), to: &parts)
+            KeyframeScanner.add(CMTimeRange(start: start, duration: lastDuration), to: &parts)
         }
     }
 
@@ -326,15 +359,24 @@ enum KeyframeScanner {
         var keyframes: [CMTimeRange] = []
         // The frames that are there, back from the next keyframe, or from the end.
         var dependent: CMTimeRange?
+        // The start of what is missing since the next keyframe. Exports that start after it, with a frame stored
+        // before the missing ones, still need all frames up to that keyframe.
+        var missingStart: CMTime?
         // Usually the missing ones are the last ones, but frames can be stored in another order.
         repeat {
             if isCancelled() { throw CancellationError() }
-            let shown = CMTimeRange(start: frame.presentationTimeStamp, duration: frame.currentSampleDuration)
+            // The last one can have no duration. It's shown for a while anyway.
+            let duration = frame.currentSampleDuration
+            let shown = CMTimeRange(start: frame.presentationTimeStamp,
+                                    duration: duration == .zero ? durationBefore(frame) : duration)
             if try files.isMissing(frame) {
-                add(dependent?.union(shown) ?? shown, to: &missing)
+                let part = dependent?.union(shown) ?? shown
+                add(part, to: &missing)
+                missingStart = min(missingStart ?? part.start, part.start)
                 dependent = nil
             } else if frame.currentSampleSyncInfo.sampleIsFullSync.boolValue {
                 keyframes.append(shown)
+                missingStart = nil
                 // Only frames shown before the keyframe can build on those before it.
                 dependent = dependent.flatMap {
                     $0.start < shown.start ? CMTimeRange(start: $0.start, end: shown.start) : nil
@@ -342,10 +384,23 @@ enum KeyframeScanner {
             } else {
                 // Exports from a partial sync frame also contain frames before it, so those can't be missing.
                 if frame.currentSampleSyncInfo.sampleIsPartialSync.boolValue { keyframes.append(shown) }
+                if let missingStart, shown.start >= missingStart {
+                    missing[missing.count - 1] = missing[missing.count - 1].union(shown)
+                }
                 dependent = dependent?.union(shown) ?? shown
             }
         } while (frame.decodeTimeStamp > lastRead || !missing.isEmpty) && frame.stepInDecodeOrder(byCount: -1) == -1
         return (lastRead == end, missing, keyframes)
+    }
+
+    /// For a frame without a duration, if that of the one before isn't known either.
+    private static let typicalDuration = CMTime(value: 1, timescale: 30)
+
+    /// How long the frame before this one lasts.
+    private static func durationBefore(_ frame: AVSampleCursor) -> CMTime {
+        if let previous = frame.copy() as? AVSampleCursor, previous.stepInDecodeOrder(byCount: -1) == -1,
+           previous.currentSampleDuration > .zero { return previous.currentSampleDuration }
+        return typicalDuration
     }
 
     /// The parts of a track that the file ends before, on the asset's timeline.
@@ -394,7 +449,7 @@ enum KeyframeScanner {
                         // Compressed sound also needs the packet before it. If an edit list shifts the sound,
                         // exports read a little more than two packets after their end, too.
                         let packet = packetDuration(of: sample) ?? duration
-                        end = end + packet
+                        end = end + packet + leadTime(of: sample)
                         start = start - CMTimeMultiply(packet, multiplier: 3)
                     }
                     add(CMTimeRange(start: start, end: end), to: &missing)
@@ -412,6 +467,13 @@ enum KeyframeScanner {
               format.mFramesPerPacket > 0,
               let rate = CMTimeScale(exactly: format.mSampleRate.rounded()), rate > 0 else { return nil }
         return CMTime(value: CMTimeValue(format.mFramesPerPacket), timescale: rate)
+    }
+
+    /// How much more sound decoding needs before the packet right before the one to start with. Opus takes 80 ms
+    /// to settle. Files say how many packets that is, but `currentSampleAudioDependencyInfo` doesn't.
+    private static func leadTime(of sample: AVSampleCursor) -> CMTime {
+        let format = sample.copyCurrentSampleFormatDescription()
+        return format.mediaSubType == .opus ? CMTime(value: 80, timescale: 1000) : .zero
     }
 
     /// The asset's own file. It may not stay at its URL: the asset doesn't notice if the disk is renamed, or

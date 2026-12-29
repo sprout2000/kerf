@@ -508,7 +508,8 @@ enum Exporter {
     /// Only the middle of shorter frames is compared.
     private static let shortestComparedAtEnds = CMTime(value: 40, timescale: 1000)
 
-    /// Tells frames apart by the size of their data, which the export doesn't change. Their times alone
+    /// Tells frames apart by the size of their data, which the export doesn't change. If the one before or after is
+    /// as large, as in uncompressed videos, also by the data itself if it can tell, which takes longer to read. Their times alone
     /// wouldn't do: at a constant frame rate, those of a wrong frame can be the same. `shown` maps the parts of
     /// the source that should be shown to their place in the exported track.
     private static func showsSameFrames(_ exported: FrameStepper, shown: [CMTimeMapping], of source: FrameStepper,
@@ -520,6 +521,7 @@ enum Exporter {
             let offset = part.target.start - part.source.start
             var time = part.source.start
             var wrong = CMTime.zero
+            var previousSize: Int64?
             // By how much early frames cut short the last ones. Nothing warns of those that are too short.
             var lost = CMTime.zero
             while time < part.source.end, !isCancelled() {
@@ -542,17 +544,36 @@ enum Exporter {
                 lost = earlyFrame != nil && next - time <= longestGap ? lost + (next - end) : .zero
                 if lost > longestGap { return false }
                 // The source shows the same frame at all of them. It may have gaps of its own.
-                if end > time, let expected = source.dataSize(ofFrameAt: middle),
-                   places.contains(where: { (size(at: $0) ?? size(at: $1)) != expected }) {
+                let expected = source.dataSize(ofFrameAt: middle)
+                func isWrong(_ expected: Int64) -> Bool {
+                    if places.contains(where: { (size(at: $0) ?? size(at: $1)) != expected }) { return true }
+                    // The one before the first isn't known.
+                    guard time == part.source.start || previousSize == expected
+                            || source.dataSize(ofFrameAt: next) == expected,
+                          source.dataOnlyDependsOnPicture(at: middle) else { return false }
+                    let shown = places.map { (size(at: $0) == nil ? $1 : $0) + offset }
+                    return hasOtherData(exported, at: shown, than: source, at: middle)
+                }
+                if end > time, let expected, isWrong(expected) {
                     wrong = wrong + (end - time)
                     if wrong > longestIgnored { return false }
                 } else {
                     wrong = .zero
                 }
+                previousSize = expected
                 time = next
             }
         }
         return true
+    }
+
+    /// Whether the export shows another frame at any of these times. Those that can't be read don't count.
+    private static func hasOtherData(_ exported: FrameStepper, at exportedTimes: [CMTime],
+                                     than source: FrameStepper, at time: CMTime) -> Bool {
+        autoreleasepool {
+            guard let original = source.data(ofFrameAt: time) else { return false }
+            return exportedTimes.contains { time in exported.data(ofFrameAt: time).map { $0 != original } ?? false }
+        }
     }
 
     /// The error to show for one from an export of these ranges of `asset`.
