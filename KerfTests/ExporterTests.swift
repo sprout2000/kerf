@@ -552,12 +552,17 @@ final class ExporterExportTests {
             ([.gap, .early, .gap], [0, 1, 2, 1], true),
             ([.early, .failed, .fine], [0, 1, 2], false),
             ([.early, .gap, .failed], [0, 1, 2, 0], true),
+            ([.gap, .failed, .fine], [0, 1, 2], false),
+            ([.gap, .failed, .early], [0, 1, 2], true),
         ] as [([Outcome], [Int], Bool)] {
             let result = try await export(outcomes)
             #expect(result.tried == tried, "\(outcomes)")
             #expect(result.hasEarlyFrame == hasEarlyFrame, "\(outcomes)")
         }
         await #expect(throws: ExportError.self) { _ = try await export([.gap, .gap]) }
+        // Says more than that the export failed.
+        await #expect(throws: AVError(.unknown)) { _ = try await export([.gap, .failed, .gap]) }
+        await #expect(throws: AVError(.diskFull)) { _ = try await export([.gap, .diskFull, .fine]) }
         // Trying again wouldn't help.
         await #expect(throws: AVError(.unknown)) { _ = try await export([.failed, .fine]) }
         await #expect(throws: AVError(.diskFull)) { _ = try await export([.early, .diskFull, .fine]) }

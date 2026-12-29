@@ -749,20 +749,24 @@ enum Exporter {
     }
 
     /// Exports the first attempt that has no gap, no wrong frames, and no early frame. If there's none, a frame that comes
-    /// too early is better than no video, even if a later attempt fails in another way.
+    /// too early is better than no video. If the first attempt fails in another way, the others would too, but
+    /// a later one may fail only due to how it joins the segments.
     static func exportFirstUsable<Attempt>(
         _ attempts: [Attempt], export: (Attempt, _ acceptsEarlyFrame: Bool) async throws -> MergedExport)
         async throws -> MergedExport {
         var withEarlyFrame: Attempt?
+        var otherError: Error?
         for (i, attempt) in attempts.enumerated() {
             do {
                 return try await export(attempt, i == attempts.count - 1)
             } catch is FrameTooEarly {
                 withEarlyFrame = withEarlyFrame ?? attempt
             } catch where error is UnexpectedGap || error is WrongFrames {
-            } catch where withEarlyFrame != nil && !Task.isCancelled && mayOnlyAffectOneRange(error) {}
+            } catch where i > 0 && !Task.isCancelled && mayOnlyAffectOneRange(error) {
+                otherError = error
+            }
         }
-        guard let withEarlyFrame else { throw ExportError.failed }
+        guard let withEarlyFrame else { throw otherError ?? ExportError.failed }
         do {
             // Its file wasn't kept, as the next attempt could have been better.
             return try await export(withEarlyFrame, true)
