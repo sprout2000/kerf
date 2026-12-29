@@ -393,6 +393,32 @@ final class ExporterExportTests {
         await #expect(throws: Exporter.UnexpectedGap.self) { try await check("sound.mov", videoEnd: 0) }
     }
 
+    /// Only the track that isn't shown is in the file.
+    @Test func aDisabledTrackDoesNotHideThatTheVideoIsMissing() async throws {
+        let video = try await TestVideo.make()
+        defer { try? FileManager.default.removeItem(at: video) }
+        let asset = AVURLAsset(url: video)
+        let track = try await asset.loadTracks(withMediaType: .video)[0]
+        func addDisabledTrack(to composition: AVMutableComposition) throws {
+            let other = try #require(composition.addMutableTrack(withMediaType: .video,
+                                                                 preferredTrackID: kCMPersistentTrackID_Invalid))
+            other.isEnabled = false
+            try other.insertTimeRange(range(0, 2), of: track, at: .zero)
+        }
+        let disabledOnly = AVMutableComposition()
+        try addDisabledTrack(to: disabledOnly)
+        let output = folder.appendingPathComponent("disabled.mov")
+        try await Exporter.export(asset: disabledOnly, timeRange: nil, to: output, fileType: .mov) { _ in }
+        let exported = try await AVURLAsset(url: output).loadTracks(withMediaType: .video)
+        try #require(exported.count == 1)
+
+        let expected = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 2)])
+        try addDisabledTrack(to: expected)
+        await #expect(throws: Exporter.UnexpectedGap.self) {
+            try await Exporter.checkForMissingVideo(in: AVURLAsset(url: output), composition: expected, source: asset)
+        }
+    }
+
     /// Without the frame, the picture would be black until the next one.
     @Test(arguments: [AVFileType.mov, .mp4])
     func aCutWithinAFrameLeavesNoGap(fileType: AVFileType) async throws {

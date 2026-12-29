@@ -352,8 +352,8 @@ enum Exporter {
     private typealias VideoTrackPair = (exported: AVAssetTrack, composed: AVCompositionTrack,
                                         original: AVAssetTrack, parts: [CMTimeRange])
 
-    /// The video tracks of an exported composition of `source`, with those they were made from. Empty if
-    /// it isn't clear which belong together.
+    /// The video tracks of an exported composition of `source`, with those they were made from. Throws if one is
+    /// missing that should be shown. Empty if it isn't clear which belong together.
     private static func videoTracks(of output: AVAsset, composition: AVComposition,
                                     source: AVAsset) async throws -> [VideoTrackPair] {
         var used: [(composed: AVCompositionTrack, original: AVAssetTrack, parts: [CMTimeRange])] = []
@@ -361,9 +361,26 @@ enum Exporter {
             guard let (original, parts) = try await shownParts(of: track, from: source) else { continue }
             used.append((track, original, parts))
         }
-        let exported = try await output.loadTracks(withMediaType: .video)
-        // The export may leave out disabled tracks. Then only the others are compared, which are shown.
-        if exported.count != used.count { used = used.filter(\.composed.isEnabled) }
+        var exported = try await output.loadTracks(withMediaType: .video)
+        if exported.count != used.count {
+            // The export may leave out disabled tracks and chapter images. Then only the others are compared.
+            let sourceChapters = try await chapterTrackIDs(of: source)
+            used = used.filter { $0.composed.isEnabled && !sourceChapters.contains($0.original.trackID) }
+            let chapters = try await chapterTrackIDs(of: output)
+            var shown: [AVAssetTrack] = []
+            for track in exported where !chapters.contains(track.trackID) {
+                if try await track.load(.isEnabled) { shown.append(track) }
+            }
+            exported = shown
+        }
+        if exported.count < used.count {
+            // It may also leave out one that is hardly shown.
+            used = used.filter { $0.parts.map(\.duration.seconds).reduce(0, +) > longestIgnoredGap }
+            if exported.count < used.count {
+                for track in used where try await TransportStream.isStream(track.original) { return [] }
+                throw UnexpectedGap()
+            }
+        }
         guard exported.count == used.count else { return [] }
         return zip(exported, used).map { ($0, $1.composed, $1.original, $1.parts) }
     }
@@ -371,40 +388,25 @@ enum Exporter {
     /// Throws if video is missing from an exported composition of `source`, or ends too early. The system doesn't
     /// report these. Transport streams aren't checked: after damage, what is left of them is saved, with a message.
     static func checkForMissingVideo(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
-        let sourceChapters = try await chapterTrackIDs(of: source)
-        var needed = 0
-        for track in composition.tracks(withMediaType: .video) where track.isEnabled {
-            // Some formats leave out chapter images.
-            guard let (original, parts) = try await shownParts(of: track, from: source),
-                  !sourceChapters.contains(original.trackID),
-                  parts.map(\.duration.seconds).reduce(0, +) > longestIgnoredGap else { continue }
-            if try await BlockingIO.run({ _ in TransportStream.splitsFrames(original) }) { return }
-            needed += 1
-        }
-        let chapters = try await chapterTrackIDs(of: output)
-        let exported = try await output.loadTracks(withMediaType: .video).filter { !chapters.contains($0.trackID) }
-        guard exported.count >= needed else { throw UnexpectedGap() }
-
         for track in try await videoTracks(of: output, composition: composition, source: source) {
             let end = try await track.exported.load(.segments).last { !$0.isEmpty }?.timeMapping.target.end ?? .zero
-            // Rounding may shorten each range a little.
             let rounding = Double(track.composed.segments.count) * longestRounding
-            if end.seconds < shownEnd(of: track).seconds - longestIgnoredGap - rounding { throw UnexpectedGap() }
+            guard end.seconds < shownEnd(of: track).seconds - longestIgnoredGap - rounding else { continue }
+            if try await !TransportStream.isStream(track.original) { throw UnexpectedGap() }
         }
     }
 
     /// Where the last picture of a composed track ends. Other tracks may go on after it.
     private static func shownEnd(of track: VideoTrackPair) -> CMTime {
-        var end = CMTime.zero
-        for segment in track.composed.segments.filter({ !$0.isEmpty }).map(\.timeMapping) {
-            for shown in track.parts.map({ $0.intersection(segment.source) }) where shown.duration > .zero {
-                end = max(end, segment.target.start + (shown.end - segment.source.start))
-            }
+        for segment in track.composed.segments.reversed() where !segment.isEmpty {
+            let (source, target) = (segment.timeMapping.source, segment.timeMapping.target)
+            let shown = track.parts.map { $0.intersection(source) }.filter { $0.duration > .zero }
+            if let end = shown.map(\.end).max() { return target.start + (end - source.start) }
         }
-        return end
+        return .zero
     }
 
-    /// Of each segment in an exported file, in seconds.
+    /// By how much rounding may shorten each segment of an exported file, in seconds.
     private static let longestRounding = 0.002
 
     /// Throws if the video in an exported composition of `source` has gaps that it shouldn't have. The
@@ -776,6 +778,7 @@ enum Exporter {
     }
 
     struct FrameTooEarly: Error {}
+    /// Video is missing: between two parts, at the end, or all of it.
     struct UnexpectedGap: Error {}
     struct WrongFrames: Error {}
 

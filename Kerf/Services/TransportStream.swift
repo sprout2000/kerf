@@ -33,7 +33,7 @@ enum TransportStream {
         return false
     }
 
-    private static func isStream(_ track: AVAssetTrack) async throws -> Bool {
+    static func isStream(_ track: AVAssetTrack) async throws -> Bool {
         try await BlockingIO.run { _ in splitsFrames(track) }
     }
 
