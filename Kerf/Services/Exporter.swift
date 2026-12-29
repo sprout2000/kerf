@@ -1045,8 +1045,8 @@ enum Exporter {
             // Such an export often needs another attempt. Leaves room for it, so that the progress never goes back.
             let changesSpeed = timeRange == nil ? false : await hasChangedSpeed(asset)
             // It can be in the export folder, which may have been moved.
-            @Sendable func removeWorkFolder() {
-                WorkFolders().remove(workFolder, at: work.movedURL, id: workFolderID)
+            @Sendable func removeWorkFolder(mayGetFile: Bool) {
+                WorkFolders().remove(workFolder, at: work.movedURL, id: workFolderID, mayGetFile: mayGetFile)
             }
             do {
                 session.outputURL = try await work.currentURL.appendingPathComponent(name)
@@ -1079,12 +1079,12 @@ enum Exporter {
                 }
                 let saved = try await moveIntoPlace(name, from: work, to: folder, suffix: suffix)
                 // Not waited for: cancelling meanwhile could make the saved file count as cancelled.
-                DispatchQueue(label: "Exporter", qos: .utility).async(execute: removeWorkFolder)
+                DispatchQueue(label: "Exporter", qos: .utility).async { removeWorkFolder(mayGetFile: false) }
                 // The caller may have given up, and another export may be showing its progress.
                 if !Task.isCancelled { progress(1) }
                 return saved
             } catch {
-                try? await BlockingIO.runToEnd(removeWorkFolder)
+                try? await BlockingIO.runToEnd { removeWorkFolder(mayGetFile: true) }
                 if case ExportError.incompleteVideo = error, let timeRange {
                     throw await whatIsIncomplete(in: asset, source: source, ranges: [timeRange], fileType: fileType)
                 }

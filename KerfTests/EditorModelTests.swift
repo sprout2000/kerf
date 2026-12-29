@@ -2982,6 +2982,14 @@ final class EditorModelTests {
         #expect(isMentioned)
     }
 
+    /// Segments can overlap, and there can be hundreds.
+    @Test func onlyAFewTimesAreListed() {
+        #expect(EditorModel.list(ofTimes: [1, 1, 2, 1]) == ["00:00:01.000", "00:00:02.000"].formatted(.list(type: .and)))
+        let ten = (0..<10).map { TimeFormat.string(Double($0)) }
+        #expect(EditorModel.list(ofTimes: (0..<10).map(Double.init) + [3]) == ten.formatted(.list(type: .and)))
+        #expect(EditorModel.list(ofTimes: (0..<300).map(Double.init)) == ten.joined(separator: ", ") + ", …")
+    }
+
     /// The export itself reports no error.
     @Test(arguments: [ExportMode.separate, .merge])
     func lostPicturesAreMentioned(mode: ExportMode) async throws {

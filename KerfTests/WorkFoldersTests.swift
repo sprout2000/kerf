@@ -357,6 +357,119 @@ final class WorkFoldersTests {
         let made = try folders.make(for: exports.appendingPathComponent("a.mov"))
         #expect(exists(made.appendingPathComponent(".kerf-export")))
         #expect(try FileManager.default.contentsOfDirectory(atPath: exports.path) == [made.lastPathComponent])
+
+        // It stays, but there aren't more with each export.
+        let video = made.appendingPathComponent("a.mov")
+        try Data([1]).write(to: video)
+        #expect(try folders.make(for: exports.appendingPathComponent("b.mov")) != made)
+        folders.remove(made, at: made, id: nil)
+        #expect(!exists(video))
+        let id = folders.id(of: made)
+        #expect(try next.make(for: exports.appendingPathComponent("c.mov")) == made)
+        #expect(folders.id(of: made) != id)
+        #expect(!next.leftovers { _ in true }.map(\.path).contains(made.path))
+
+        // In the same launch, a cancelled session may still create its file.
+        next.remove(made, at: made, id: nil)
+        let other = try next.make(for: exports.appendingPathComponent("d.mov"))
+        #expect(other != made)
+        next.remove(other, at: other, id: nil, mayGetFile: false)
+        #expect(try next.make(for: exports.appendingPathComponent("e.mov")) == other)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: exports.path).count == 3)
+    }
+
+    /// As with the folder of the videos, which has the work folder if the disk has no other place for it.
+    @Test(arguments: [false, true])
+    func aFolderIsFoundIfItWasMoved(isOnOtherDisk: Bool) throws {
+        let volume = folder.appendingPathComponent("volume")
+        if isOnOtherDisk {
+            try hdiutil("attach", makeDisk("disk").path, "-nobrowse", "-mountpoint", volume.path)
+        } else {
+            try FileManager.default.createDirectory(at: volume, withIntermediateDirectories: false)
+        }
+        defer { if isOnOtherDisk { try? hdiutil("detach", volume.path, "-force") } }
+        let exports = volume.appendingPathComponent("Exports"), renamed = volume.appendingPathComponent("Renamed")
+        let left = exports.appendingPathComponent(".kerf-1")
+        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+        try Data("1".utf8).write(to: left.appendingPathComponent(".kerf-export"))
+        try Data([1]).write(to: left.appendingPathComponent("a.mov"))
+        folders.remember(left, volume: WorkFolders.volume(of: left), id: "1")
+        try FileManager.default.moveItem(at: exports, to: renamed)
+
+        removeLeftovers()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: renamed.path).isEmpty)
+        #expect(next.leftovers().isEmpty)
+    }
+
+    /// The disk in the old place can be a copy with the same ID, while the first one isn't connected.
+    @Test func aFolderMissingOnAnotherDiskIsRememberedForAWhile() throws {
+        let volume = folder.appendingPathComponent("volume")
+        let (disk, copy) = (try makeDisk("disk"), folder.appendingPathComponent("copy.dmg"))
+        try FileManager.default.copyItem(at: disk, to: copy)
+        defer { try? hdiutil("detach", volume.path, "-force") }
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        try hdiutil("detach", volume.path, "-force")
+
+        try hdiutil("attach", copy.path, "-nobrowse", "-mountpoint", volume.path)
+        try #require(!exists(left))
+        removeLeftovers()
+        #expect(next.leftovers().map(\.path) == [left.path])
+        var later = next
+        later.now = { Date(timeIntervalSinceNow: 20 * 24 * 60 * 60) }
+        later.removeLeftover(left)
+        #expect(next.leftovers().map(\.path) == [left.path])
+        try hdiutil("detach", volume.path, "-force")
+
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        try #require(exists(left))
+        removeLeftovers()
+        #expect(!exists(left))
+        #expect(next.leftovers().isEmpty)
+
+        folders.remember(left, volume: WorkFolders.volume(of: volume))
+        removeLeftovers()
+        #expect(next.leftovers().map(\.path) == [left.path])
+        later.now = { Date(timeIntervalSinceNow: 40 * 24 * 60 * 60) }
+        later.removeLeftover(left)
+        #expect(next.leftovers().isEmpty)
+    }
+
+    /// The server's address can change, as in another network.
+    @Test func sharesAreRecognizedByTheirName() {
+        let share = "//me@server._smb._tcp.local/Videos"
+        #expect(WorkFolders.isSameShare("//me@192.168.1.2/Videos", share))
+        #expect(!WorkFolders.isSameShare("//me@192.168.1.2/Music", share))
+        #expect(!WorkFolders.isSameShare("6214C961-6467-495E-A4E6-7310AB3C2B79", share))
+        #expect(WorkFolders.isSameShare("server:/Videos", "other:/Videos"))
+    }
+
+    /// As when another copy of the app is about to use it.
+    @Test func aLockedFolderIsRemovedOnceItIsUnlocked() async throws {
+        let left = try folders.make(for: folder.appendingPathComponent("a.mov"))
+        let marker = left.appendingPathComponent(".kerf-export")
+        let descriptor = open(marker.path, O_RDONLY)
+        try #require(flock(descriptor, LOCK_EX) == 0)
+        next.removeLeftovers()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(exists(left))
+        // It's used by that one now.
+        try Data("newer".utf8).write(to: marker)
+        folders.remember(left, volume: WorkFolders.volume(of: left), id: "newer")
+        close(descriptor)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(exists(marker))
+        #expect(folders.id(of: left) == "newer")
+        folders.remove(left, at: left, id: "newer")
+        #expect(!exists(left))
+    }
+
+    /// Several disks can be connected at the same time.
+    @MainActor @Test func removingLeftoversSeveralTimesAtOnceWorks() async throws {
+        let left = try (0..<4).map { try folders.make(for: folder.appendingPathComponent("\($0).mov")) }
+        for _ in 0..<20 { next.removeLeftovers() }
+        try await wait(for: "the leftovers to be removed") { next.leftovers().isEmpty }
+        #expect(!left.contains(where: exists))
     }
 
     /// As on a shared disk, which another Mac exports to.

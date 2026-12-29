@@ -122,7 +122,8 @@ struct FrameStepper {
 
     /// When the frame shown at `time` starts and ends.
     func frameRange(at time: CMTime) -> CMTimeRange {
-        let next = self.time(from: time, by: 1)
+        // Even if the next stop is a little later; see `time(from:by:)`.
+        let next = min(next(after: time).time, duration)
         return CMTimeRange(start: self.time(from: next, by: -1), end: next)
     }
 
@@ -203,23 +204,33 @@ struct FrameStepper {
     func time(from time: CMTime, by count: Int) -> CMTime {
         var time = time
         for _ in 0..<abs(count) {
-            time = count > 0 ? next(after: time) : previous(before: time)
+            if count > 0 {
+                let next = next(after: time)
+                // An edit may start right before a frame.
+                time = (next.isFrame ? nil : frameStart(at: next.time)) ?? next.time
+            } else {
+                time = previous(before: time)
+            }
         }
         return CMTimeClampToRange(time, range: CMTimeRange(start: .zero, end: duration))
     }
 
-    private func next(after time: CMTime) -> CMTime {
+    /// When the frame shown at `time` ends, and whether that's where another one of the same edit starts.
+    private func next(after time: CMTime) -> (time: CMTime, isFrame: Bool) {
         let shown = time + tolerance
         guard let edit = edits.last(where: { $0.target.containsTime(shown) }) else {
             let nextStart = edits.map(\.target.start).first { $0 > shown } ?? duration
-            return min(time + typicalFrame, nextStart)
+            return (min(time + typicalFrame, nextStart), false)
         }
-        guard let cursor = cursor(at: shown, in: edit) else { return time + typicalFrame }
+        guard let cursor = cursor(at: shown, in: edit) else { return (time + typicalFrame, false) }
         // Before the first frame, the cursor is already on the next one.
-        if cursor.presentationTimeStamp <= mediaTime(shown, in: edit),
-           cursor.stepInPresentationOrder(byCount: 1) != 1 { return edit.target.end }
-        guard cursor.presentationTimeStamp < edit.source.end else { return edit.target.end }
-        return timelineTime(cursor.presentationTimeStamp, in: edit)
+        if cursor.presentationTimeStamp > mediaTime(shown, in: edit) || cursor.stepInPresentationOrder(byCount: 1) == 1,
+           cursor.presentationTimeStamp < edit.source.end {
+            let start = timelineTime(cursor.presentationTimeStamp, in: edit)
+            // Otherwise it's too short to stop there; see `previous`.
+            if start < edit.target.end - tolerance { return (start, true) }
+        }
+        return (edit.target.end, false)
     }
 
     private func previous(before time: CMTime) -> CMTime {
