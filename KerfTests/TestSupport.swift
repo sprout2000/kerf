@@ -350,9 +350,16 @@ enum TestVideo {
             samples[index].sampleAttachments[0][.partialSync] = true
         }
         let url = folder.appendingPathComponent("partial.mov")
+        try await write(samples, to: url)
+        return url
+    }
+
+    /// Writes compressed frames as they are, in groups of `groupDuration` if it's given.
+    static func write(_ samples: [CMSampleBuffer], to url: URL, groupDuration: CMTime? = nil) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: nil,
                                        sourceFormatHint: samples[0].formatDescription)
+        if let groupDuration { input.preferredMediaChunkDuration = groupDuration }
         writer.add(input)
         guard writer.startWriting() else { throw TestSupportError.writerFailed(writer.error) }
         writer.startSession(atSourceTime: .zero)
@@ -363,7 +370,6 @@ enum TestVideo {
         input.markAsFinished()
         await writer.finishWriting()
         guard writer.status == .completed else { throw TestSupportError.writerFailed(writer.error) }
-        return url
     }
 
     /// Makes the file end before the group of frames, or of sound in another track, that `pick` returns for the number of groups.

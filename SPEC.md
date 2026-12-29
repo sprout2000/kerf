@@ -67,7 +67,7 @@ After opening a video, Kerf scans the whole file in the background. Editing and 
 
 - **Keyframes** are shown as ticks on the timeline.
 - **Missing parts**, such as after a download that stopped early, can't be exported. Neither can segments that include them.
-- **Damaged parts** are H.264 or HEVC frames that are clearly broken. They can be exported, but stay damaged. Small damage isn't detected. In TS files, macOS sometimes can't read all pictures after damage. The part from there to the end is marked as damaged, too.
+- **Damaged parts** are H.264 or HEVC frames that are clearly broken. They can be exported, but stay damaged. Small damage isn't detected. In TS files, macOS sometimes can't read all pictures after damage. The part from there to the end is marked as damaged, too. If H.264 frames that others need are gone from a TS file, the part up to the next keyframe is marked as well.
 
 Missing and damaged parts are hatched on the timeline, with lines in opposite directions, and a notice appears in the sidebar.
 
@@ -219,6 +219,10 @@ macOS plays the AC-3 sound of a merged file about 6 milliseconds too early after
 - **Timecode** is kept only in MOV files, and not if merged ranges have gaps or overlap.
 - **Chapters** are kept in MOV and M4V files, but not in MP4.
 - The options say so if timecode or chapters will be left out.
+
+### H.264 videos with open GOPs
+
+In some H.264 videos, such as those made by x264 with `open-gop`, frames shown before a keyframe are stored after it and need earlier ones. macOS can only play such videos from a keyframe without these (an IDR frame), often just the first one. Exports that start anywhere else and go on past such a keyframe are complete, but QuickTime Player shows hardly any picture from them. The options warn about it. Some of these videos play anyway.
 
 ### File names
 

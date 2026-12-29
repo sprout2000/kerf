@@ -179,11 +179,13 @@ enum Exporter {
         // The exported file rounds the cuts of a track to its time scale. The default, often 600, doesn't fit
         // the frames of a video with 144 fps, for example. With many cuts, the rounding adds up, and subtitles
         // would drift away from the video. So they use the same scale, up to a limit.
-        let videoScale = try await tracks.first { $0.mediaType == .video }?.load(.naturalTimeScale)
+        let mainVideo = tracks.first { $0.mediaType == .video }
+        let videoScale = try await mainVideo?.load(.naturalTimeScale)
         let timescale = FrameStepper.timescale(for: videoScale ?? 0)
         // Files store how long a text is shown in 32 bits. With a finer scale, the export of a long one fails.
         let longestText = try await max(1, asset.load(.duration).seconds.rounded(.up))
-        let textScale = min(timescale, 90_000, CMTimeScale(max(1, Double(Int32.max) / longestText)))
+        let longestScale = CMTimeScale(max(1, Double(Int32.max) / longestText))
+        let textScale = min(timescale, 90_000, longestScale)
 
         var pairs: [(source: AVAssetTrack, copy: AVAssetTrack, target: AVMutableCompositionTrack,
                      range: CMTimeRange)] = []
@@ -195,7 +197,10 @@ enum Exporter {
                                                            preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw ExportError.failed }
             switch track.mediaType {
-            case .video: target.naturalTimeScale = timescale
+            case .video where track.trackID == mainVideo?.trackID: target.naturalTimeScale = timescale
+            // Others can show a picture for as long as a text, such as those of chapters. Their own scale fits.
+            case .video:
+                target.naturalTimeScale = try await min(timescale, max(longestScale, track.load(.naturalTimeScale)))
             // Sound has a fine one of its own, and timecode counts frames in its own.
             case .audio, .timecode: break
             default: target.naturalTimeScale = textScale
@@ -952,7 +957,7 @@ enum Exporter {
                 assetToRead = try await TransportStream.ownAsset(for: asset, reading: [timeRange],
                                                                  at: source?.currentURL) ?? asset
             }
-            let (session, workFolder, work) = try await BlockingIO.runToEnd { [assetToRead] in
+            let (session, workFolder, workFolderID, work) = try await BlockingIO.runToEnd { [assetToRead] in
                 guard let session = AVAssetExportSession(asset: assetToRead, presetName: AVAssetExportPresetPassthrough)
                 else { throw ExportError.sessionUnavailable }
                 guard session.supportedFileTypes.contains(fileType) else {
@@ -966,12 +971,14 @@ enum Exporter {
                 // A cancelled session can still create its file late, and `url` may have been taken by
                 // another app in the meantime; neither may leave or delete anything at `url`.
                 let workFolder = try makeWorkFolder(url)
-                return (session, workFolder, FollowedItem(workFolder))
+                return (session, workFolder, WorkFolders().id(of: workFolder), FollowedItem(workFolder))
             }
             // Leaves room for another attempt, so that the progress never goes back.
             let mayTryAgain = timeRange == nil ? false : await hasChangedSpeed(asset)
             // It can be in the export folder, which may have been moved.
-            @Sendable func removeWorkFolder() { WorkFolders().remove(workFolder, at: work.movedURL) }
+            @Sendable func removeWorkFolder() {
+                WorkFolders().remove(workFolder, at: work.movedURL, id: workFolderID)
+            }
             do {
                 session.outputURL = try await work.currentURL.appendingPathComponent(name)
                 session.outputFileType = fileType

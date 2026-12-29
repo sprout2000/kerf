@@ -165,6 +165,10 @@ final class EditorModel: ObservableObject {
     }
     /// The parts with damaged frames, in order. They can be exported, but stay damaged.
     @Published private(set) var damagedRanges: [ClosedRange<Double>] = []
+    /// In order; see `KeyframeScanner.Result`.
+    private var openKeyframes: [CMTime] = []
+    /// The rest of `keyframeTimes`.
+    private var closedKeyframes: [CMTime] = []
     private var assetDuration = CMTime.zero
     /// A multiple of the video track's timescale, so frame times convert without rounding.
     private var timescale: CMTimeScale = 90_000
@@ -343,7 +347,8 @@ final class EditorModel: ObservableObject {
     /// Opening, playback and edits wait while an export's options or progress cover the window:
     /// what is exported must not change unseen. The same goes for the question whether to discard
     /// the segments. Nor can anything be started while quitting.
-    var canOpen: Bool { !isExporting && !isExportSheetPresented && !isConfirmingDiscard && !isQuitting }
+    var canOpen: Bool { !isBusy && !isExportSheetPresented }
+    private var isBusy: Bool { isExporting || isConfirmingDiscard || isQuitting }
     /// Not behind a message either: it may name segments by their numbers. All edits check this themselves, as
     /// a button that was pressed before the message opened still acts when it's released.
     var canEdit: Bool { hasVideo && canOpen && errorMessage == nil && exportResult == nil }
@@ -587,6 +592,8 @@ final class EditorModel: ObservableObject {
             self.hasChapters = !chapterLocales.isEmpty
             self.keyframeTimes = []
             self.damagedRanges = []
+            self.openKeyframes = []
+            self.closedKeyframes = []
             if isBack {
                 // So is the folder, if it's on the same disk.
                 if let volume, let folder = chosenExportFolder {
@@ -664,6 +671,13 @@ final class EditorModel: ObservableObject {
     private func setScanResult(_ result: KeyframeScanner.Result) {
         keyframeTimes = frameStepper?.undoingRounding(of: result.keyframes) ?? result.keyframes
         damagedRanges = seconds(of: result.damaged)
+        openKeyframes = result.openKeyframes.sorted()
+        // Only once, as there can be tens of thousands. The times can differ due to rounding.
+        var rest = openKeyframes[...]
+        closedKeyframes = keyframeTimes.filter { time in
+            rest = rest.drop { $0 < time - KeyframeScanner.roundingGap }
+            return rest.first.map { $0 > time + KeyframeScanner.roundingGap } ?? true
+        }
     }
 
     private func seconds(of ranges: [CMTimeRange]) -> [ClosedRange<Double>] {
@@ -779,7 +793,8 @@ final class EditorModel: ObservableObject {
     }
 
     func togglePlay() {
-        guard readableAsset() != nil else { return }
+        // Playback couldn't be stopped behind the export options.
+        guard canOpen, readableAsset() != nil else { return }
         if player.currentItem?.status == .failed {
             playbackFailed(of: player.currentItem)
         } else if player.timeControlStatus == .paused {
@@ -1159,6 +1174,12 @@ final class EditorModel: ObservableObject {
         startingWithPicture(range(for: segment, cutMode: cutMode))
     }
 
+    /// What an export of these segments, sorted by start, contains.
+    private func exportRanges(of segments: [Segment], mode: ExportMode, cutMode: CutMode) -> [CMTimeRange] {
+        mode == .merge ? merge(segments, cutMode: cutMode).ranges
+            : segments.map { exportRange(for: $0, cutMode: cutMode) }
+    }
+
     /// Starts a few frames earlier if the first ones would be left out; see `FrameStepper.exportableStart`.
     /// But not before `previousEnd`, where the previous range of a merge ends, if that is earlier: the frames up
     /// to there would play twice, while a range that goes right on needs no other start.
@@ -1263,18 +1284,45 @@ final class EditorModel: ObservableObject {
         return !Exporter.keepsChapters(in: Exporter.fileType(for: container, source: url).0)
     }
 
+    /// Whether macOS may show hardly any picture from an export with these options, although it's complete: its
+    /// decoder can't get over the open keyframes of some H.264 videos unless it starts at another keyframe.
+    func mayNotPlayOnMac(mode: ExportMode, cutMode: CutMode) -> Bool {
+        guard !openKeyframes.isEmpty else { return false }
+        let tolerance = KeyframeScanner.roundingGap
+        var ranges = exportRanges(of: enabledSegments, mode: mode, cutMode: cutMode)
+        if mode == .merge {
+            // Where one goes right on after another, playback does too.
+            ranges = ranges.reduce(into: []) { joined, range in
+                if let last = joined.last, last.end == range.start {
+                    joined[joined.count - 1] = CMTimeRange(start: last.start, end: range.end)
+                } else {
+                    joined.append(range)
+                }
+            }
+        }
+        return ranges.contains { range in
+            // The sound may start before the video.
+            let firstShown = max(range.start, frameStepper?.firstFrame ?? .zero)
+            let start = closedKeyframes.last { $0 <= firstShown + tolerance }
+            if let start, firstShown <= start + tolerance { return false }
+            return openKeyframes.contains { $0 > (start ?? .negativeInfinity) && $0 < range.end }
+        }
+    }
+
     func presentExportSheet() {
         restoreWindows()
         // Such as an alert. The options might never be shown, but everything would wait for them.
         // Between two errors, no alert is open for a moment.
         guard errors.isEmpty, !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { beep(); return }
-        guard readableAsset() != nil else { return }
+        guard canEdit, readableAsset() != nil else { return }
         // It couldn't be stopped behind the sheet.
         player.pause()
         isExportSheetPresented = true
     }
 
     func export(with options: ExportOptions) {
+        // Another video may have closed the options, or be asking about the segments, while the button was pressed.
+        guard isExportSheetPresented, !isBusy else { return }
         guard let asset = readableAsset(), let url else { return }
         // An edge may still be dragged. The list would only be sorted afterwards, and errors name its rows.
         sortSegments()
@@ -1290,9 +1338,7 @@ final class EditorModel: ObservableObject {
         let baseName = url.deletingPathExtension().lastPathComponent
         // As in the list.
         let numbers = selected.map { segment in (segments.firstIndex { $0.id == segment.id } ?? 0) + 1 }
-        let ranges = options.mode == .merge
-            ? merge(selected, cutMode: options.cutMode).ranges
-            : selected.map { exportRange(for: $0, cutMode: options.cutMode) }
+        let ranges = exportRanges(of: selected, mode: options.mode, cutMode: options.cutMode)
 
         /// Not on the main thread: if the folder's volume doesn't respond, this waits for it.
         func freeName(in folder: FollowedItem, suffix: String) async throws -> String {

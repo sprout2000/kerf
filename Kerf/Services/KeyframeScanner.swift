@@ -16,6 +16,9 @@ enum KeyframeScanner {
         /// asset's timeline. They can be exported, but can't be played properly. In an incomplete video,
         /// only those before the first missing frame.
         var damaged: [CMTimeRange] = []
+        /// Those of the keyframes that frames shown before them are stored after, in H.264. If an export starts
+        /// before or at one, but not at another keyframe, macOS shows hardly any picture from it.
+        var openKeyframes: [CMTime] = []
     }
 
     /// The file ends before some of its frames or sound.
@@ -119,7 +122,12 @@ enum KeyframeScanner {
 
             var times: [CMTime] = []
             var damage = Damage()
+            // Only streams lose whole frames without a trace: other files list them all.
+            var stream = TransportStream.splitsFrames(track) ? StreamFrames() : nil
             var hasKeyframes = false
+            var openKeyframes: [CMTime] = []
+            /// The last keyframe, if it may be an open one.
+            var candidate: (shown: CMTime, output: CMTime)?
             // The reader often stops at missing frames without an error, but only marks the real end with
             // `permanentEmptyMedia`, and never in some formats, such as AVI. With several edits, the times
             // can't tell: an earlier one, or its hidden frames, may reach the last frame.
@@ -141,22 +149,36 @@ enum KeyframeScanner {
                 let isSync = isKeyframe(attachments)
                 if isSync { hasKeyframes = true }
                 damage.add(sample)
+                stream?.add(sample, decodeTime: lastRead, isSync: isSync)
                 // Only decoded to reach later frames; an edit list hides it.
                 let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
+                if isSync {
+                    candidate = FrameChecker.isH264WithoutIDR(sample)
+                        ? (sample.presentationTimeStamp, sample.outputPresentationTimeStamp) : nil
+                } else if let open = candidate, sample.presentationTimeStamp < open.shown {
+                    if open.output.isNumeric { openKeyframes.append(open.output) }
+                    candidate = nil
+                }
                 if isSync, !isHidden {
                     let t = sample.outputPresentationTimeStamp
                     if t.isNumeric { times.append(t) }
                 }
             }
-            let damaged = shown(damage.parts, across: damage.isReordered ? reorderingGap : roundingGap, edits: edits)
+            let gap = damage.isReordered ? reorderingGap : roundingGap
+            let damaged = merged(shown(damage.parts, across: gap, edits: edits)
+                + shown(stream?.lostParts() ?? [], edits: edits))
             if reader.status == .failed || !isComplete {
                 let (isAtEnd, missing, keyframes) = try missingFrames(
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, file: file,
                     isCancelled: isCancelled)
+                // The kind of those after the last frame read isn't known. They're most likely like the others.
+                if !openKeyframes.isEmpty {
+                    openKeyframes += keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: edits) }
+                }
                 if !missing.isEmpty {
                     // Not those read above: there can be more after the missing frames.
                     return (Result(keyframes: keyframes.flatMap { shown($0, edits: edits) }.sorted(),
-                                   damaged: damaged),
+                                   damaged: damaged, openKeyframes: openKeyframes),
                             shown(missing, across: reorderingGap, edits: edits))
                 }
                 // After damage in a transport stream, the reader can stop early even though the file is there.
@@ -167,12 +189,13 @@ enum KeyframeScanner {
                     let rest = CMTimeRange(start: end, end: max(end, edits[0].source.end))
                     let later = keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: edits) }
                     return (Result(keyframes: (times + later).sorted(),
-                                   damaged: merged(damaged + shown([rest], edits: edits))), [])
+                                   damaged: merged(damaged + shown([rest], edits: edits)),
+                                   openKeyframes: openKeyframes), [])
                 }
                 if reader.status == .failed || !isAtEnd { throw reader.error ?? CocoaError(.fileReadUnknown) }
             }
             guard hasKeyframes else { throw CocoaError(.fileReadCorruptFile) }
-            return (Result(keyframes: times.sorted(), damaged: damaged), [])
+            return (Result(keyframes: times.sorted(), damaged: damaged, openKeyframes: openKeyframes), [])
         }
     }
 
@@ -233,6 +256,52 @@ enum KeyframeScanner {
             }
             guard isOngoing || isDamaged || end.map({ start < $0 }) == true else { return }
             KeyframeScanner.add(CMTimeRange(start: start, duration: sample.duration), to: &parts)
+        }
+    }
+
+    /// Notices H.264 frames that a damaged transport stream lost altogether: the reader just goes on after them.
+    struct StreamFrames {
+        /// The times are in seconds, to keep them small: there can be millions. `followsLoss` is nil if it isn't known.
+        private var frames: [(decoded: Double, shown: Double, isSync: Bool, followsLoss: Bool?)] = []
+        private var numbers = H264FrameNumbers()
+
+        mutating func add(_ sample: CMSampleBuffer, decodeTime: CMTime, isSync: Bool) {
+            let shown = sample.presentationTimeStamp
+            guard decodeTime.isNumeric, shown.isNumeric else { return }
+            add(decoded: decodeTime.seconds, shown: shown.seconds, isSync: isSync,
+                followsLoss: numbers.followsLoss(sample))
+        }
+
+        mutating func add(decoded: Double, shown: Double, isSync: Bool, followsLoss: Bool?) {
+            frames.append((decoded, shown, isSync, followsLoss))
+        }
+
+        /// From each gap to the next keyframe, as the frames up to it build on the lost ones. Gaps alone don't
+        /// count: the frame rate may vary, or a recorder may have skipped frames.
+        func lostParts() -> [CMTimeRange] {
+            guard frames.contains(where: { $0.followsLoss == true }) else { return [] }
+            // Unlike the times they're shown at, those of decoding are in order.
+            let steps = zip(frames, frames.dropFirst()).map { $1.decoded - $0.decoded }
+            let typical = steps.sorted()[steps.count / 2]
+            guard typical > 0 else { return [] }
+            let gaps = steps.indices.filter { index in
+                steps[index] > typical * 1.5
+                    && frames[(index + 1)...].lazy.compactMap(\.followsLoss).first == true
+            }
+            // How long after decoding a frame is shown at the earliest.
+            let delay = frames.map { $0.shown - $0.decoded }.min() ?? 0
+            var parts: [CMTimeRange] = []
+            var next = frames.endIndex
+            var nextKeyframe = (frames.map(\.shown).max() ?? 0) + typical
+            for gap in gaps.reversed() {
+                if let keyframe = frames[(gap + 1)..<next].first(where: \.isSync) { nextKeyframe = keyframe.shown }
+                next = gap + 1
+                let start = frames[gap].decoded + typical + delay
+                guard start < nextKeyframe else { continue }
+                parts.append(CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 90_000),
+                                         end: CMTime(seconds: nextKeyframe, preferredTimescale: 90_000)))
+            }
+            return parts.reversed()
         }
     }
 

@@ -1328,6 +1328,53 @@ final class EditorModelTests {
         #expect(try await TestVideo.videoCodec(of: precise) == kCMVideoCodecType_H264)
     }
 
+    /// The system plays such a video from its first keyframe, but not from later ones.
+    @Test func exportsThatMayNotPlayOnMacAreNoticed() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(!model.mayNotPlayOnMac(mode: .separate, cutMode: .precise))
+        let video = try TestVideo.makeWithOpenKeyframes(in: folder)
+        try #require(await model.load(video))
+        try await waitForKeyframes()
+        try #require(model.keyframeTimes.count == 3)
+
+        func expect(_ start: Double, _ end: Double, mayNotPlay: Bool, _ cutMode: CutMode = .precise) {
+            model.segments = [Segment(start: start, end: end, colorIndex: 0)]
+            for mode in [ExportMode.separate, .merge] {
+                #expect(model.mayNotPlayOnMac(mode: mode, cutMode: cutMode) == mayNotPlay, "\(start) to \(end)")
+            }
+        }
+        expect(0, 1, mayNotPlay: false)
+        expect(0.1, 0.25, mayNotPlay: false)
+        expect(0.1, 1, mayNotPlay: true)
+        expect(0.1, 1, mayNotPlay: false, .keyframe)
+        expect(0.5, 0.6, mayNotPlay: true)
+        expect(0.5, 1, mayNotPlay: true, .keyframe)
+
+        // Two parts that go on without a cut play like one.
+        model.segments = [Segment(start: 0, end: 0.5, colorIndex: 0), Segment(start: 0.5, end: 1, colorIndex: 1)]
+        #expect(!model.mayNotPlayOnMac(mode: .merge, cutMode: .precise))
+        #expect(model.mayNotPlayOnMac(mode: .separate, cutMode: .precise))
+
+        // The picture may start after the sound.
+        let late = folder.appendingPathComponent("late.mov")
+        try await TestVideo.combine([(video, .video)], to: late) { _, track in
+            track.insertEmptyTimeRange(CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 2)))
+        }
+        let lateModel = EditorModel()
+        try #require(await lateModel.load(late))
+        try await wait(for: "keyframes") { !lateModel.isScanningKeyframes }
+        try #require(lateModel.keyframeTimes.first.map { $0.seconds > 0.4 } == true)
+        #expect(!lateModel.mayNotPlayOnMac(mode: .separate, cutMode: .precise))
+        lateModel.segments = [Segment(start: 0.7, end: 1.5, colorIndex: 0)]
+        #expect(lateModel.mayNotPlayOnMac(mode: .separate, cutMode: .precise))
+
+        // So that the note can go if a later system can play them.
+        let output = folder.appendingPathComponent("cut.mov")
+        try await Exporter.export(asset: AVURLAsset(url: video), timeRange: range(0.5, 1), to: output, fileType: .mov) { _ in }
+        await #expect(throws: (any Error).self) { try await TestVideo.grayLevel(of: output, at: CMTime(value: 1, timescale: 10)) }
+    }
+
     // MARK: Merge ranges
 
     /// The frames just before a keyframe need the GOP before, which the system leaves out of an export.
@@ -2628,6 +2675,7 @@ final class EditorModelTests {
 
     private func startExport(of model: EditorModel, to folder: URL, mode: ExportMode = .merge,
                              container: ContainerFormat = .mov) {
+        model.isExportSheetPresented = true
         model.export(with: ExportOptions(mode: mode, container: container, cutMode: .precise, folder: folder))
     }
 
@@ -2787,6 +2835,35 @@ final class EditorModelTests {
         model.isExportSheetPresented = false
         #expect(model.canEdit)
         #expect(model.open(source))
+    }
+
+    /// A button that was pressed before still acts when it's released.
+    @Test func nothingIsExportedOnceTheOptionsAreClosed() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let options = ExportOptions(mode: .merge, container: .mov, cutMode: .precise, folder: folder)
+        model.export(with: options)
+        #expect(!model.isExporting)
+
+        model.presentExportSheet()
+        model.togglePlay()
+        #expect(model.player.timeControlStatus == .paused)
+        model.isExportSheetPresented = false
+
+        // Nor behind the question whether to discard the segments.
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        var wasAsked = false
+        model.confirmDiscardingSegments = { [model] _ in
+            wasAsked = true
+            model.presentExportSheet()
+            #expect(!model.isExportSheetPresented)
+            model.export(with: options)
+            #expect(!model.isExporting)
+            return false
+        }
+        #expect(await !model.load(source))
+        #expect(wasAsked)
     }
 
     @Test func theExportOptionsPausePlayback() {

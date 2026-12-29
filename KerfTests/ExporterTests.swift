@@ -173,6 +173,28 @@ final class ExporterExportTests {
         #expect(isApproximately(shown, 590))
     }
 
+    /// The same goes for pictures of another video track, such as those of chapters.
+    @Test(arguments: [AVFileType.mov, .mp4])
+    func aLongPictureBesideAVideoWithAFineTimeScaleCanBeMerged(type: AVFileType) async throws {
+        let video = try await TestVideo.make(seconds: 2)
+        let picture = try await TestVideo.make(seconds: 3000, frameTimes: [0], keepsFrameOrder: true)
+        defer { for url in [video, picture] { try? FileManager.default.removeItem(at: url) } }
+        let source = folder.appendingPathComponent("source.mov")
+        try await TestVideo.combine([(video, .video), (picture, .video)], to: source) { index, track in
+            if index == 0 { track.naturalTimeScale = 1_000_000 }
+        }
+        let asset = AVURLAsset(url: source)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        try #require(tracks.count == 2)
+        try #require(try await tracks[0].load(.naturalTimeScale) == 1_000_000)
+
+        let output = folder.appendingPathComponent("merged.\(type == .mov ? "mov" : "mp4")")
+        try await Exporter.exportMerged(asset: asset, ranges: [range(0, 1), range(1.5, 3000)], to: output,
+                                        fileType: type) { _ in }
+        #expect(isApproximately(try await TestVideo.duration(of: output), 2999.5, tolerance: 0.1))
+        #expect(try await AVURLAsset(url: output).loadTracks(withMediaType: .video).count == 2)
+    }
+
     /// In the scale of this video, 32 bits hold less than seven hours.
     @Test func aSubtitleForManyHoursCanBeMerged() async throws {
         let hours = 7.0

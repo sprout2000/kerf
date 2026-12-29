@@ -4415,6 +4415,46 @@
         }
       }
     },
+    "QuickTime Player and other apps that rely on macOS may show hardly any picture from the exported video, because of how the original was encoded. Some other players can play it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "QuickTime Player und andere Apps, die macOS zur Wiedergabe verwenden, zeigen vom exportierten Video möglicherweise kaum ein Bild. Das liegt an der Codierung des Originals. Einige andere Player können es abspielen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Es posible que QuickTime Player y otras apps que dependen de macOS apenas muestren imagen del vídeo exportado, debido a cómo se codificó el original. Otros reproductores sí pueden reproducirlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "QuickTime Player et les autres apps qui s’appuient sur macOS risquent de n’afficher presque aucune image de la vidéo exportée, en raison de l’encodage de l’original. Certains autres lecteurs peuvent la lire."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元の動画のエンコード方法が原因で、QuickTime Player など macOS の機能で再生するアプリでは、書き出した動画の映像がほとんど表示されないことがあります。ほかのプレーヤーでは再生できる場合があります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O QuickTime Player e outros apps que dependem do macOS podem não mostrar quase nenhuma imagem do vídeo exportado, devido à forma como o original foi codificado. Alguns outros players conseguem reproduzi-lo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "由于原视频的编码方式，QuickTime Player 等依赖 macOS 播放的 App 可能几乎无法显示导出视频的画面。部分其他播放器可以播放。"
+          }
+        }
+      }
+    },
     "Same as source (.%@)" : {
       "localizations" : {
         "de" : {

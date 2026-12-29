@@ -355,6 +355,68 @@ final class KeyframeScannerTests {
         #expect(isApproximately(try #require(result.damaged.last).end.seconds, end, tolerance: 0.2))
     }
 
+    /// The reader goes on after them without an error. The frames up to the next keyframe build on them.
+    @Test(arguments: [40..<44, 43..<50])
+    func framesThatATransportStreamLostAreDamaged(lost: Range<Int>) async throws {
+        let video = try await TestVideo.make(seconds: 4, keyframeInterval: 30)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, lost: Set(lost), in: folder)
+        let result = try await result(stream)
+        let start = try await AVURLAsset(url: stream).loadTracks(withMediaType: .video)[0].load(.timeRange).start.seconds
+        try #require(result.damaged.count == 1, "\(result.damaged)")
+        #expect(isApproximately(result.damaged[0].start.seconds - start, Double(lost.lowerBound) / 30))
+        #expect(isApproximately(result.damaged[0].end.seconds - start, 2))
+        #expect(result.keyframes.count == 4)
+    }
+
+    @Test func manyLostFramesAreAllNoticed() async throws {
+        let video = try await TestVideo.make(seconds: 4, keyframeInterval: 30)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let lost = Set(stride(from: 10, to: 120, by: 15))
+        let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, lost: lost, in: folder)
+        #expect(try await result(stream).damaged.count == 4)
+    }
+
+    /// As in a screen recording by a busy computer.
+    @Test func framesThatWereNeverRecordedAreNotCalledDamaged() async throws {
+        let times = (0..<120).filter { ![40, 41, 77].contains($0) }.map { Int64($0) * 20 }
+        let video = try await TestVideo.make(seconds: 4, keyframeInterval: 30, frameTimes: times, keepsFrameOrder: true)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, in: folder)
+        #expect(try await result(stream).damaged.isEmpty)
+    }
+
+    @Test func lostFramesAreFoundAroundALostKeyframe() {
+        // Keyframes every 10 frames. The one at 20 is among those lost. The first frame left is damaged.
+        var stream = KeyframeScanner.StreamFrames()
+        for index in 0..<60 where !(18..<23).contains(index) {
+            let time = Double(index) / 10
+            stream.add(decoded: time, shown: time + 0.2, isSync: index % 10 == 0,
+                       followsLoss: index == 23 ? nil : index == 24)
+        }
+        let parts = stream.lostParts()
+        #expect(parts.count == 1)
+        #expect(isApproximately(parts[0].start.seconds, 2))
+        #expect(isApproximately(parts[0].end.seconds, 3.2))
+        #expect(KeyframeScanner.StreamFrames().lostParts().isEmpty)
+    }
+
+    /// Where the reader stops, the rest of the keyframes are found in another way.
+    @Test func keyframesAfterAMissingPartCountAsOpenLikeTheOthers() async throws {
+        let original = try TestVideo.makeWithOpenKeyframes(in: folder)
+        let video = folder.appendingPathComponent("groups.mov")
+        try await TestVideo.write(TestVideo.samples(of: original, .video), to: video,
+                                  groupDuration: CMTime(value: 1, timescale: 10))
+        let all = try await result(video)
+        try #require(all.keyframes.count == 3 && all.openKeyframes.count == 2)
+        // After the second keyframe.
+        try TestVideo.moveFramesPastTheEnd(of: video) { $0 / 2 }
+        let found = try await incompleteVideo(video).found
+        let last = try #require(all.keyframes.last).seconds
+        #expect(isApproximately(try #require(found.keyframes.last).seconds, last))
+        #expect(isApproximately(try #require(found.openKeyframes.last).seconds, last))
+    }
+
     @Test func lostPicturesOfADamagedTransportStreamAreNoticed() async throws {
         let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 150, in: folder)
         let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -884,6 +946,17 @@ final class KeyframeScannerTests {
         } catch {
             #expect(!(error is KeyframeScanner.IncompleteVideo))
         }
+    }
+
+    @Test func openKeyframesAreFound() async throws {
+        let open = try await result(TestVideo.makeWithOpenKeyframes(in: folder))
+        #expect(open.keyframes.count == 3)
+        #expect(open.openKeyframes == Array(open.keyframes.dropFirst()))
+        // Reordered frames alone don't matter.
+        let video = try await TestVideo.make(seconds: 2, frameTimes: (0..<60).map { $0 * 20 })
+        defer { try? FileManager.default.removeItem(at: video) }
+        #expect(try await result(video).openKeyframes.isEmpty)
+        #expect(try await result(source).openKeyframes.isEmpty)
     }
 
     @Test func firstKeyframeIsAtZero() async throws {
