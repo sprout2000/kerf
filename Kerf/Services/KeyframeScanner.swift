@@ -110,24 +110,44 @@ enum KeyframeScanner {
     /// What was found in the frames that are there, and the parts that need missing ones.
     private static func scan(asset: AVAsset, track: AVAssetTrack, edits: [CMTimeMapping], file: SourceFile)
         async throws -> (result: Result, missing: [CMTimeRange]) {
+        let isStream = TransportStream.splitsFrames(track)
+        let isH264 = try await track.load(.formatDescriptions).contains { $0.mediaSubType == .h264 }
         // At the first missing frame, the reader fails and drops all frames it has read ahead, so it must stop
-        // before that one. Usually, the last frame is missing, too. If not, only the reader finds out.
-        var end = try await BlockingIO.run { isCancelled in
-            let (_, missing, _) = try missingFrames(of: track, after: .positiveInfinity, file: file,
-                                                    isCancelled: isCancelled)
-            return start(of: shown(missing, across: reorderingGap, edits: edits))
+        // before that one. Usually, the last frame is missing, too. If not, only the reader finds out, and what is
+        // before the missing part is read again. In streams, it isn't known where frames are.
+        var end: CMTime?
+        if !isStream {
+            do {
+                end = try await BlockingIO.run { isCancelled in
+                    let missing = try missingFrames(of: track, after: .positiveInfinity, file: file,
+                                                    isCancelled: isCancelled).missing
+                    return start(of: shown(missing, across: reorderingGap, edits: edits))
+                }
+            } catch let error as CancellationError {
+                throw error
+            } catch {
+                // The reader may still get to all frames.
+            }
         }
-        while true {
-            let found = try await scan(asset: asset, track: track, edits: edits, file: file, upTo: end)
-            guard let start = start(of: found.missing), end.map({ start < $0 }) ?? true else { return found }
-            end = start
+        func scan() async throws -> (result: Result, missing: [CMTimeRange]) {
+            try await self.scan(asset: asset, track: track, edits: edits, file: file, isStream: isStream,
+                                isH264: isH264, upTo: end)
         }
+        var found = try await scan()
+        // The file can grow meanwhile, as during a download, but not forever.
+        for _ in 0..<3 where start(of: found.missing) != end {
+            end = start(of: found.missing)
+            found = try await scan()
+        }
+        // The rest wasn't read.
+        if end != nil, found.missing.isEmpty { throw CocoaError(.fileReadUnknown) }
+        return found
     }
 
     private static func start(of ranges: [CMTimeRange]) -> CMTime? { ranges.map(\.start).min() }
 
     private static func scan(asset: AVAsset, track: AVAssetTrack, edits: [CMTimeMapping], file: SourceFile,
-                             upTo limit: CMTime?) async throws -> (result: Result, missing: [CMTimeRange]) {
+                             isStream: Bool, isH264: Bool, upTo limit: CMTime?) async throws -> (result: Result, missing: [CMTimeRange]) {
         try await BlockingIO.run { isCancelled in
             let reader = try AVAssetReader(asset: asset)
             if let limit { reader.timeRange = CMTimeRange(start: .zero, end: limit) }
@@ -136,13 +156,12 @@ enum KeyframeScanner {
             guard reader.canAdd(output) else { throw CocoaError(.fileReadUnknown) }
             reader.add(output)
             // An empty range can't be read.
-            let isEmpty = limit.map { $0 <= .zero } ?? false
-            guard isEmpty || reader.startReading() else {
+            let canRead = limit.map { $0 > .zero } ?? true
+            if canRead, !reader.startReading() {
                 throw reader.error ?? CocoaError(.fileReadUnknown)
             }
 
             var times: [CMTime] = []
-            let isStream = TransportStream.splitsFrames(track)
             var damage = Damage(isStream: isStream)
             // Only streams lose whole frames without a trace: other files list them all.
             var stream = isStream ? StreamFrames() : nil
@@ -156,7 +175,7 @@ enum KeyframeScanner {
             var isComplete = false
             var lastRead = CMTime.negativeInfinity
             var end = CMTime.negativeInfinity
-            while !isEmpty, let sample = output.copyNextSampleBuffer() {
+            while canRead, let sample = output.copyNextSampleBuffer() {
                 if isCancelled() {
                     // Not from another thread: that isn't allowed during `copyNextSampleBuffer`.
                     reader.cancelReading()
@@ -195,12 +214,18 @@ enum KeyframeScanner {
                 let (isAtEnd, missing, keyframes) = try missingFrames(
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, file: file,
                     isCancelled: isCancelled)
-                // The kind of those after the last frame read isn't known. They're most likely like the others.
                 let unread = keyframes.filter { $0.start >= end }
-                if !openKeyframes.isEmpty
-                    || unread.contains(where: { isOpenKeyframe(at: $0.start, of: track, asset: asset) }) {
+                if isH264 {
+                    // If others are open, these most likely are, too.
+                    let areOpen = !openKeyframes.isEmpty
                     let others = edits.filter { $0.source.duration != .zero }
-                    openKeyframes += unread.flatMap { shown($0, edits: others) }
+                    for keyframe in unread {
+                        if isCancelled() { throw CancellationError() }
+                        let times = shown(keyframe, edits: others)
+                        guard !times.isEmpty,
+                              areOpen || isOpenKeyframe(at: keyframe.start, of: track, asset: asset) else { continue }
+                        openKeyframes += times
+                    }
                 }
                 openKeyframes += stills.filter { isOpenKeyframe(at: $0.source.start, of: track, asset: asset) }
                     .map(\.target.start)
@@ -210,15 +235,15 @@ enum KeyframeScanner {
                                    damaged: damaged, openKeyframes: openKeyframes),
                             shown(missing, across: reorderingGap, edits: edits))
                 }
-                // The file has changed since the limit was found. The rest wasn't read.
-                guard limit == nil else { throw CocoaError(.fileReadUnknown) }
+                // The missing frames have arrived since the limit was found.
+                if limit != nil { return (Result(keyframes: []), []) }
                 // After damage in a transport stream, the reader can stop early even though the file is there.
                 // It does so at the same frame each time, unlike when the file can't be read for a moment.
                 if reader.status == .completed, !isAtEnd, hasKeyframes, edits.count == 1, end.isNumeric,
                    isStream, file.canRead,
                    try lastFrameRead(of: track, asset: asset, isCancelled: isCancelled) == lastRead {
                     let rest = CMTimeRange(start: end, end: max(end, edits[0].source.end))
-                    let later = keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: edits) }
+                    let later = unread.flatMap { shown($0, edits: edits) }
                     return (Result(keyframes: (times + later).sorted(),
                                    damaged: merged(damaged + shown([rest], edits: edits)),
                                    openKeyframes: openKeyframes), [])

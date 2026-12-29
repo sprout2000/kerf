@@ -445,6 +445,29 @@ final class KeyframeScannerTests {
         expect(found.openKeyframes.map(\.seconds).sorted(), toMatch: all.openKeyframes.map(\.seconds))
     }
 
+    /// As when a download ends just then. The scan may also end first.
+    @Test func framesThatArriveDuringTheScanAreRead() async throws {
+        let long = try await TestVideo.make(seconds: 20)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
+        let all = try await scan(video)
+        let data = try Data(contentsOf: video)
+        let size = data.count * 7 / 10
+        for delay in 0..<60 {
+            let file = folder.appendingPathComponent("\(delay).mp4")
+            try data.prefix(size).write(to: file)
+            let found = Task { try await self.scan(file) }
+            try await Task.sleep(for: .microseconds(500 + delay * 200))
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: data.suffix(from: size))
+            try handle.close()
+            do {
+                expect(try await found.value, toMatch: all)
+            } catch is KeyframeScanner.IncompleteVideo {}
+        }
+    }
+
     @Test func lostPicturesOfADamagedTransportStreamAreNoticed() async throws {
         let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 150, in: folder)
         let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
