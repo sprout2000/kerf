@@ -8,10 +8,10 @@ struct UnreadableSoundTests {
         return Data(bigEndian: UInt32(content.count + 8)) + Data(type.utf8) + content
     }
 
-    private func track(_ id: UInt8, _ type: String) -> Data {
+    private func track(_ id: UInt8, _ type: String, samples: UInt32 = 0) -> Data {
         box("trak", box("tkhd", Data(count: 15) + [id] + Data(count: 68)),
             box("mdia", box("hdlr", Data(count: 8) + Data(type.utf8) + Data(count: 13)),
-                box("minf", box("stbl", box("stsz", Data(count: 12))))))
+                box("minf", box("stbl", box("stsz", Data(count: 8) + Data(bigEndian: samples))))))
     }
 
     private func fragment(_ ids: [UInt8]) -> Data {
@@ -95,10 +95,11 @@ struct UnreadableSoundTests {
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         try handle.seek(toOffset: UInt64(start.count - 8 + size))
-        try handle.write(contentsOf: box("moov", track(1, "vide"), track(2, "soun")))
+        try handle.write(contentsOf: box("moov", track(1, "vide", samples: 1), track(2, "soun", samples: 1)))
 
         let file = try CountingFile(url)
-        #expect(!UnreadableSound.exists(in: file, besides: [1, 2]))
+        // So it was read up to the end.
+        #expect(UnreadableSound.exists(in: file, besides: [1]))
         #expect(file.bytesRead < 4096 && file.reads < 100, "\(file.bytesRead) bytes in \(file.reads) reads")
     }
 
