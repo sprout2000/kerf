@@ -343,7 +343,11 @@ enum Exporter {
         guard let id = used.first?.sourceTrackID,
               let original = try await source.loadTrack(withTrackID: id) else { return nil }
         // The source may have gaps of its own.
-        let filled = try await original.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
+        let filled = if original.mediaType == .video, try await TransportStream.isStream(original) {
+            [try await TransportStream.shownRange(of: original, in: source)]
+        } else {
+            try await original.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
+        }
         let parts = used.flatMap { segment in filled.map { $0.intersection(segment.timeMapping.source) } }
             .filter { $0.duration > .zero }
         return parts.isEmpty ? nil : (original, parts)

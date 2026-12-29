@@ -152,15 +152,17 @@ extension TestVideo {
     }
 
     /// Puts the H.264 frames of `video` and `seconds` of AAC silence into an MPEG transport stream, as
-    /// TV recordings and camcorders do. `lost` frames are left out, as after damage.
-    static func makeTransportStream(from video: URL, seconds: Int = 2, lost: Set<Int> = [], in folder: URL) async throws -> URL {
+    /// TV recordings and camcorders do. `lost` frames are left out, as after damage. The frames can be there twice,
+    /// as with two cameras.
+    static func makeTransportStream(from video: URL, seconds: Int = 2, lost: Set<Int> = [], videoTracks: Int = 1,
+                                    in folder: URL) async throws -> URL {
         let sound = folder.appendingPathComponent("sound.m4a")
         try writeSilence(seconds: seconds, compressed: true, to: sound)
         var packets = try await streamPackets(of: sound)[...]
         let frames = try await samples(of: video, .video)
         let format = try #require(frames.first?.formatDescription)
 
-        let videoID = 0x100, soundID = 0x101, tableID = 0x1000
+        let videoIDs = (0..<videoTracks).map { 0x110 + $0 }, soundID = 0x101, tableID = 0x1000
         let startCode = Data([0, 0, 0, 1])
         var parameterSets = Data()
         for index in 0..<2 {
@@ -224,9 +226,9 @@ extension TestVideo {
             let isSync = !(sample.sampleAttachments.first?[.notSync] as? Bool ?? false)
             if isSync {
                 addTable(0, [0, 1, 0xE0 | UInt8(tableID >> 8), UInt8(tableID & 0xFF)], id: 0)
-                addTable(2, [0xE0 | UInt8(videoID >> 8), UInt8(videoID & 0xFF), 0xF0, 0,
-                             0x1B, 0xE0 | UInt8(videoID >> 8), UInt8(videoID & 0xFF), 0xF0, 0,
-                             0x0F, 0xE0 | UInt8(soundID >> 8), UInt8(soundID & 0xFF), 0xF0, 0], id: tableID)
+                func place(_ id: Int) -> [UInt8] { [0xE0 | UInt8(id >> 8), UInt8(id & 0xFF), 0xF0, 0] }
+                addTable(2, place(videoIDs[0]) + videoIDs.flatMap { [0x1B] + place($0) } + [0x0F] + place(soundID),
+                         id: tableID)
             }
             var frame = startCode + Data([9, 0xF0]) + (isSync ? parameterSets : Data())
             // Each part starts with its length instead of a start code.
@@ -241,7 +243,7 @@ extension TestVideo {
             let decoding = sample.decodeTimeStamp.isValid ? sample.decodeTimeStamp : sample.presentationTimeStamp
             let decoded = Int64((decoding.seconds + 1) * 90_000)
             let header = Data([0, 0, 1, 0xE0, 0, 0, 0x80, 0xC0, 10]) + timestamp(3, shown) + timestamp(1, decoded)
-            addPackets(header + frame, id: videoID, clock: decoded - 9_000)
+            for id in videoIDs { addPackets(header + frame, id: id, clock: id == videoIDs[0] ? decoded - 9_000 : nil) }
             while let packet = packets.first, packet.time <= decoding.seconds {
                 let length = packet.data.count + 8
                 let header = Data([0, 0, 1, 0xC0, UInt8(length >> 8), UInt8(length & 0xFF), 0x80, 0x80, 5])
