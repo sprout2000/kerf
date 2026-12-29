@@ -3662,8 +3662,11 @@ final class EditorModelTests {
     }
 
     /// The key that types `character` in a layout: by default, the Latin one of this Mac.
-    private func keyCode(for character: String, in layout: TISInputSource? = KeyboardLayout.latin) throws -> UInt16 {
-        try #require((0..<128).first { KeyboardLayout.characters(in: layout, keyCode: $0) == character })
+    private func keyCode(for character: String, in layout: TISInputSource? = KeyboardLayout.latin,
+                         keyboard: UInt32 = KeyboardLayout.thisKeyboard) throws -> UInt16 {
+        try #require((0..<128).first {
+            KeyboardLayout.characters(in: layout, keyCode: $0, keyboard: keyboard) == character
+        })
     }
 
     /// The characters are those of the Russian layout and Japanese kana.
@@ -3702,15 +3705,37 @@ final class EditorModelTests {
     }
 
     /// In these layouts, the keys for brackets in the US layout type other characters, ASCII or not,
-    /// or nothing. German and French have no keys for brackets alone.
+    /// or nothing. German and French have no keys for brackets alone. The keyboards are a US, a European and a
+    /// Japanese one.
     @Test(arguments: [("Bulgarian", "US"), ("Sinhala", "US"), ("3SetHangul", "US"), ("GreekPolytonic", "US"),
-                      ("Russian", "US"), ("Russian", "German"), ("GreekPolytonic", "German"), ("Bulgarian", "French")])
-    func bracketsAreFoundInAnyPairOfLayouts(selected: String, latin: String) throws {
+                      ("Russian", "US"), ("Russian", "German"), ("GreekPolytonic", "German"), ("Bulgarian", "French"),
+                      // Dead keys in both.
+                      ("GreekPolytonic", "French"), ("GreekPolytonic", "Danish"),
+                      // These have the brackets the other way round, as they're written from right to left.
+                      ("Hebrew", "US"), ("Hebrew", "German")], [40, 41, 42] as [UInt32])
+    func bracketsAreFoundInAnyPairOfLayouts(layouts: (selected: String, latin: String), keyboard: UInt32) throws {
+        let (selected, latin) = layouts
         let selectedLayout = try #require(KeyboardLayout.layout(named: selected))
         let latinLayout = try #require(KeyboardLayout.layout(named: latin))
         for bracket in ["[", "]"] {
-            let event = try #require(try keyEvent(in: selectedLayout, keyCode: keyCode(for: bracket, in: KeyboardLayout.us)))
-            #expect(KeyboardLayout.shortcutCharacters(for: event, latin: latinLayout) == bracket)
+            let key = try keyCode(for: bracket, in: KeyboardLayout.us, keyboard: keyboard)
+            let event = try #require(keyEvent(in: selectedLayout, keyCode: key, keyboard: keyboard))
+            #expect(KeyboardLayout.shortcutCharacters(for: event, latin: latinLayout, selected: selectedLayout,
+                                                      keyboard: keyboard) == bracket)
+        }
+    }
+
+    /// Some keys for brackets are others than in the US layout, but the brackets aren't the other way round.
+    @Test(arguments: [("InuttitutNunavik", 40), ("InuttitutNunavik", 41), ("Greek", 42), ("Hebrew", 42)] as [(String, UInt32)])
+    func bracketsOfOtherLayoutsStayWhatTheyAre(name: String, keyboard: UInt32) throws {
+        let layout = try #require(KeyboardLayout.layout(named: name))
+        let us = try #require(KeyboardLayout.us)
+        let events = (UInt16(0)..<128).compactMap { keyEvent(in: layout, keyCode: $0, keyboard: keyboard) }
+            .filter { ["[", "]"].contains($0.charactersIgnoringModifiers) }
+        try #require(!events.isEmpty)
+        for event in events {
+            #expect(KeyboardLayout.shortcutCharacters(for: event, latin: us, selected: layout, keyboard: keyboard)
+                    == event.charactersIgnoringModifiers, "\(event.keyCode)")
         }
     }
 
@@ -3738,16 +3763,38 @@ final class EditorModelTests {
             for deadKeysTypeNothing in [true, false] {
                 let event = try #require(keyEvent(in: layout, keyCode: keyCode, modifiers: modifiers,
                                                   deadKeysTypeNothing: deadKeysTypeNothing))
-                #expect(KeyboardLayout.shortcutCharacters(for: event, latin: layout) == event.charactersIgnoringModifiers)
+                #expect(KeyboardLayout.shortcutCharacters(for: event, latin: layout, selected: layout)
+                        == event.charactersIgnoringModifiers)
+            }
+        }
+    }
+
+    /// With Shift, "i" types "İ" there, while "I" belongs to the other key, "ı".
+    @Test(arguments: ["Turkish", "Turkish-QWERTY-PC", "Azeri"])
+    func theTwoTurkishKeysStayApart(name: String) throws {
+        let layout = try #require(KeyboardLayout.layout(named: name))
+        for modifiers in [[], .shift, .capsLock] as [NSEvent.ModifierFlags] {
+            for (key, isShortcut) in [("i", true), ("ı", false)] {
+                let event = try #require(try keyEvent(in: layout, keyCode: keyCode(for: key, in: layout),
+                                                      modifiers: modifiers))
+                let characters = KeyboardLayout.shortcutCharacters(for: event, latin: layout, selected: layout)
+                #expect((characters?.lowercased() == "i") == isShortcut, "\(key) with \(modifiers): \(characters ?? "")")
+
+                // The same if they're only looked up there.
+                let russian = try #require(KeyboardLayout.layout(named: "Russian"))
+                let other = try #require(keyEvent(in: russian, keyCode: event.keyCode, modifiers: modifiers))
+                let found = KeyboardLayout.shortcutCharacters(for: other, latin: layout, selected: russian)
+                #expect((found?.lowercased() == "i") == isShortcut, "\(key) with \(modifiers) in Russian: \(found ?? "")")
             }
         }
     }
 
     /// The event for a key while `layout` is selected.
     private func keyEvent(in layout: TISInputSource, keyCode: UInt16,
-                          modifiers: NSEvent.ModifierFlags = [], deadKeysTypeNothing: Bool = true) -> NSEvent? {
+                          modifiers: NSEvent.ModifierFlags = [], deadKeysTypeNothing: Bool = true,
+                          keyboard: UInt32 = KeyboardLayout.thisKeyboard) -> NSEvent? {
         keyEvent(KeyboardLayout.characters(in: layout, keyCode: keyCode, modifiers: modifiers,
-                                           deadKeysTypeNothing: deadKeysTypeNothing) ?? "",
+                                           deadKeysTypeNothing: deadKeysTypeNothing, keyboard: keyboard) ?? "",
                  keyCode: keyCode, modifiers: modifiers)
     }
 

@@ -105,6 +105,23 @@ extension TestVideo {
         ZGF0YQAAAAEAAAAATGF2ZjYzLjE2LjEwMA==
         """
 
+    /// A transport stream with 64×64 pixels, each 4/3 as wide as high, by x264. The system's encoder doesn't write
+    /// this shape into the frames.
+    static func makeTransportStreamWithWidePixels(in folder: URL) throws -> URL {
+        let url = folder.appendingPathComponent("wide.ts")
+        let compressed = try #require(NSData(base64Encoded: widePixels, options: .ignoreUnknownCharacters))
+        try compressed.decompressed(using: .zlib).write(to: url)
+        return url
+    }
+
+    private static let widePixels = """
+        c3cQFGBw+qDKwHiQgeE/438Gxj8NIh5CjGxubrkFqemcwalFZZnJqQaG5TXOp/4PLuDuwCDAwLCBF+x2BsYPDFobWTb9HxrAPQDodqYNQmC3P2T4
+        wCANIkT3+oYNAbc7MhjEBDAwVPPUMdDEAmBkPmBgaGhgVWRgv5EIilvODyAyPYWBa80mDt92DgYGZgYwsaBiopEDSC7j9eHTSgeAjNSOFv7//75n
+        zGcy7mp4MvWo8pp3Tfu0Jp9ObdooFtsIdLvhNGCq6VlAI7dTxdecchsRvnacZS3w/9/KuSZAtxtNArp9nsmgcjuyu1MZkd3tz5FyKpEf5HZToNuN
+        JwLdvv7EYHI7stNXByI7vajC+eSUA+2wcDcBuf1gzGB1+8eFyG6fhHA7KNxNQW6/9GGQup3b/COy2zehut0M5PYnLYPV7XWOyG6/hOp2c5Dbv0kM
+        VrcfmYjs9k+obrcAup2Rfc0gdTsv10Mkt88Wgri9HppXLUFul3QYrG4PNER2uxHY7W3//y3v7wAA
+        """
+
     /// The compressed samples of the first track of this type.
     static func samples(of url: URL, _ type: AVMediaType) async throws -> [CMSampleBuffer] {
         let asset = AVURLAsset(url: url)

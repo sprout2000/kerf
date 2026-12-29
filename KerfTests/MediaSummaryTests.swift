@@ -35,6 +35,41 @@ struct MediaSummaryTests {
         }
     }
 
+    /// The system tells the size without the shape of the pixels for transport streams only.
+    @Test func sizesAreThoseOnScreenInAllFormats() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let stream = try TestVideo.makeTransportStreamWithWidePixels(in: folder)
+        let movie = folder.appendingPathComponent("wide.mov")
+        try await Exporter.export(asset: AVURLAsset(url: stream), timeRange: nil, to: movie, fileType: .mov) { _ in }
+        for file in [stream, movie] {
+            let asset = AVURLAsset(url: file)
+            let summary = await MediaSummary.describe(try await asset.load(.tracks))
+            #expect(summary.hasPrefix("H.264 85×64 "), "\(file.pathExtension): \(summary)")
+        }
+    }
+
+    /// As after joining clips without encoding them again.
+    @Test func allCodecsOfATrackAreNamed() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let clips = [try await TestVideo.make(seconds: 1), try await TestVideo.make(seconds: 1, codec: .jpeg),
+                     try await TestVideo.make(seconds: 1)]
+        defer { ([folder] + clips).forEach { try? FileManager.default.removeItem(at: $0) } }
+        let composition = AVMutableComposition()
+        let target = try #require(composition.addMutableTrack(withMediaType: .video,
+                                                              preferredTrackID: kCMPersistentTrackID_Invalid))
+        let assets = clips.map { AVURLAsset(url: $0) }
+        for asset in assets {
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            try target.insertTimeRange(try await track.load(.timeRange), of: track, at: composition.duration)
+        }
+        let joined = folder.appendingPathComponent("joined.mov")
+        try await Exporter.export(asset: composition, timeRange: nil, to: joined, fileType: .mov) { _ in }
+        withExtendedLifetime(assets) {}
+        let summary = await MediaSummary.describe(try await AVURLAsset(url: joined).load(.tracks))
+        #expect(summary.hasPrefix("H.264/jpeg 64×64"), "\(summary)")
+    }
+
     /// Some old codecs have codes with control characters.
     @Test func unknownCodecsHaveReadableNames() {
         #expect(MediaSummary.codecName(kAudioFormatDVIIntelIMA) == "?")

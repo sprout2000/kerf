@@ -254,6 +254,24 @@ final class ExporterExportTests {
         }
     }
 
+    /// Such as one with images of chapters.
+    @Test func aDisabledTrackBeforeTheVideoDoesNotSetTheTimeScale() async throws {
+        let images = try await TestVideo.make(seconds: 2, frameDuration: CMTime(value: 1, timescale: 1), codec: .jpeg)
+        let frames = try await TestVideo.make(seconds: 2, frameDuration: CMTime(value: 1001, timescale: 24_000))
+        defer { [images, frames].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let video = folder.appendingPathComponent("images first.mov")
+        try await TestVideo.combine([(images, .video), (frames, .video)], to: video) { i, track in
+            track.isEnabled = i == 1
+            track.naturalTimeScale = i == 1 ? 24_000 : 600
+        }
+        let asset = AVURLAsset(url: video)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        try #require(try await tracks[0].load(.isEnabled) == false)
+        try #require(try await tracks[1].load(.naturalTimeScale) == 24_000)
+        let composition = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 0.5), range(1, 1.5)])
+        #expect(composition.tracks(withMediaType: .video)[1].naturalTimeScale == 72_000)
+    }
+
     /// In the still part of `TestVideo.makeStill`.
     private let cutsWithinAFrame = [range(0, 1.1), range(1.4, 2.4), range(2.5, 5.3)]
 

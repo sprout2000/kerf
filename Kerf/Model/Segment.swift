@@ -20,7 +20,7 @@ enum TimeFormat {
     /// `HH:MM:SS.mmm`
     static func string(_ seconds: Double) -> String {
         guard seconds.isFinite else { return "--:--:--.---" }
-        let totalMillis = Int((max(0, seconds) * 1000).rounded())
+        let totalMillis = milliseconds(seconds)
         let ms = totalMillis % 1000
         let totalSeconds = totalMillis / 1000
         let h = totalSeconds / 3600
@@ -33,11 +33,13 @@ enum TimeFormat {
     /// `string`: at high frame rates, frames are only a few milliseconds apart.
     static func spoken(_ seconds: Double, locale: Locale = .current) -> String {
         guard seconds.isFinite else { return "" }
-        return Duration.seconds(max(0, seconds)).formatted(
-            .units(allowed: [.hours, .minutes, .seconds], width: .wide,
-                   fractionalPart: .init(lengthLimits: 0...3, roundingRule: .toNearestOrAwayFromZero))
+        return Duration.milliseconds(milliseconds(seconds)).formatted(
+            .units(allowed: [.hours, .minutes, .seconds], width: .wide, fractionalPart: .init(lengthLimits: 0...3))
             .locale(locale))
     }
+
+    /// Rounded in one place: at 240 fps, some frames start at half a millisecond.
+    private static func milliseconds(_ seconds: Double) -> Int { Int((max(0, seconds) * 1000).rounded()) }
 
     static func spokenRange(from start: Double, to end: Double) -> Text {
         Text("\(spoken(start)) to \(spoken(end))", comment: "VoiceOver value of a segment: its start and end time, such as “5 seconds to 1 minute, 2 seconds”.")
