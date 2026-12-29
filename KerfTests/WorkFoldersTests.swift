@@ -368,7 +368,14 @@ final class WorkFoldersTests {
         #expect(try next.make(for: exports.appendingPathComponent("c.mov")) == made)
         #expect(folders.id(of: made) != id)
         #expect(!next.leftovers { _ in true }.map(\.path).contains(made.path))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: exports.path).count == 2)
+
+        // In the same launch, a cancelled session may still create its file.
+        next.remove(made, at: made, id: nil)
+        let other = try next.make(for: exports.appendingPathComponent("d.mov"))
+        #expect(other != made)
+        next.remove(other, at: other, id: nil, mayGetFile: false)
+        #expect(try next.make(for: exports.appendingPathComponent("e.mov")) == other)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: exports.path).count == 3)
     }
 
     /// As with the folder of the videos, which has the work folder if the disk has no other place for it.
@@ -435,6 +442,26 @@ final class WorkFoldersTests {
         #expect(!WorkFolders.isSameShare("//me@192.168.1.2/Music", share))
         #expect(!WorkFolders.isSameShare("6214C961-6467-495E-A4E6-7310AB3C2B79", share))
         #expect(WorkFolders.isSameShare("server:/Videos", "other:/Videos"))
+    }
+
+    /// As when another copy of the app is about to use it.
+    @Test func aLockedFolderIsRemovedOnceItIsUnlocked() async throws {
+        let left = try folders.make(for: folder.appendingPathComponent("a.mov"))
+        let marker = left.appendingPathComponent(".kerf-export")
+        let descriptor = open(marker.path, O_RDONLY)
+        try #require(flock(descriptor, LOCK_EX) == 0)
+        next.removeLeftovers()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(exists(left))
+        // It's used by that one now.
+        try Data("newer".utf8).write(to: marker)
+        folders.remember(left, volume: WorkFolders.volume(of: left), id: "newer")
+        close(descriptor)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(exists(marker))
+        #expect(folders.id(of: left) == "newer")
+        folders.remove(left, at: left, id: "newer")
+        #expect(!exists(left))
     }
 
     /// Several disks can be connected at the same time.
