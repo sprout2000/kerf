@@ -1334,7 +1334,7 @@ final class EditorModelTests {
     @Test func exportsThatMayNotPlayOnMacAreNoticed() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        #expect(!model.mayNotPlayOnMac(mode: .separate, cutMode: .precise))
+        #expect(model.playbackOnMac(mode: .separate, cutMode: .precise) != .mayNotPlay)
         let video = try TestVideo.makeWithOpenKeyframes(in: folder)
         try #require(await model.load(video))
         try await waitForKeyframes()
@@ -1343,7 +1343,7 @@ final class EditorModelTests {
         func expect(_ start: Double, _ end: Double, mayNotPlay: Bool, _ cutMode: CutMode = .precise) {
             model.segments = [Segment(start: start, end: end, colorIndex: 0)]
             for mode in [ExportMode.separate, .merge] {
-                #expect(model.mayNotPlayOnMac(mode: mode, cutMode: cutMode) == mayNotPlay, "\(start) to \(end)")
+                #expect((model.playbackOnMac(mode: mode, cutMode: cutMode) == .mayNotPlay) == mayNotPlay, "\(start) to \(end)")
             }
         }
         expect(0, 1, mayNotPlay: false)
@@ -1355,8 +1355,8 @@ final class EditorModelTests {
 
         // Two parts that go on without a cut play like one.
         model.segments = [Segment(start: 0, end: 0.5, colorIndex: 0), Segment(start: 0.5, end: 1, colorIndex: 1)]
-        #expect(!model.mayNotPlayOnMac(mode: .merge, cutMode: .precise))
-        #expect(model.mayNotPlayOnMac(mode: .separate, cutMode: .precise))
+        #expect(model.playbackOnMac(mode: .merge, cutMode: .precise) != .mayNotPlay)
+        #expect(model.playbackOnMac(mode: .separate, cutMode: .precise) == .mayNotPlay)
 
         // The picture may start after the sound.
         let late = folder.appendingPathComponent("late.mov")
@@ -1367,9 +1367,9 @@ final class EditorModelTests {
         try #require(await lateModel.load(late))
         try await wait(for: "keyframes") { !lateModel.isScanningKeyframes }
         try #require(lateModel.keyframeTimes.first.map { $0.seconds > 0.4 } == true)
-        #expect(!lateModel.mayNotPlayOnMac(mode: .separate, cutMode: .precise))
+        #expect(lateModel.playbackOnMac(mode: .separate, cutMode: .precise) != .mayNotPlay)
         lateModel.segments = [Segment(start: 0.7, end: 1.5, colorIndex: 0)]
-        #expect(lateModel.mayNotPlayOnMac(mode: .separate, cutMode: .precise))
+        #expect(lateModel.playbackOnMac(mode: .separate, cutMode: .precise) == .mayNotPlay)
 
         // So that the note can go if a later system can play them.
         let output = folder.appendingPathComponent("cut.mov")
