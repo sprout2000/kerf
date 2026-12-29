@@ -299,12 +299,20 @@ final class FrameStepperEditTests {
         }
     }
 
+    private func stopsGoingForward(from start: CMTimeValue, count: Int, in stepper: FrameStepper) -> [CMTimeValue] {
+        (1...count).map {
+            CMTimeConvertScale(stepper.time(from: CMTime(value: start, timescale: 90_000), by: $0),
+                               timescale: 90_000, method: .roundHalfAwayFromZero).value
+        }
+    }
+
     /// The second edit shows a tick of the frame before the first whole one.
     @Test func steppingBackOverAnEditThatStartsRightBeforeAFrame() async throws {
         let edits = [(source: ticks(0, 29_999), target: ticks(0, 29_999)),
                      (source: ticks(59_999, 90_000), target: ticks(29_999, 60_000))]
         try await withStepper(edits: edits, duration: CMTime(value: 60_000, timescale: 90_000)) { stepper in
             #expect(stopsGoingBack(from: 36_000, count: 4, in: stepper) == [33_000, 30_000, 27_000, 24_000])
+            #expect(stopsGoingForward(from: 24_000, count: 4, in: stepper) == [27_000, 30_000, 33_000, 36_000])
             #expect(stopsGoingBack(from: 29_999, count: 1, in: stepper) == [27_000])
             let frame = stepper.frameRange(at: CMTime(value: 27_500, timescale: 90_000))
             #expect(frame == ticks(27_000, 29_999))
@@ -317,6 +325,7 @@ final class FrameStepperEditTests {
                      (source: ticks(60_000, 90_000), target: ticks(30_001, 60_001))]
         try await withStepper(edits: edits, duration: CMTime(value: 60_001, timescale: 90_000)) { stepper in
             #expect(stopsGoingBack(from: 33_001, count: 3, in: stepper) == [30_001, 27_000, 24_000])
+            #expect(stopsGoingForward(from: 24_000, count: 3, in: stepper) == [27_000, 30_001, 33_001])
         }
         try await withStepper(edits: Array(edits.prefix(1)),
                               duration: CMTime(value: 30_001, timescale: 90_000)) { stepper in

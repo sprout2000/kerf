@@ -1453,7 +1453,7 @@ final class EditorModel: ObservableObject {
                 exportSoundNote = String(localized: "Where this video was slowed down, the sound may play slightly too early.")
             }
             if !lostPictures.isEmpty {
-                let times = lostPictures.map { TimeFormat.string($0.seconds) }.formatted(.list(type: .and))
+                let times = Self.list(ofTimes: lostPictures.map(\.seconds))
                 exportPictureNote = String(localized: "This video is damaged, and macOS couldn't export all of its pictures. From around \(times) in this video, the picture stands still until the end of the segment.",
                                            comment: "After an export: one or more times such as 00:01:02.345.")
             }
@@ -1470,6 +1470,16 @@ final class EditorModel: ObservableObject {
                 exportResult = .cancelled(outputs, segmentCount: ranges.count)
             }
         }
+    }
+
+    /// Each time once, but only the first ones if there are many: an alert can't be scrolled.
+    static func list(ofTimes times: [Double]) -> String {
+        var shown: [String] = []
+        for time in times.lazy.map(TimeFormat.string) where !shown.contains(time) {
+            if shown.count == 10 { return shown.joined(separator: ", ") + ", …" }
+            shown.append(time)
+        }
+        return shown.formatted(.list(type: .and))
     }
 
     /// The message about an export, with the notes on its sound and pictures if there are any.

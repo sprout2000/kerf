@@ -122,7 +122,8 @@ struct FrameStepper {
 
     /// When the frame shown at `time` starts and ends.
     func frameRange(at time: CMTime) -> CMTimeRange {
-        let next = self.time(from: time, by: 1)
+        // Even if the next stop is a little later; see `time(from:by:)`.
+        let next = min(next(after: time), duration)
         return CMTimeRange(start: self.time(from: next, by: -1), end: next)
     }
 
@@ -203,7 +204,13 @@ struct FrameStepper {
     func time(from time: CMTime, by count: Int) -> CMTime {
         var time = time
         for _ in 0..<abs(count) {
-            time = count > 0 ? next(after: time) : previous(before: time)
+            if count > 0 {
+                let next = next(after: time)
+                // An edit may start right before a frame.
+                time = frameStart(at: next) ?? next
+            } else {
+                time = previous(before: time)
+            }
         }
         return CMTimeClampToRange(time, range: CMTimeRange(start: .zero, end: duration))
     }
@@ -216,10 +223,13 @@ struct FrameStepper {
         }
         guard let cursor = cursor(at: shown, in: edit) else { return time + typicalFrame }
         // Before the first frame, the cursor is already on the next one.
-        if cursor.presentationTimeStamp <= mediaTime(shown, in: edit),
-           cursor.stepInPresentationOrder(byCount: 1) != 1 { return edit.target.end }
-        guard cursor.presentationTimeStamp < edit.source.end else { return edit.target.end }
-        return timelineTime(cursor.presentationTimeStamp, in: edit)
+        if cursor.presentationTimeStamp > mediaTime(shown, in: edit) || cursor.stepInPresentationOrder(byCount: 1) == 1,
+           cursor.presentationTimeStamp < edit.source.end {
+            let start = timelineTime(cursor.presentationTimeStamp, in: edit)
+            // Otherwise it's too short to stop there; see `previous`.
+            if start < edit.target.end - tolerance { return start }
+        }
+        return edit.target.end
     }
 
     private func previous(before time: CMTime) -> CMTime {
