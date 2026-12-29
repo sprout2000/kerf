@@ -40,6 +40,7 @@ enum BlockingIO {
     /// waits for it, but no longer than `limit`. After that it goes on by itself.
     static func run<Output>(givingUpAfter limit: Duration,
                             _ operation: @escaping () async throws -> Output) async throws -> Output {
+        try Task.checkCancellation()
         let (results, result) = AsyncThrowingStream.makeStream(of: Output.self)
         let task = Task {
             do {

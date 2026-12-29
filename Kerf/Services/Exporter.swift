@@ -179,7 +179,7 @@ enum Exporter {
         // The exported file rounds the cuts of a track to its time scale. The default, often 600, doesn't fit
         // the frames of a video with 144 fps, for example. With many cuts, the rounding adds up, and subtitles
         // would drift away from the video. So they use the same scale, up to a limit.
-        let mainVideo = tracks.first { $0.mediaType == .video }
+        let mainVideo = try await MediaSummary.shownVideoTracks(in: tracks).first
         let videoScale = try await mainVideo?.load(.naturalTimeScale)
         let timescale = FrameStepper.timescale(for: videoScale ?? 0)
         // Files store how long a text is shown in 32 bits. With a finer scale, the export of a long one fails.

@@ -40,6 +40,14 @@ struct BlockingIOTests {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
+    @Test func aCancelledTaskStartsNothingToCleanUp() async {
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await BlockingIO.run(givingUpAfter: .seconds(60)) { Issue.record("Started after being cancelled") }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     @Test(.timeLimit(.minutes(1))) func blockedReadsDoNotHoldUpOtherTasks() async throws {
         let volume = DispatchSemaphore(value: 0)
         let count = ProcessInfo.processInfo.activeProcessorCount * 2

@@ -10,28 +10,50 @@ enum KeyboardLayout {
         TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue()
     }
 
+    /// Input methods, such as the Japanese one, have a Latin layout even while they type something else.
+    static var selected: TISInputSource? {
+        TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()
+    }
+
     /// The characters to compare with a shortcut. Non-Latin layouts may not have the letters and
     /// brackets used there, so for those it's what the key types in a Latin one.
-    static func shortcutCharacters(for event: NSEvent, latin: @autoclosure () -> TISInputSource? = latin) -> String? {
+    static func shortcutCharacters(for event: NSEvent, latin: @autoclosure () -> TISInputSource? = latin,
+                                   selected: @autoclosure () -> TISInputSource? = selected,
+                                   keyboard: UInt32 = thisKeyboard) -> String? {
         guard let typed = event.charactersIgnoringModifiers else { return nil }
-        // What is a shortcut already stays one. Arrows and the like are the same in every layout.
-        if isLetterOrBracket(typed) || typed == "+" || event.specialKey != nil { return typed }
+        // Arrows and the like are the same in every layout.
+        if typed == "+" || event.specialKey != nil { return typed }
         let latin = latin()
         let shift = event.modifierFlags.intersection(.shift)
+        func characters(in layout: TISInputSource?, modifiers: NSEvent.ModifierFlags,
+                        deadKeysTypeNothing: Bool = false) -> String? {
+            self.characters(in: layout, keyCode: event.keyCode, modifiers: modifiers,
+                            deadKeysTypeNothing: deadKeysTypeNothing, keyboard: keyboard)
+        }
+        // In Turkish, "İ" is the capital of "i", and "I" that of "ı", which is another key.
+        if let small = ["İ": "i", "I": "ı"][typed], characters(in: latin, modifiers: []) == small { return small }
+        // Layouts for scripts written from right to left have them the other way round. Like the system's shortcuts,
+        // these go by the Latin layout.
+        if ["[", "]"].contains(typed) {
+            return [latin, us].lazy.compactMap { characters(in: $0, modifiers: shift) }
+                .first { ["[", "]"].contains($0) } ?? typed
+        }
+        // What is a shortcut already stays one.
+        if isLetterOrBracket(typed) { return typed }
         // Only letters and brackets. Others, such as the plus sign on the German key beside Ü,
         // would come as a surprise.
-        if let character = characters(in: latin, keyCode: event.keyCode, modifiers: shift),
+        if let character = characters(in: latin, modifiers: shift),
            isLetterOrBracket(character) { return character }
         // If the Latin layout types the same, it's the selected one, and the key means what it says.
         // Caps Lock is tried either way, as the event may or may not reflect it. So are dead keys.
-        let isLatin = [shift, shift.union(.capsLock)].contains { modifiers in
-            [true, false].contains {
-                typed == characters(in: latin, keyCode: event.keyCode, modifiers: modifiers, deadKeysTypeNothing: $0)
+        // But dead keys that type nothing are the same in all layouts.
+        let isLatin = typed.isEmpty ? id(of: latin) == id(of: selected())
+            : [shift, shift.union(.capsLock)].contains { modifiers in
+                [true, false].contains { typed == characters(in: latin, modifiers: modifiers, deadKeysTypeNothing: $0) }
             }
-        }
         if isLatin { return typed }
         // Many Latin layouts, such as the German one, have no keys for brackets alone.
-        if let bracket = characters(in: us, keyCode: event.keyCode, modifiers: shift),
+        if let bracket = characters(in: us, modifiers: shift),
            ["[", "]"].contains(bracket) { return bracket }
         return typed
     }
@@ -40,17 +62,25 @@ enum KeyboardLayout {
         characters.range(of: "^[A-Za-z\\[\\]]$", options: .regularExpression) != nil
     }
 
+    private static func id(of layout: TISInputSource?) -> String? {
+        guard let layout, let property = TISGetInputSourceProperty(layout, kTISPropertyInputSourceID) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(property).takeUnretainedValue() as String
+    }
+
+    /// The kind of keyboard: some keys have other places on European or Japanese ones.
+    static var thisKeyboard: UInt32 { UInt32(LMGetKbdType()) }
+
     /// One of the layouts that come with macOS, whether it's turned on or not.
     static func layout(named name: String) -> TISInputSource? {
         let id = [kTISPropertyInputSourceID: "com.apple.keylayout.\(name)"] as CFDictionary
         return (TISCreateInputSourceList(id, true)?.takeRetainedValue() as? [TISInputSource])?.first
     }
 
-    /// What a key types in a layout on this Mac's kind of keyboard, with Shift and Caps Lock as in
+    /// What a key types in a layout on a kind of keyboard, with Shift and Caps Lock as in
     /// `modifiers`. Dead keys, such as the French one for accents, type the accent, or nothing if
     /// `deadKeysTypeNothing`.
     static func characters(in layout: TISInputSource?, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [],
-                           deadKeysTypeNothing: Bool = false) -> String? {
+                           deadKeysTypeNothing: Bool = false, keyboard: UInt32 = thisKeyboard) -> String? {
         guard let layout, let property = TISGetInputSourceProperty(layout, kTISPropertyUnicodeKeyLayoutData)
         else { return nil }
         let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
@@ -61,7 +91,7 @@ enum KeyboardLayout {
             var length = 0
             var characters = [UniChar](repeating: 0, count: 4)
             let status = UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDown),
-                                        UInt32(keys >> 8), UInt32(LMGetKbdType()),
+                                        UInt32(keys >> 8), keyboard,
                                         deadKeysTypeNothing ? 0 : OptionBits(kUCKeyTranslateNoDeadKeysMask),
                                         &deadKeys,
                                         characters.count, &length, &characters)
