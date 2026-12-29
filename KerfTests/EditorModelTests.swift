@@ -701,6 +701,20 @@ final class EditorModelTests {
         #expect(beepCount == 1)
     }
 
+    @Test func aVideoOpensDespiteAWebLinkBeforeIt() async throws {
+        let link = try #require(URL(string: "https://example.invalid/a.mp4"))
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let other = folder.appendingPathComponent("other.mp4")
+        try FileManager.default.copyItem(at: source, to: other)
+        #expect(model.open([link, other]))
+        guard beepCount == 0 else { return }
+        try await wait(for: "the video") { model.url == other }
+        #expect(model.errorMessage == nil)
+        #expect(!model.open([link]))
+        #expect(beepCount == 1)
+    }
+
     // MARK: Cut points
 
     @Test func cutPointsDuringPlaybackUseThePlayersOwnTime() async throws {
@@ -3020,6 +3034,8 @@ final class EditorModelTests {
             #expect(model.errorMessage == nil)
             let result = try #require(model.exportResult)
             #expect((model.exportPictureNote != nil) == isIncluded)
+            // They may have to be cut in another way.
+            #expect(model.hasSegmentsToLose == isIncluded)
             #expect((model.withExportNotes(result.message) != result.message) == isIncluded)
             model.exportResult = nil
         }

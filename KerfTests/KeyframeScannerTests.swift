@@ -447,8 +447,7 @@ final class KeyframeScannerTests {
 
     /// As when a download ends just then. The scan may also end first.
     @Test func framesThatArriveDuringTheScanAreRead() async throws {
-        let long = try await TestVideo.make(seconds: 20)
-        defer { try? FileManager.default.removeItem(at: long) }
+        let long = try await TestVideo.makeWithSound(seconds: 20, compressed: true, in: folder)
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
         let all = try await scan(video)
         let data = try Data(contentsOf: video)
@@ -464,7 +463,10 @@ final class KeyframeScannerTests {
             try handle.close()
             do {
                 expect(try await found.value, toMatch: all)
-            } catch is KeyframeScanner.IncompleteVideo {}
+            } catch let error as KeyframeScanner.IncompleteVideo {
+                // Not only the sound.
+                #expect(error.found.keyframes.count < all.count, "\(error.missing)")
+            }
         }
     }
 
@@ -754,6 +756,46 @@ final class KeyframeScannerTests {
             #expect(!error.missing.isEmpty)
             #expect(isApproximately(try #require(error.found.damaged.first).start.seconds, 0.2))
         }
+    }
+
+    /// The first edit only needs the second keyframe to reach its frames, while the second edit shows it.
+    @Test(arguments: [0, 2, 8])
+    func openKeyframesInALaterEditAreFound(missingGroup: Int) async throws {
+        let original = try TestVideo.makeWithOpenKeyframes(in: folder)
+        let video = folder.appendingPathComponent("edits.mov")
+        try await TestVideo.write(TestVideo.samples(of: original, .video), to: video,
+                                  groupDuration: CMTime(value: 1, timescale: 10))
+        try TestVideo.setEdits(of: video, [range(0.6, 1), range(0, 0.5)])
+        // Without the one before the first edit.
+        func shown(_ found: KeyframeScanner.Result) -> [Double] {
+            found.openKeyframes.map(\.seconds).filter { $0 >= 0 }.sorted()
+        }
+        let all = shown(try await result(video))
+        try #require(all.count == 2, "\(all)")
+        try TestVideo.moveFramesPastTheEnd(of: video) { _ in missingGroup }
+        expect(shown(try await incompleteVideo(video).found), toMatch: all)
+    }
+
+    @Test func openPartialSyncFramesAfterAMissingPartAreFound() async throws {
+        let samples = try await TestVideo.samples(of: try TestVideo.makeWithOpenKeyframes(in: folder), .video)
+        TestVideo.markKeyframesAsPartial(samples)
+        let video = folder.appendingPathComponent("partial open.mov")
+        try await TestVideo.write(samples, to: video, groupDuration: CMTime(value: 1, timescale: 10))
+        let all = try await result(video).openKeyframes.map(\.seconds)
+        try #require(all.count == 2)
+        try TestVideo.moveFramesPastTheEnd(of: video) { _ in 0 }
+        let found = try await incompleteVideo(video).found
+        expect(found.openKeyframes.map(\.seconds).sorted(), toMatch: all)
+    }
+
+    @Test func aFileThatMovedCanStillBeRead() throws {
+        let video = try copyOfSource()
+        let file = KeyframeScanner.SourceFile(of: AVURLAsset(url: video), staysOpen: true)
+        let moved = folder.appendingPathComponent("moved elsewhere.mp4")
+        try FileManager.default.moveItem(at: video, to: moved)
+        #expect(file.canRead)
+        try FileManager.default.removeItem(at: moved)
+        #expect(!file.canRead)
     }
 
     /// Edits can show the end of the video first. Having read the last frame doesn't mean then that
