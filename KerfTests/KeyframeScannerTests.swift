@@ -597,6 +597,30 @@ final class KeyframeScannerTests {
         #expect(isApproximately(try #require(damaged.first).end.seconds, keyframes[2], tolerance: 0.1))
     }
 
+    /// Frames stored after an open keyframe but shown before it don't affect those after it.
+    @Test func damageBeforeAnOpenKeyframeEndsThere() async throws {
+        let video = try TestVideo.makeWithOpenKeyframes(in: folder)
+        func isKeyframe(_ sample: CMSampleBuffer) -> Bool {
+            !(sample.sampleAttachments[0][.notSync] as? Bool ?? false)
+        }
+        // The only one stored after the second keyframe and shown before it.
+        let intact = try await TestVideo.samples(of: video, .video)
+        let index = try #require(intact.indices.dropFirst().first { isKeyframe(intact[$0]) }) + 1
+        let start = intact[index].presentationTimeStamp.seconds
+        let keyframe = intact[index - 1].presentationTimeStamp.seconds
+        try #require(start < keyframe)
+        try await TestVideo.damage(video, start..<keyframe)
+        let samples = try await TestVideo.samples(of: video, .video)
+        // Others can build on it, as in GOPs with more such frames.
+        samples[index].sampleAttachments[0][.isDependedOnByOthers] = true
+        var damage = KeyframeScanner.Damage()
+        for sample in samples { damage.add(sample) }
+        let parts = KeyframeScanner.merged(damage.parts)
+        #expect(parts.count == 1)
+        #expect(isApproximately(try #require(parts.first).start.seconds, start))
+        #expect(isApproximately(try #require(parts.first).end.seconds, keyframe), "\(parts)")
+    }
+
     @Test func damageIsShownWhereTheEditsShowIt() async throws {
         let video = try copyOfSource()
         try await TestVideo.damage(video, 1..<1.5)
@@ -754,6 +778,18 @@ final class KeyframeScannerTests {
     }
 
     /// Compressed sound needs what comes right before it, too.
+    /// Exports then also read the four packets before the first one.
+    @Test func opusSoundCanBeExportedFromTheEndOfAMissingPart() async throws {
+        let video = try await TestVideo.makeWithSound(seconds: 8, compressed: true, codec: kAudioFormatOpus, in: folder)
+        try TestVideo.requireEarlierPackets(4, in: video)
+        try TestVideo.moveFramesPastTheEnd(of: video, track: 1) { $0 / 2 }
+        let end = try #require(try await missingRanges(of: video).last).end
+        #expect(end.seconds < 7.5)
+        try await Exporter.export(asset: AVURLAsset(url: video),
+                                  timeRange: CMTimeRange(start: end, end: CMTime(value: 78, timescale: 10)),
+                                  to: folder.appendingPathComponent("rest.mov"), fileType: .mov) { _ in }
+    }
+
     @Test func soundCanBeExportedFromTheEndOfAMissingPart() async throws {
         let original = try await TestVideo.makeWithSound(seconds: 8, compressed: true, in: folder)
         let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), in: folder)
@@ -946,6 +982,51 @@ final class KeyframeScannerTests {
         } catch {
             #expect(!(error is KeyframeScanner.IncompleteVideo))
         }
+    }
+
+    /// Some frames shown after the missing one are stored before it, and can't be exported alone.
+    @Test func theVideoCanBeExportedFromTheEndOfAMissingPart() async throws {
+        let original = try await TestVideo.make(seconds: 2, frameTimes: (0..<60).map { $0 * 20 })
+        defer { try? FileManager.default.removeItem(at: original) }
+        let samples = try await TestVideo.samples(of: original, .video)
+        let video = folder.appendingPathComponent("groups.mov")
+        try await TestVideo.write(samples, to: video, groupDuration: CMTime(value: 1, timescale: 30))
+        let times = samples.map(\.presentationTimeStamp.seconds)
+        let keyframes = try await scan(video)
+        // The last frame stored before a later keyframe, if another is shown after it.
+        let (index, keyframe) = try #require(keyframes.dropFirst().lazy.compactMap { keyframe -> (Int, Double)? in
+            guard let next = times.firstIndex(where: { isApproximately($0, keyframe) }),
+                  let latest = times[..<next].max(), times[next - 1] < latest - 0.01 else { return nil }
+            return (next - 1, keyframe)
+        }.first)
+        try TestVideo.moveFramesPastTheEnd(of: video) { count in
+            #expect(count == samples.count)
+            return index
+        }
+        let end = try #require(try await missingRanges(of: video).first).end
+        #expect(isApproximately(end.seconds, keyframe), "\(end.seconds), \(keyframe)")
+        try await Exporter.export(asset: AVURLAsset(url: video), timeRange: CMTimeRange(start: end, end: range(0, 2).end),
+                                  to: folder.appendingPathComponent("rest.mov"), fileType: .mov) { _ in }
+    }
+
+    @Test func aMissingLastFrameWithoutADurationIsNoticed() async throws {
+        let original = try await TestVideo.make(seconds: 2, frameTimes: (0..<59).map { $0 * 20 }, keepsFrameOrder: true)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: original), in: folder)
+        try TestVideo.removeLastDuration(of: video)
+        #expect(try await !scan(video).isEmpty)
+        let data = try Data(contentsOf: video)
+        try data.dropLast(5).write(to: video)
+        let missing = try await missingRanges(of: video)
+        #expect(missing.count == 1)
+        #expect(isApproximately(try #require(missing.first).start.seconds, 58.0 / 30), "\(missing)")
+    }
+
+    /// The reader returns no frames for such an edit, but it can be exported.
+    @Test func aVideoThatOnlyShowsOneFrameCanBeScanned() async throws {
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: source), in: folder)
+        try TestVideo.stopPlayback(of: video)
+        #expect(try await scan(video) == [0])
     }
 
     @Test func openKeyframesAreFound() async throws {
