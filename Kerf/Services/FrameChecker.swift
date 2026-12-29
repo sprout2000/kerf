@@ -39,6 +39,8 @@ enum FrameChecker {
         return status == noErr ? size : nil
     }
 
+    static func isH264(_ format: CMFormatDescription) -> Bool { h264LengthSize(of: format) != nil }
+
     /// Whether this is an H.264 frame other than an IDR frame. Even if it's marked as a keyframe, frames stored
     /// after it may then build on those before it.
     static func isH264WithoutIDR(_ frame: CMSampleBuffer) -> Bool {

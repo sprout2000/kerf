@@ -428,12 +428,44 @@ final class KeyframeScannerTests {
                                   groupDuration: CMTime(value: 1, timescale: 10))
         let all = try await result(video)
         try #require(all.keyframes.count == 3 && all.openKeyframes.count == 2)
-        // After the second keyframe.
+        let complete = try Data(contentsOf: video)
+        // After the second keyframe. A reader that gets to missing frames drops some of those before them, but not
+        // each time.
         try TestVideo.moveFramesPastTheEnd(of: video) { $0 / 2 }
+        for _ in 0..<500 {
+            let found = try await incompleteVideo(video).found
+            expect(found.keyframes.map(\.seconds), toMatch: all.keyframes.map(\.seconds))
+            expect(found.openKeyframes.map(\.seconds).sorted(), toMatch: all.openKeyframes.map(\.seconds))
+        }
+        // Nothing can be read before the first frames.
+        try complete.write(to: video)
+        try TestVideo.moveFramesPastTheEnd(of: video) { _ in 0 }
         let found = try await incompleteVideo(video).found
-        let last = try #require(all.keyframes.last).seconds
-        #expect(isApproximately(try #require(found.keyframes.last).seconds, last))
-        #expect(isApproximately(try #require(found.openKeyframes.last).seconds, last))
+        expect(found.keyframes.map(\.seconds), toMatch: all.openKeyframes.map(\.seconds))
+        expect(found.openKeyframes.map(\.seconds).sorted(), toMatch: all.openKeyframes.map(\.seconds))
+    }
+
+    /// As when a download ends just then. The scan may also end first.
+    @Test func framesThatArriveDuringTheScanAreRead() async throws {
+        let long = try await TestVideo.make(seconds: 20)
+        defer { try? FileManager.default.removeItem(at: long) }
+        let video = try await TestVideo.exportWithHeaderFirst(AVURLAsset(url: long), in: folder)
+        let all = try await scan(video)
+        let data = try Data(contentsOf: video)
+        let size = data.count * 7 / 10
+        for delay in 0..<60 {
+            let file = folder.appendingPathComponent("\(delay).mp4")
+            try data.prefix(size).write(to: file)
+            let found = Task { try await self.scan(file) }
+            try await Task.sleep(for: .microseconds(500 + delay * 200))
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: data.suffix(from: size))
+            try handle.close()
+            do {
+                expect(try await found.value, toMatch: all)
+            } catch is KeyframeScanner.IncompleteVideo {}
+        }
     }
 
     @Test func lostPicturesOfADamagedTransportStreamAreNoticed() async throws {
