@@ -60,6 +60,44 @@ struct FrameCheckerTests {
         #expect(!isDamaged(unit(picture + zeros)))
     }
 
+    /// Each of them can have a few zeros after it.
+    @Test func paddingDoesNotAddUpOverManySlices() {
+        let slice = unit(picture) + [0, 0, 0, 0]
+        #expect(!isDamaged(Array(repeatElement(slice, count: 30).joined())))
+        #expect(isDamaged(slice + zeros + zeros + zeros + zeros + slice))
+    }
+
+    /// The number has 6 bits.
+    private func parameters(profile: UInt8 = 66, lengthCode: String = "011", allowsGaps: Bool = false) -> [UInt8] {
+        // The ID, colors if the profile has them, the length, the order, and how many frames to keep.
+        let colors = profile == 100 ? "010" + "1" + "1" + "0" + "0" : ""
+        var bits = "1" + colors + lengthCode + "011" + "010" + (allowsGaps ? "1" : "0") + "1"
+        bits += String(repeating: "0", count: (8 - bits.count % 8) % 8 + 16)
+        let bytes = stride(from: 0, to: bits.count, by: 8).map { UInt8(bits.dropFirst($0).prefix(8), radix: 2)! }
+        return [0x67, profile, 0, 30] + bytes
+    }
+
+    @Test(arguments: [66, 100])
+    func theLengthOfFrameNumbersIsFound(profile: UInt8) {
+        #expect(H264FrameNumbers.numberLength(in: parameters(profile: profile)) == 6)
+        #expect(H264FrameNumbers.numberLength(in: parameters(profile: profile, lengthCode: "1")) == 4)
+        #expect(H264FrameNumbers.numberLength(in: [UInt8]()) == nil)
+    }
+
+    /// It isn't known which of them a frame uses.
+    @Test func frameNumbersOfDifferentLengthsAreNotUsed() {
+        let picture: [UInt8] = [0x68, 0xCE, 0x38, 0x80]
+        #expect(H264FrameNumbers.numberLength(in: [parameters(), picture]) == 6)
+        #expect(H264FrameNumbers.numberLength(in: [parameters(), parameters(profile: 100), picture]) == 6)
+        #expect(H264FrameNumbers.numberLength(in: [parameters(), parameters(lengthCode: "1"), picture]) == nil)
+        #expect(H264FrameNumbers.numberLength(in: [picture]) == nil)
+    }
+
+    /// Then missing numbers don't mean that frames are lost.
+    @Test func frameNumbersThatMaySkipSomeAreNotUsed() {
+        #expect(H264FrameNumbers.numberLength(in: parameters(allowsGaps: true)) == nil)
+    }
+
     @Test func zerosOutsideOfPicturesAreNotDamage() {
         #expect(!isDamaged(unit(zeros + picture, header: 6) + unit(picture)))
     }

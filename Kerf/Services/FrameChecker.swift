@@ -4,13 +4,15 @@ import CoreMedia
 /// with gaps. Only finds what no intact frame can have, so not small damage, such as a few changed bytes.
 enum FrameChecker {
     /// Whether the data of a compressed frame is damaged. Frames in other formats never seem to be.
-    static func isDamaged(_ frame: CMSampleBuffer) -> Bool {
+    /// In a transport stream, any number of zeros can follow a unit, to keep the data rate.
+    static func isDamaged(_ frame: CMSampleBuffer, inStream isStream: Bool = false) -> Bool {
         guard let format = frame.formatDescription, let data = frame.dataBuffer else { return false }
         let hevcSize = hevcLengthSize(of: format)
         guard let lengthSize = hevcSize ?? h264LengthSize(of: format) else { return false }
         // Only copies data that isn't in one piece.
         return (try? data.withContiguousStorage {
-            isDamaged($0, lengthSize: Int(lengthSize), isHEVC: hevcSize != nil)
+            isDamaged($0, lengthSize: Int(lengthSize), isHEVC: hevcSize != nil,
+                      maximumPadding: isStream ? .max : maximumPadding)
         }) ?? false
     }
 
@@ -55,13 +57,18 @@ enum FrameChecker {
             return status == noErr ? bytes : nil
         }
         var offset = 0
-        while offset + lengthSize < size {
+        var padding = 0
+        while offset + lengthSize < size, padding <= maximumPadding {
             guard let length = bytes(at: offset, count: lengthSize)?.reduce(0, { $0 << 8 | Int($1) }) else { return nil }
             offset += lengthSize
             guard length <= size - offset else { return nil }
             if length > 0 {
                 guard let start = bytes(at: offset, count: min(length, 32)) else { return nil }
                 if (1...5).contains(start[0] & 0x1F) { return start }
+                padding = 0
+            } else {
+                // A gap can be long, and this only reads a few bytes at a time.
+                padding += lengthSize
             }
             offset += length
         }
@@ -69,15 +76,18 @@ enum FrameChecker {
     }
 
     /// `frame` consists of units that each start with their length, in `lengthSize` bytes.
-    static func isDamaged(_ frame: UnsafeRawBufferPointer, lengthSize: Int, isHEVC: Bool) -> Bool {
+    static func isDamaged(_ frame: UnsafeRawBufferPointer, lengthSize: Int, isHEVC: Bool,
+                          maximumPadding: Int = maximumPadding) -> Bool {
         guard lengthSize > 0, !frame.isEmpty else { return false }
         var rest = frame[...]
-        var hasPicture = false
+        var hasPicture = false, hasPadding = false
+        /// Since the last unit.
         var padding = 0
         while rest.count >= lengthSize {
             let length = rest.prefix(lengthSize).reduce(0) { $0 << 8 | Int($1) }
             rest = rest.dropFirst(lengthSize)
             guard length > 0 else {
+                hasPadding = true
                 padding += lengthSize
                 if padding > maximumPadding { return true }
                 continue
@@ -87,19 +97,21 @@ enum FrameChecker {
             let isPicture = isHEVC ? type < 32 : (1...5).contains(type)
             if isPicture { hasPicture = true }
             // A gap may have begun before the header: H.264 has no units of type 0.
-            if isPicture || header == 0, hasGap(UnsafeRawBufferPointer(rebasing: rest.prefix(length))) { return true }
+            if isPicture || header == 0,
+               hasGap(UnsafeRawBufferPointer(rebasing: rest.prefix(length)), maximumPadding: maximumPadding) { return true }
             rest = rest.dropFirst(length)
+            padding = 0
         }
         // What is left is too short for another length.
-        return padding > 0 && !hasPicture || rest.contains { $0 != 0 }
+        return hasPadding && !hasPicture || rest.contains { $0 != 0 }
     }
 
     /// Some files may have a few zeros after units. More are a gap that goes on to the end.
-    private static let maximumPadding = 64
+    static let maximumPadding = 64
 
     /// Whether there are many zeros in a row, other than padding at the end. Encoders never write even
     /// three: they would look like the start of a unit in a stream.
-    private static func hasGap(_ unit: UnsafeRawBufferPointer) -> Bool {
+    private static func hasGap(_ unit: UnsafeRawBufferPointer, maximumPadding: Int) -> Bool {
         let size = MemoryLayout<UInt64>.size
         var offset = 0
         // Eight at a time, as this goes through the whole video.
@@ -144,15 +156,27 @@ struct H264FrameNumbers {
     }
 
     private static func numberLength(in format: CMFormatDescription) -> Int? {
-        var bytes: UnsafePointer<UInt8>?
-        var size = 0
-        guard CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-            format, parameterSetIndex: 0, parameterSetPointerOut: &bytes, parameterSetSizeOut: &size,
-            parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == noErr, let bytes, size > 4 else { return nil }
-        return numberLength(in: Array(UnsafeBufferPointer(start: bytes, count: size)))
+        var count = 0
+        var sets: [[UInt8]] = []
+        repeat {
+            var bytes: UnsafePointer<UInt8>?
+            var size = 0
+            guard CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                format, parameterSetIndex: sets.count, parameterSetPointerOut: &bytes, parameterSetSizeOut: &size,
+                parameterSetCountOut: &count, nalUnitHeaderLengthOut: nil) == noErr, let bytes else { return nil }
+            sets.append(Array(UnsafeBufferPointer(start: bytes, count: size)))
+        } while sets.count < count
+        return numberLength(in: sets)
+    }
+
+    /// From all parameter sets. Nil if the sequence parameter sets differ, as it isn't known which one a frame uses.
+    static func numberLength(in sets: [[UInt8]]) -> Int? {
+        let lengths = Set(sets.filter { $0.first.map { $0 & 0x1F } == 7 }.map { numberLength(in: $0) })
+        return lengths.count == 1 ? lengths.first! : nil
     }
 
     /// From a sequence parameter set. Nil if it's damaged, or has separate color planes, which hardly any video does.
+    /// Also nil if the numbers may skip some that were never there.
     static func numberLength(in parameters: [UInt8]) -> Int? {
         guard parameters.count > 4 else { return nil }
         let profile = parameters[1]
@@ -174,7 +198,17 @@ struct H264FrameNumbers {
                 }
             }
         }
-        guard let length = bits.variable().map({ $0 + 4 }), length <= 16 else { return nil }
+        guard let length = bits.variable().map({ $0 + 4 }), length <= 16, let order = bits.variable() else { return nil }
+        // How the order of the frames is stored.
+        if order == 0 {
+            guard bits.variable() != nil else { return nil }
+        } else if order == 1 {
+            guard bits.fixed(1) != nil, bits.variable() != nil, bits.variable() != nil,
+                  let count = bits.variable(), count < 256 else { return nil }
+            for _ in 0..<count { guard bits.variable() != nil else { return nil } }
+        }
+        // How many frames are kept for others.
+        guard bits.variable() != nil, bits.fixed(1) == 0 else { return nil }
         return length
     }
 

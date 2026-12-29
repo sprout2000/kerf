@@ -391,6 +391,11 @@ final class KeyframeScannerTests {
         #expect(try await result(stream).damaged.count == 4)
     }
 
+    @Test func zerosThatFillUpATransportStreamAreNotDamage() async throws {
+        let stream = try await TestVideo.makeTransportStream(from: source, zerosAfterFrames: 500, in: folder)
+        #expect(try await result(stream).damaged.isEmpty)
+    }
+
     /// As in a screen recording by a busy computer.
     @Test func framesThatWereNeverRecordedAreNotCalledDamaged() async throws {
         let times = (0..<120).filter { ![40, 41, 77].contains($0) }.map { Int64($0) * 20 }
