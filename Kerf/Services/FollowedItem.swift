@@ -18,15 +18,35 @@ final class FollowedItem: Sendable {
     init(_ url: URL) {
         original = url
         lastURL = OSAllocatedUnfairLock(initialState: url)
-        descriptor = open(url.path, O_EVTONLY | O_CLOEXEC)
-        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
-        guard let disk = Self.disk(of: descriptor), fcntl(descriptor, F_GETPATH, &buffer) == 0 else {
-            (pathOnDisk, fixedURL) = (nil, nil)
-            return
+        var descriptor = open(url.path, O_EVTONLY | O_CLOEXEC)
+        // Files can still be added to some folders that can't be read.
+        if descriptor < 0, errno == EACCES { descriptor = open(url.path, O_EVTONLY | O_SEARCH | O_CLOEXEC) }
+        self.descriptor = descriptor
+        let place = descriptor < 0 ? nil : Self.onceRenamed { Self.place(of: descriptor) }
+        pathOnDisk = place?.pathOnDisk
+        fixedURL = place?.fixedPath.map { URL(fileURLWithPath: $0, isDirectory: url.hasDirectoryPath) }
+    }
+
+    /// Where an open file is: either within its disk, or on the startup disk. Nil if that isn't clear, as while the
+    /// disk is renamed.
+    private static func place(of descriptor: Int32) -> (pathOnDisk: String?, fixedPath: String?)? {
+        guard let disk = disk(of: descriptor), let path = path(of: descriptor) else { return nil }
+        if path == disk { return ("", nil) }
+        if let rest = path.dropping(prefix: disk + "/") { return ("/" + rest, nil) }
+        // On the startup disk, paths don't start with where it's mounted.
+        var item = stat(), root = stat()
+        guard fstat(descriptor, &item) == 0, stat(disk, &root) == 0, item.st_dev == root.st_dev else { return nil }
+        return (nil, path)
+    }
+
+    /// Tries again for a moment while there's no result: a disk that is being renamed is at neither place, and the
+    /// system still tells the old one.
+    private static func onceRenamed<Result>(_ find: () -> Result?) -> Result? {
+        for _ in 0..<10 {
+            if let result = find() { return result }
+            usleep(2000)
         }
-        let path = String(cString: buffer)
-        pathOnDisk = path == disk ? "" : path.dropping(prefix: disk + "/").map { "/" + $0 }
-        fixedURL = pathOnDisk == nil ? URL(fileURLWithPath: path, isDirectory: url.hasDirectoryPath) : nil
+        return find()
     }
 
     deinit {
@@ -43,9 +63,7 @@ final class FollowedItem: Sendable {
         } else if let fixedURL, isAt(fixedURL) {
             fixedURL
         } else if let pathOnDisk {
-            Self.disk(of: descriptor).map {
-                URL(fileURLWithPath: $0 + pathOnDisk, isDirectory: original.hasDirectoryPath)
-            } ?? lastKnownURL
+            place(onDisk: pathOnDisk)
         } else {
             original
         }
@@ -53,14 +71,22 @@ final class FollowedItem: Sendable {
         return url
     }
 
+    private func place(onDisk path: String) -> URL {
+        var place = lastKnownURL
+        return Self.onceRenamed {
+            guard let disk = Self.disk(of: descriptor) else { return place }
+            place = URL(fileURLWithPath: disk + path, isDirectory: original.hasDirectoryPath)
+            return isAt(place) ? place : nil
+        } ?? place
+    }
+
     /// Where it was when it was last used. This never blocks.
     var lastKnownURL: URL { lastURL.withLock { $0 } }
 
     /// Like `url`, but also follows the item if it or a folder it's in was moved.
     var movedURL: URL {
-        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
-        guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return url }
-        return URL(fileURLWithPath: String(cString: buffer), isDirectory: original.hasDirectoryPath)
+        guard let path = Self.path(of: descriptor) else { return url }
+        return URL(fileURLWithPath: path, isDirectory: original.hasDirectoryPath)
     }
 
     /// The size of the file that was opened, even if another one has replaced it. Nil if it can't be read.
@@ -91,6 +117,11 @@ final class FollowedItem: Sendable {
         var item = stat(), found = stat()
         return fstat(descriptor, &item) == 0 && stat(url.path, &found) == 0
             && item.st_dev == found.st_dev && item.st_ino == found.st_ino
+    }
+
+    private static func path(of descriptor: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        return fcntl(descriptor, F_GETPATH, &buffer) == 0 ? String(cString: buffer) : nil
     }
 
     /// Where the disk of an open file is mounted.

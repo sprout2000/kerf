@@ -70,3 +70,9 @@ enum KeyboardLayout {
         }
     }
 }
+
+extension NSEvent {
+    /// The system has shortcuts with the Globe key, such as Globe-E for the emoji. Arrows and the like always
+    /// have this modifier.
+    var isGlobeShortcut: Bool { modifierFlags.contains(.function) && specialKey == nil }
+}

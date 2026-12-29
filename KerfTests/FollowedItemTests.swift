@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import Kerf
 
@@ -21,6 +22,48 @@ struct FollowedItemTests {
         // Not with force: following it must not keep the disk from being ejected.
         try await BlockingIO.runToEnd { try hdiutil("detach", disk.new.path) }
         #expect(item.url.path == new.path)
+    }
+
+    /// Such as a drop box.
+    @Test func aFolderThatCannotBeReadIsFollowed() async throws {
+        let disk = try await BlockingIO.runToEnd { try RenamableDisk() }
+        defer { disk.remove() }
+        let old = disk.old.appendingPathComponent("drop", isDirectory: true)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o333])
+        let item = FollowedItem(old)
+        try await BlockingIO.runToEnd { disk.rename() }
+        #expect(item.url.path == disk.new.appendingPathComponent("drop").path)
+        try await BlockingIO.runToEnd { try hdiutil("detach", disk.new.path) }
+    }
+
+    /// For a moment, the disk is at neither place.
+    @Test func anItemIsFoundWhileItsDiskIsBeingRenamed() async throws {
+        let disk = try await BlockingIO.runToEnd { try RenamableDisk() }
+        defer { disk.remove() }
+        let folder = disk.old.appendingPathComponent("exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let item = FollowedItem(folder)
+        let isDone = OSAllocatedUnfairLock(initialState: false)
+        async let failures = BlockingIO.runToEnd {
+            var failures = 0
+            while !isDone.withLock({ $0 }) {
+                do {
+                    try item.whereItIs { _ = try FileManager.default.attributesOfItem(atPath: $0.path) }
+                } catch {
+                    failures += 1
+                }
+            }
+            return failures
+        }
+        try await BlockingIO.runToEnd {
+            defer { isDone.withLock { $0 = true } }
+            for _ in 0..<4 {
+                disk.rename()
+                try run("/usr/sbin/diskutil", ["rename", disk.new.path, disk.old.lastPathComponent])
+            }
+        }
+        #expect(try await failures == 0)
     }
 
     /// The folder itself stays where it is.

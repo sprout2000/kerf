@@ -657,6 +657,8 @@ final class EditorModelTests {
         #expect(AppDelegate().isForListBehindPopover(down))
         #expect(try !AppDelegate().isForListBehindPopover(event(53, "\u{1B}", in: window)))
         #expect(try !AppDelegate().isForListBehindPopover(event(12, "q", .command, in: window)))
+        // With the Globe key, for full screen.
+        #expect(try !AppDelegate().isForListBehindPopover(event(3, "f", .function, in: window)))
         try #require(window.makeFirstResponder(control))
 
         // Without a popover, controls in the window are still pressed, and all shortcuts work.
