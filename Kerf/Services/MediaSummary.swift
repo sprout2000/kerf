@@ -2,7 +2,8 @@ import AVFoundation
 
 /// The short description of a video that is shown below the segments.
 enum MediaSummary {
-    /// The codecs of the video and audio tracks, including alternate sound, which exports keep. With the size and frame rate of the pictures.
+    /// The codecs of the video and audio tracks, with the size and frame rate of the pictures. Alternate sound that is
+    /// turned off counts too, as exports keep it.
     static func describe(_ tracks: [AVAssetTrack]) async -> String {
         var parts: [String] = []
         let shownVideo = (try? await shownVideoTracks(in: tracks)) ?? tracks
@@ -10,18 +11,17 @@ enum MediaSummary {
             guard let loaded = try? await track.load(.formatDescriptions, .naturalSize, .preferredTransform),
                   let format = loaded.0.first
             else { continue }
-            var (size, transform) = (loaded.1, loaded.2)
             // Several if clips were joined without encoding them again.
-            var codecs: [String] = []
-            for name in loaded.0.map({ codecName(CMFormatDescriptionGetMediaSubType($0)) }) where !codecs.contains(name) {
-                codecs.append(name)
-            }
-            let codec = codecs.joined(separator: "/")
+            let codec = loaded.0.map { codecName(CMFormatDescriptionGetMediaSubType($0)) }
+                .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+                .joined(separator: "/")
             switch track.mediaType {
             case .video:
-                // The system leaves out the shape of the pixels only for these.
-                if (try? await TransportStream.isStream(track)) == true { size = format.presentationDimensions() }
-                let rect = CGRect(origin: .zero, size: size).applying(transform)
+                var size = loaded.1
+                // The system leaves out the shape of the pixels only for transport streams.
+                let shown = format.presentationDimensions()
+                if shown != size, (try? await TransportStream.isStream(track)) == true { size = shown }
+                let rect = CGRect(origin: .zero, size: size).applying(loaded.2)
                 parts.append(picture(codec: codec, size: rect.size, fps: try? await FrameStepper.frameRate(of: track)))
             case .audio:
                 parts.append(codec)

@@ -3765,6 +3765,12 @@ final class EditorModelTests {
                                                       modifiers: modifiers))
                 let characters = KeyboardLayout.shortcutCharacters(for: event, latin: layout, selected: layout)
                 #expect((characters?.lowercased() == "i") == isShortcut, "\(key) with \(modifiers): \(characters ?? "")")
+
+                // The same if they're only looked up there.
+                let russian = try #require(KeyboardLayout.layout(named: "Russian"))
+                let other = try #require(keyEvent(in: russian, keyCode: event.keyCode, modifiers: modifiers))
+                let found = KeyboardLayout.shortcutCharacters(for: other, latin: layout, selected: russian)
+                #expect((found?.lowercased() == "i") == isShortcut, "\(key) with \(modifiers) in Russian: \(found ?? "")")
             }
         }
     }

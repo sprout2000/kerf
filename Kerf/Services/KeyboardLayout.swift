@@ -30,32 +30,38 @@ enum KeyboardLayout {
             self.characters(in: layout, keyCode: event.keyCode, modifiers: modifiers,
                             deadKeysTypeNothing: deadKeysTypeNothing, keyboard: keyboard)
         }
-        // In Turkish, "İ" is the capital of "i", and "I" that of "ı", which is another key.
-        if let small = ["İ": "i", "I": "ı"][typed], characters(in: latin, modifiers: []) == small { return small }
+        func bracket(in layout: TISInputSource?) -> String? {
+            characters(in: layout, modifiers: shift).flatMap { ["[", "]"].contains($0) ? $0 : nil }
+        }
+        /// In Turkish, "İ" is the capital of "i", and "I" that of "ı", which is another key.
+        func smallTurkishI(for capital: String?) -> String? {
+            guard let capital, let small = ["İ": "i", "I": "ı"][capital],
+                  characters(in: latin, modifiers: []) == small else { return nil }
+            return small
+        }
+        if let small = smallTurkishI(for: typed) { return small }
         // Layouts for scripts written from right to left have them the other way round. Like the system's shortcuts,
         // these go by the Latin layout.
         if ["[", "]"].contains(typed) {
-            return [latin, us].lazy.compactMap { characters(in: $0, modifiers: shift) }
-                .first { ["[", "]"].contains($0) } ?? typed
+            return bracket(in: latin) ?? bracket(in: us) ?? typed
         }
         // What is a shortcut already stays one.
         if isLetterOrBracket(typed) { return typed }
         // Only letters and brackets. Others, such as the plus sign on the German key beside Ü,
         // would come as a surprise.
-        if let character = characters(in: latin, modifiers: shift),
-           isLetterOrBracket(character) { return character }
+        let character = characters(in: latin, modifiers: shift)
+        if let small = smallTurkishI(for: character) { return small }
+        if let character, isLetterOrBracket(character) { return character }
+        // Dead keys that type nothing are the same in all layouts.
+        if typed.isEmpty, id(of: latin) == id(of: selected()) { return typed }
         // If the Latin layout types the same, it's the selected one, and the key means what it says.
         // Caps Lock is tried either way, as the event may or may not reflect it. So are dead keys.
-        // But dead keys that type nothing are the same in all layouts.
-        let isLatin = typed.isEmpty ? id(of: latin) == id(of: selected())
-            : [shift, shift.union(.capsLock)].contains { modifiers in
-                [true, false].contains { typed == characters(in: latin, modifiers: modifiers, deadKeysTypeNothing: $0) }
-            }
+        let isLatin = !typed.isEmpty && [shift, shift.union(.capsLock)].contains { modifiers in
+            [true, false].contains { typed == characters(in: latin, modifiers: modifiers, deadKeysTypeNothing: $0) }
+        }
         if isLatin { return typed }
         // Many Latin layouts, such as the German one, have no keys for brackets alone.
-        if let bracket = characters(in: us, modifiers: shift),
-           ["[", "]"].contains(bracket) { return bracket }
-        return typed
+        return bracket(in: us) ?? typed
     }
 
     private static func isLetterOrBracket(_ characters: String) -> Bool {
