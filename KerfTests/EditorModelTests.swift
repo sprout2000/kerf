@@ -1351,6 +1351,24 @@ final class EditorModelTests {
         expect(0.5, 0.6, mayNotPlay: true)
         expect(0.5, 1, mayNotPlay: true, .keyframe)
 
+        // Two parts that go on without a cut play like one.
+        model.segments = [Segment(start: 0, end: 0.5, colorIndex: 0), Segment(start: 0.5, end: 1, colorIndex: 1)]
+        #expect(!model.mayNotPlayOnMac(mode: .merge, cutMode: .precise))
+        #expect(model.mayNotPlayOnMac(mode: .separate, cutMode: .precise))
+
+        // The picture may start after the sound.
+        let late = folder.appendingPathComponent("late.mov")
+        try await TestVideo.combine([(video, .video)], to: late) { _, track in
+            track.insertEmptyTimeRange(CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 2)))
+        }
+        let lateModel = EditorModel()
+        try #require(await lateModel.load(late))
+        try await wait(for: "keyframes") { !lateModel.isScanningKeyframes }
+        try #require(lateModel.keyframeTimes.first.map { $0.seconds > 0.4 } == true)
+        #expect(!lateModel.mayNotPlayOnMac(mode: .separate, cutMode: .precise))
+        lateModel.segments = [Segment(start: 0.7, end: 1.5, colorIndex: 0)]
+        #expect(lateModel.mayNotPlayOnMac(mode: .separate, cutMode: .precise))
+
         // So that the note can go if a later system can play them.
         let output = folder.appendingPathComponent("cut.mov")
         try await Exporter.export(asset: AVURLAsset(url: video), timeRange: range(0.5, 1), to: output, fileType: .mov) { _ in }

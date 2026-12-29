@@ -36,19 +36,32 @@ enum FrameChecker {
     /// Whether this is an H.264 frame other than an IDR frame. Even if it's marked as a keyframe, frames stored
     /// after it may then build on those before it.
     static func isH264WithoutIDR(_ frame: CMSampleBuffer) -> Bool {
+        h264PictureStart(of: frame).map { $0[0] & 0x1F != 5 } ?? false
+    }
+
+    /// The first bytes of the first unit with a picture, without copying the rest of the frame. Nil if it isn't
+    /// H.264, or has none.
+    fileprivate static func h264PictureStart(of frame: CMSampleBuffer) -> [UInt8]? {
         guard let format = frame.formatDescription, let data = frame.dataBuffer,
-              let lengthSize = h264LengthSize(of: format), lengthSize > 0 else { return false }
-        return (try? data.withContiguousStorage { frame in
-            var rest = frame[...]
-            while rest.count > Int(lengthSize) {
-                let length = rest.prefix(Int(lengthSize)).reduce(0) { $0 << 8 | Int($1) }
-                rest = rest.dropFirst(Int(lengthSize))
-                // The type of its first unit with a picture. That of IDR frames is 5.
-                if length > 0, let type = rest.first.map({ $0 & 0x1F }), (1...5).contains(type) { return type != 5 }
-                rest = rest.dropFirst(length)
+              let lengthSize = h264LengthSize(of: format).map(Int.init), lengthSize > 0 else { return nil }
+        let size = CMBlockBufferGetDataLength(data)
+        func bytes(at offset: Int, count: Int) -> [UInt8]? {
+            var bytes = [UInt8](repeating: 0, count: count)
+            let status = CMBlockBufferCopyDataBytes(data, atOffset: offset, dataLength: count, destination: &bytes)
+            return status == noErr ? bytes : nil
+        }
+        var offset = 0
+        while offset + lengthSize < size {
+            guard let length = bytes(at: offset, count: lengthSize)?.reduce(0, { $0 << 8 | Int($1) }) else { return nil }
+            offset += lengthSize
+            guard length <= size - offset else { return nil }
+            if length > 0 {
+                guard let start = bytes(at: offset, count: min(length, 32)) else { return nil }
+                if (1...5).contains(start[0] & 0x1F) { return start }
             }
-            return false
-        }) ?? false
+            offset += length
+        }
+        return nil
     }
 
     /// `frame` consists of units that each start with their length, in `lengthSize` bytes.
@@ -93,5 +106,108 @@ enum FrameChecker {
             offset += size
         }
         return false
+    }
+}
+
+/// Follows the numbers that H.264 frames have, to notice if frames that others build on are gone. Unlike the
+/// times, they tell those from frames that were never recorded.
+struct H264FrameNumbers {
+    private var format: CMFormatDescription?
+    /// How many bits the number takes. Nil if it isn't known.
+    private var length: Int?
+    /// That of the last frame that others may build on.
+    private var last: Int?
+
+    /// Whether frames before this one, in decoding order, are gone. Nil if the frame doesn't tell.
+    mutating func followsLoss(_ frame: CMSampleBuffer) -> Bool? {
+        guard let newFormat = frame.formatDescription, let start = FrameChecker.h264PictureStart(of: frame) else { return nil }
+        if format.map({ !CFEqual($0, newFormat) }) ?? true {
+            format = newFormat
+            length = Self.numberLength(in: newFormat)
+        }
+        guard let length, let number = Self.number(in: start, length: length) else { return nil }
+        let isIDR = start[0] & 0x1F == 5, isReference = start[0] & 0x60 != 0
+        defer { if isReference { last = number } }
+        guard !isIDR, let last else { return false }
+        return number != last && number != (last + 1) % (1 << length)
+    }
+
+    private static func number(in unit: [UInt8], length: Int) -> Int? {
+        var bits = Bits(unit.dropFirst())
+        // The place in the picture, the type, and the parameters.
+        for _ in 0..<3 { guard bits.variable() != nil else { return nil } }
+        return bits.fixed(length)
+    }
+
+    private static func numberLength(in format: CMFormatDescription) -> Int? {
+        var bytes: UnsafePointer<UInt8>?
+        var size = 0
+        guard CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+            format, parameterSetIndex: 0, parameterSetPointerOut: &bytes, parameterSetSizeOut: &size,
+            parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == noErr, let bytes, size > 4 else { return nil }
+        return numberLength(in: Array(UnsafeBufferPointer(start: bytes, count: size)))
+    }
+
+    /// From a sequence parameter set. Nil if it's damaged, or has separate color planes, which hardly any video does.
+    static func numberLength(in parameters: [UInt8]) -> Int? {
+        guard parameters.count > 4 else { return nil }
+        let profile = parameters[1]
+        var bits = Bits(parameters.dropFirst(4))
+        guard bits.variable() != nil else { return nil }
+        // These profiles describe their colors first.
+        if [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].contains(profile) {
+            guard let chroma = bits.variable(), chroma < 3 || bits.fixed(1) == 0,
+                  bits.variable() != nil, bits.variable() != nil, bits.fixed(1) != nil,
+                  let hasScaling = bits.fixed(1) else { return nil }
+            for list in 0..<(hasScaling == 0 ? 0 : chroma == 3 ? 12 : 8) {
+                guard let isPresent = bits.fixed(1) else { return nil }
+                guard isPresent == 1 else { continue }
+                var last = 8, next = 8
+                for _ in 0..<(list < 6 ? 16 : 64) where next != 0 {
+                    guard let code = bits.variable() else { return nil }
+                    next = (last + (code % 2 == 1 ? (code + 1) / 2 : -code / 2) + 256) % 256
+                    if next != 0 { last = next }
+                }
+            }
+        }
+        guard let length = bits.variable().map({ $0 + 4 }), length <= 16 else { return nil }
+        return length
+    }
+
+    private struct Bits {
+        private var bytes: [UInt8] = []
+        private var position = 0
+
+        init(_ unit: ArraySlice<UInt8>) {
+            var zeros = 0
+            for byte in unit {
+                // Only there so that the data doesn't look like the start of a unit.
+                if zeros >= 2, byte == 3 { zeros = 0; continue }
+                zeros = byte == 0 ? zeros + 1 : 0
+                bytes.append(byte)
+            }
+        }
+
+        mutating func fixed(_ count: Int) -> Int? {
+            guard position + count <= bytes.count * 8 else { return nil }
+            var value = 0
+            for _ in 0..<count {
+                value = value << 1 | Int(bytes[position / 8] >> (7 - position % 8) & 1)
+                position += 1
+            }
+            return value
+        }
+
+        /// As many zeros as there are bits after the first 1.
+        mutating func variable() -> Int? {
+            var zeros = 0
+            while true {
+                guard let bit = fixed(1) else { return nil }
+                if bit == 1 { break }
+                zeros += 1
+            }
+            guard zeros < 32, let rest = fixed(zeros) else { return nil }
+            return (1 << zeros) - 1 + rest
+        }
     }
 }

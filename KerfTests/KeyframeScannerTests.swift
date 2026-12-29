@@ -360,7 +360,7 @@ final class KeyframeScannerTests {
     func framesThatATransportStreamLostAreDamaged(lost: Range<Int>) async throws {
         let video = try await TestVideo.make(seconds: 4, keyframeInterval: 30)
         defer { try? FileManager.default.removeItem(at: video) }
-        let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, lost: lost, in: folder)
+        let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, lost: Set(lost), in: folder)
         let result = try await result(stream)
         let start = try await AVURLAsset(url: stream).loadTracks(withMediaType: .video)[0].load(.timeRange).start.seconds
         try #require(result.damaged.count == 1, "\(result.damaged)")
@@ -369,33 +369,52 @@ final class KeyframeScannerTests {
         #expect(result.keyframes.count == 4)
     }
 
-    private func lostParts(_ frames: [(decoded: Double, shown: Double, isSync: Bool)]) -> [CMTimeRange] {
-        var stream = KeyframeScanner.StreamFrames()
-        for frame in frames { stream.add(decoded: frame.decoded, shown: frame.shown, isSync: frame.isSync) }
-        return stream.lostParts()
+    @Test func manyLostFramesAreAllNoticed() async throws {
+        let video = try await TestVideo.make(seconds: 4, keyframeInterval: 30)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let lost = Set(stride(from: 10, to: 120, by: 15))
+        let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, lost: lost, in: folder)
+        #expect(try await result(stream).damaged.count == 4)
+    }
+
+    /// As in a screen recording by a busy computer.
+    @Test func framesThatWereNeverRecordedAreNotCalledDamaged() async throws {
+        let times = (0..<120).filter { ![40, 41, 77].contains($0) }.map { Int64($0) * 20 }
+        let video = try await TestVideo.make(seconds: 4, keyframeInterval: 30, frameTimes: times, keepsFrameOrder: true)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, in: folder)
+        #expect(try await result(stream).damaged.isEmpty)
     }
 
     @Test func lostFramesAreFoundAroundALostKeyframe() {
-        // Keyframes every 10 frames. The one at 20 is among those lost.
-        let kept = (0..<60).filter { !(18..<23).contains($0) }
-        let frames = kept.map { index in
+        // Keyframes every 10 frames. The one at 20 is among those lost. The first frame left is damaged.
+        var stream = KeyframeScanner.StreamFrames()
+        for index in 0..<60 where !(18..<23).contains(index) {
             let time = Double(index) / 10
-            return (decoded: time, shown: time + 0.2, isSync: index % 10 == 0)
+            stream.add(decoded: time, shown: time + 0.2, isSync: index % 10 == 0,
+                       followsLoss: index == 23 ? nil : index == 24)
         }
-        let parts = lostParts(frames)
+        let parts = stream.lostParts()
         #expect(parts.count == 1)
         #expect(isApproximately(parts[0].start.seconds, 2))
         #expect(isApproximately(parts[0].end.seconds, 3.2))
+        #expect(KeyframeScanner.StreamFrames().lostParts().isEmpty)
     }
 
-    @Test func gapsInAVariableFrameRateAreNotCalledDamaged() {
-        var time = 0.0
-        let frames = (0..<100).map { index in
-            time += [0.03, 0.05, 0.03, 0.2][index % 4]
-            return (decoded: time, shown: time, isSync: index % 10 == 0)
-        }
-        #expect(lostParts(frames).isEmpty)
-        #expect(lostParts([]).isEmpty)
+    /// Where the reader stops, the rest of the keyframes are found in another way.
+    @Test func keyframesAfterAMissingPartCountAsOpenLikeTheOthers() async throws {
+        let original = try TestVideo.makeWithOpenKeyframes(in: folder)
+        let video = folder.appendingPathComponent("groups.mov")
+        try await TestVideo.write(TestVideo.samples(of: original, .video), to: video,
+                                  groupDuration: CMTime(value: 1, timescale: 10))
+        let all = try await result(video)
+        try #require(all.keyframes.count == 3 && all.openKeyframes.count == 2)
+        // After the second keyframe.
+        try TestVideo.moveFramesPastTheEnd(of: video) { $0 / 2 }
+        let found = try await incompleteVideo(video).found
+        let last = try #require(all.keyframes.last).seconds
+        #expect(isApproximately(try #require(found.keyframes.last).seconds, last))
+        #expect(isApproximately(try #require(found.openKeyframes.last).seconds, last))
     }
 
     @Test func lostPicturesOfADamagedTransportStreamAreNoticed() async throws {

@@ -1289,9 +1289,22 @@ final class EditorModel: ObservableObject {
     func mayNotPlayOnMac(mode: ExportMode, cutMode: CutMode) -> Bool {
         guard !openKeyframes.isEmpty else { return false }
         let tolerance = KeyframeScanner.roundingGap
-        return exportRanges(of: enabledSegments, mode: mode, cutMode: cutMode).contains { range in
-            let start = closedKeyframes.last { $0 <= range.start + tolerance }
-            if let start, range.start <= start + tolerance { return false }
+        var ranges = exportRanges(of: enabledSegments, mode: mode, cutMode: cutMode)
+        if mode == .merge {
+            // Where one goes right on after another, playback does too.
+            ranges = ranges.reduce(into: []) { joined, range in
+                if let last = joined.last, last.end == range.start {
+                    joined[joined.count - 1] = CMTimeRange(start: last.start, end: range.end)
+                } else {
+                    joined.append(range)
+                }
+            }
+        }
+        return ranges.contains { range in
+            // The sound may start before the video.
+            let firstShown = max(range.start, frameStepper?.firstFrame ?? .zero)
+            let start = closedKeyframes.last { $0 <= firstShown + tolerance }
+            if let start, firstShown <= start + tolerance { return false }
             return openKeyframes.contains { $0 > (start ?? .negativeInfinity) && $0 < range.end }
         }
     }

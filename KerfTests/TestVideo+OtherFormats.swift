@@ -153,7 +153,7 @@ extension TestVideo {
 
     /// Puts the H.264 frames of `video` and `seconds` of AAC silence into an MPEG transport stream, as
     /// TV recordings and camcorders do. `lost` frames are left out, as after damage.
-    static func makeTransportStream(from video: URL, seconds: Int = 2, lost: Range<Int> = 0..<0, in folder: URL) async throws -> URL {
+    static func makeTransportStream(from video: URL, seconds: Int = 2, lost: Set<Int> = [], in folder: URL) async throws -> URL {
         let sound = folder.appendingPathComponent("sound.m4a")
         try writeSilence(seconds: seconds, compressed: true, to: sound)
         var packets = try await streamPackets(of: sound)[...]

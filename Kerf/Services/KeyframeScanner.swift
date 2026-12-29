@@ -171,6 +171,10 @@ enum KeyframeScanner {
                 let (isAtEnd, missing, keyframes) = try missingFrames(
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, file: file,
                     isCancelled: isCancelled)
+                // The kind of those after the last frame read isn't known. They're most likely like the others.
+                if !openKeyframes.isEmpty {
+                    openKeyframes += keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: edits) }
+                }
                 if !missing.isEmpty {
                     // Not those read above: there can be more after the missing frames.
                     return (Result(keyframes: keyframes.flatMap { shown($0, edits: edits) }.sorted(),
@@ -255,32 +259,35 @@ enum KeyframeScanner {
         }
     }
 
-    /// Notices frames that a damaged transport stream lost altogether: the reader just goes on after them.
+    /// Notices H.264 frames that a damaged transport stream lost altogether: the reader just goes on after them.
     struct StreamFrames {
-        /// In seconds, to keep them small: there can be millions.
-        private var frames: [(decoded: Double, shown: Double, isSync: Bool)] = []
+        /// The times are in seconds, to keep them small: there can be millions. `followsLoss` is nil if it isn't known.
+        private var frames: [(decoded: Double, shown: Double, isSync: Bool, followsLoss: Bool?)] = []
+        private var numbers = H264FrameNumbers()
 
         mutating func add(_ sample: CMSampleBuffer, decodeTime: CMTime, isSync: Bool) {
             let shown = sample.presentationTimeStamp
             guard decodeTime.isNumeric, shown.isNumeric else { return }
-            add(decoded: decodeTime.seconds, shown: shown.seconds, isSync: isSync)
+            add(decoded: decodeTime.seconds, shown: shown.seconds, isSync: isSync,
+                followsLoss: numbers.followsLoss(sample))
         }
 
-        mutating func add(decoded: Double, shown: Double, isSync: Bool) {
-            frames.append((decoded, shown, isSync))
+        mutating func add(decoded: Double, shown: Double, isSync: Bool, followsLoss: Bool?) {
+            frames.append((decoded, shown, isSync, followsLoss))
         }
 
-        /// From each gap to the next keyframe, as the frames up to it build on the lost ones. None if the frame
-        /// rate varies: then gaps are normal.
+        /// From each gap to the next keyframe, as the frames up to it build on the lost ones. Gaps alone don't
+        /// count: the frame rate may vary, or a recorder may have skipped frames.
         func lostParts() -> [CMTimeRange] {
+            guard frames.contains(where: { $0.followsLoss == true }) else { return [] }
             // Unlike the times they're shown at, those of decoding are in order.
             let steps = zip(frames, frames.dropFirst()).map { $1.decoded - $0.decoded }
-            guard !steps.isEmpty else { return [] }
             let typical = steps.sorted()[steps.count / 2]
             guard typical > 0 else { return [] }
-            let gaps = steps.indices.filter { steps[$0] > typical * 1.5 }
-            let irregular = steps.filter { abs($0 - typical) > typical * 0.1 }.count
-            guard !gaps.isEmpty, irregular <= max(1, steps.count / 20) else { return [] }
+            let gaps = steps.indices.filter { index in
+                steps[index] > typical * 1.5
+                    && frames[(index + 1)...].lazy.compactMap(\.followsLoss).first == true
+            }
             // How long after decoding a frame is shown at the earliest.
             let delay = frames.map { $0.shown - $0.decoded }.min() ?? 0
             var parts: [CMTimeRange] = []
