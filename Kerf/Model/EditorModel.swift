@@ -554,6 +554,7 @@ final class EditorModel: ObservableObject {
             guard let videoTrack = try await Self.displayedVideoTrack(of: asset) else {
                 throw EditorError.unsupported(url.shownName)
             }
+            await TransportStream.rememberContents(of: asset)
             let frameSource = try await FrameStepper.Source(videoTrack, duration: cmDuration)
             let frameStepper = frameSource.frames()
             let summary = await MediaSummary.describe(tracks)

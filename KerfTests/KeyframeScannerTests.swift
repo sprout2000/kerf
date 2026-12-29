@@ -295,6 +295,20 @@ final class KeyframeScannerTests {
         }
     }
 
+    /// What the system says about a stream depends on how much of it was already read.
+    @Test func aTransportStreamIsRecognizedAfterItWasRead() async throws {
+        let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        await TransportStream.rememberContents(of: asset)
+        let reader = try AVAssetReader(asset: asset)
+        for track in try await asset.load(.tracks) {
+            reader.add(AVAssetReaderTrackOutput(track: track, outputSettings: nil))
+        }
+        try #require(reader.startReading())
+        for output in reader.outputs { while output.copyNextSampleBuffer() != nil {} }
+        #expect(try await TransportStream.ownAsset(for: asset) != nil)
+    }
+
     @Test func onlyExportsNearTheEndOpenTheStreamAgain() async throws {
         let long = try await TestVideo.make(seconds: 20)
         defer { try? FileManager.default.removeItem(at: long) }
@@ -429,6 +443,66 @@ final class KeyframeScannerTests {
             #expect(lost.count == count)
             #expect(lost.allSatisfy { $0.seconds > 10 && $0.seconds < end - 0.1 })
         }
+    }
+
+    /// As in recordings that start in the middle of a program. The first picture is the next keyframe.
+    @Test func aTransportStreamCanStartWithSoundOnly() async throws {
+        let video = try await TestVideo.make(seconds: 4, keyframeInterval: 30)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, lost: Set(0..<30), in: folder)
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let frames = try await FrameStepper.Source(track, duration: asset.load(.duration)).frames()
+        let first = try #require(frames.firstFrame)
+        #expect(first.seconds > 0.5)
+        // Such as for a snapshot.
+        #expect(frames.timeWithFrame(near: .zero) == first)
+
+        for (ranges, name) in [([range(0, 2), range(2.5, 3)], "merged.mov"), ([range(0, 0.6)], "sound.mov")] {
+            let output = folder.appendingPathComponent(name)
+            try await Exporter.exportMerged(asset: asset, ranges: ranges, to: output, fileType: .mov) { _ in }
+            #expect(try await TransportStream.lostPictures(in: AVURLAsset(url: output), ranges: ranges, of: asset).isEmpty)
+        }
+    }
+
+    @Test func lostPicturesOfASecondVideoTrackAreNoticed() async throws {
+        let video = try await TestVideo.make(seconds: 4, keyframeInterval: 30)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, videoTracks: 2, in: folder)
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        try #require(try await asset.loadTracks(withMediaType: .video).count == 2)
+        for (tracks, expected) in [([video, video], []), ([video, source], [2]), ([source, video], [2]), ([video], [0.0])] {
+            let output = folder.appendingPathComponent("\(UUID()).mov")
+            try await TestVideo.combine(tracks.map { ($0, .video) }, to: output) { _, _ in }
+            let lost = try await TransportStream.lostPictures(in: AVURLAsset(url: output), ranges: [range(0, 4)], of: asset)
+            #expect(lost.count == expected.count)
+            for (time, expected) in zip(lost, expected) {
+                #expect(isApproximately(time.seconds, expected, tolerance: 0.05))
+            }
+        }
+    }
+
+    /// The system doesn't list an empty track.
+    @Test(arguments: [false, true])
+    func exportsOfTwoVideoTracksLoseNoPictures(isSecondEmpty: Bool) async throws {
+        let video = try await TestVideo.make(seconds: 4, keyframeInterval: 30)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, videoTracks: 2,
+                                                             isSecondEmpty: isSecondEmpty, in: folder)
+        let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let ranges = [range(0, 1), range(2, 4)]
+        let merged = folder.appendingPathComponent("merged.mov"), cut = folder.appendingPathComponent("cut.mov")
+        try await Exporter.exportMerged(asset: asset, ranges: ranges, to: merged, fileType: .mov) { _ in }
+        try await Exporter.export(asset: asset, timeRange: ranges[1], to: cut, fileType: .mov) { _ in }
+        for (output, ranges) in [(merged, ranges), (cut, [ranges[1]])] {
+            let output = AVURLAsset(url: output)
+            #expect(try await output.loadTracks(withMediaType: .video).count == (isSecondEmpty ? 1 : 2))
+            #expect(try await TransportStream.lostPictures(in: output, ranges: ranges, of: asset).isEmpty)
+        }
+        // The first track ends early.
+        let short = folder.appendingPathComponent("short.mov")
+        try await TestVideo.combine([(source, .video)], to: short) { _, _ in }
+        #expect(try await !TransportStream.lostPictures(in: AVURLAsset(url: short), ranges: [range(0, 4)], of: asset).isEmpty)
     }
 
     /// The sound can still be there, so that the export succeeds.

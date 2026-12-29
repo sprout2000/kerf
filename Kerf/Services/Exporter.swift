@@ -215,7 +215,12 @@ enum Exporter {
                 guard let found = try await copy.loadTrack(withTrackID: track.trackID) else { throw ExportError.failed }
                 trackCopy = found
             }
-            pairs.append((track, trackCopy, target, trackRange))
+            var shownRange = trackRange
+            if track.mediaType == .video, try await TransportStream.isStream(track) {
+                let source = try await FrameStepper.Source(track, duration: asset.load(.duration))
+                shownRange = try await TransportStream.shownRange(of: source)
+            }
+            pairs.append((track, trackCopy, target, shownRange))
         }
         // Associations tie a timecode or subtitle track to the track it belongs to.
         for pair in pairs {

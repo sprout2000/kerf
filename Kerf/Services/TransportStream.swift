@@ -43,36 +43,71 @@ enum TransportStream {
         return sample.currentSampleStorageRange.offset < 0
     }
 
+    /// Where a video track of a stream has pictures. The system counts it from the start, even if the sound starts
+    /// earlier.
+    static func shownRange(of source: FrameStepper.Source) async throws -> CMTimeRange {
+        let range = try await source.track.load(.timeRange)
+        let start = try await BlockingIO.run { _ in source.frames().firstFrame } ?? range.start
+        return range.intersection(CMTimeRange(start: start, end: max(start, range.end)))
+    }
+
     /// After damage, the system sometimes stops reading a stream early, without an error. The last picture then
     /// stands still until the end. Returns when that starts in each of these ranges of `asset` it happened to,
     /// if they were exported to `output` one after another. Other files don't have the problem.
     static func lostPictures(in output: AVAsset, ranges: [CMTimeRange], of asset: AVAsset) async throws -> [CMTime] {
-        guard let track = try await asset.loadTracks(withMediaType: .video).first, try await isStream(track) else { return [] }
-        let shown = try await track.load(.timeRange)
-        guard let exportedTrack = try await output.loadTracks(withMediaType: .video).first else {
-            return ranges.map { $0.intersection(shown) }
-                .filter { $0.duration.seconds > Exporter.longestIgnoredGap }.map(\.start)
+        var tracks: [(source: FrameStepper.Source, parts: [CMTimeRange?])] = []
+        for track in try await asset.loadTracks(withMediaType: .video) {
+            guard try await isStream(track) else { return [] }
+            let source = try await FrameStepper.Source(track, duration: asset.load(.duration))
+            let shown = try await shownRange(of: source)
+            tracks.append((source, ranges.map { range in
+                let part = range.intersection(shown)
+                return part.duration.seconds > Exporter.longestIgnoredGap ? part : nil
+            }))
         }
-        let source = try await FrameStepper.Source(track, duration: asset.load(.duration))
-        let exported = try await FrameStepper.Source(exportedTrack, duration: output.load(.duration))
-        return try await BlockingIO.run { isCancelled in
-            let (original, saved) = (source.frames(), exported.frames())
-            var lost: [CMTime] = []
-            var offset = CMTime.zero
-            for range in ranges where !isCancelled() {
-                defer { offset = offset + range.duration }
-                // The sound can go on after the video.
-                let end = min(range.end, shown.end)
-                guard end > range.start else { continue }
-                // The exported video may also end before its sound.
-                let time = saved.timeWithFrame(near: offset + (end - range.start) - KeyframeScanner.roundingGap)
-                let lastSaved = saved.frameRange(at: time).start
-                let lastShown = range.start + max(.zero, lastSaved - offset)
-                let next = original.frameRange(at: lastShown + KeyframeScanner.roundingGap).end
-                if (end - next).seconds > Exporter.longestIgnoredGap { lost.append(next) }
-            }
-            return lost
+        let exported = try await output.loadTracks(withMediaType: .video)
+        // The export may leave out those that are hardly shown.
+        if exported.count != tracks.count { tracks = tracks.filter { $0.parts.contains { $0 != nil } } }
+        /// Of those in all tracks, the first in each range.
+        func first(_ times: [[CMTime?]]) -> [CMTime] {
+            ranges.indices.compactMap { i in times.compactMap { $0[i] }.min() }
         }
+        // It isn't clear which one is missing.
+        if exported.count < tracks.count { return first(tracks.map { $0.parts.map { $0?.start } }) }
+        guard exported.count == tracks.count else { return [] }
+
+        var lost: [[CMTime?]] = []
+        for (exportedTrack, (source, parts)) in zip(exported, tracks) {
+            let saved = try await FrameStepper.Source(exportedTrack, duration: output.load(.duration))
+            lost.append(try await BlockingIO.run { isCancelled in
+                lostPictures(in: saved.frames(), ranges: ranges, parts: parts, of: source.frames(),
+                             isCancelled: isCancelled)
+            })
+        }
+        return first(lost)
+    }
+
+    /// `parts` are those of `ranges` that have pictures.
+    private static func lostPictures(in saved: FrameStepper, ranges: [CMTimeRange], parts: [CMTimeRange?],
+                                     of original: FrameStepper, isCancelled: () -> Bool) -> [CMTime?] {
+        var offset = CMTime.zero
+        return zip(ranges, parts).map { range, part in
+            defer { offset = offset + range.duration }
+            // The sound can go on after the video.
+            guard let end = part?.end, !isCancelled() else { return nil }
+            // The exported video may also end before its sound.
+            let time = saved.timeWithFrame(near: offset + (end - range.start) - KeyframeScanner.roundingGap)
+            let lastSaved = saved.frameRange(at: time).start
+            let lastShown = range.start + max(.zero, lastSaved - offset)
+            let next = original.frameRange(at: lastShown + KeyframeScanner.roundingGap).end
+            return (end - next).seconds > Exporter.longestIgnoredGap ? next : nil
+        }
+    }
+
+    /// Call this before anything else reads the asset. The system estimates the data rate from what was read so far,
+    /// and then keeps to that. Otherwise the same stream could look like another one.
+    static func rememberContents(of asset: AVURLAsset) async {
+        _ = try? await contents(of: asset)
     }
 
     private struct Content: Equatable {
