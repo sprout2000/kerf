@@ -129,18 +129,19 @@ enum KeyframeScanner {
                 // The reader may still get to all frames.
             }
         }
-        func scan() async throws -> (result: Result, missing: [CMTimeRange]) {
+        func scan(upTo end: CMTime?) async throws -> (result: Result, missing: [CMTimeRange]) {
             try await self.scan(asset: asset, track: track, edits: edits, file: file, isStream: isStream,
                                 isH264: isH264, upTo: end)
         }
-        var found = try await scan()
+        var found = try await scan(upTo: end)
         // The file can grow meanwhile, as during a download, but that may take long.
         for _ in 0..<3 where start(of: found.missing) != end {
-            end = start(of: found.missing)
+            let next = start(of: found.missing)
             do {
-                found = try await scan()
+                found = try await scan(upTo: next)
+                end = next
             } catch let error where !(error is CancellationError) && !found.missing.isEmpty {
-                return found
+                break
             }
         }
         if let read = end {
@@ -148,8 +149,7 @@ enum KeyframeScanner {
                 // What has arrived since wasn't checked for damage.
                 if read < start { found.missing.insert(CMTimeRange(start: read, end: start), at: 0) }
             } else {
-                end = nil
-                found = try await scan()
+                found = try await scan(upTo: nil)
             }
         }
         return found
