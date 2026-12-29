@@ -355,6 +355,49 @@ final class KeyframeScannerTests {
         #expect(isApproximately(try #require(result.damaged.last).end.seconds, end, tolerance: 0.2))
     }
 
+    /// The reader goes on after them without an error. The frames up to the next keyframe build on them.
+    @Test(arguments: [40..<44, 43..<50])
+    func framesThatATransportStreamLostAreDamaged(lost: Range<Int>) async throws {
+        let video = try await TestVideo.make(seconds: 4, keyframeInterval: 30)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let stream = try await TestVideo.makeTransportStream(from: video, seconds: 4, lost: lost, in: folder)
+        let result = try await result(stream)
+        let start = try await AVURLAsset(url: stream).loadTracks(withMediaType: .video)[0].load(.timeRange).start.seconds
+        try #require(result.damaged.count == 1, "\(result.damaged)")
+        #expect(isApproximately(result.damaged[0].start.seconds - start, Double(lost.lowerBound) / 30))
+        #expect(isApproximately(result.damaged[0].end.seconds - start, 2))
+        #expect(result.keyframes.count == 4)
+    }
+
+    private func lostParts(_ frames: [(decoded: Double, shown: Double, isSync: Bool)]) -> [CMTimeRange] {
+        var stream = KeyframeScanner.StreamFrames()
+        for frame in frames { stream.add(decoded: frame.decoded, shown: frame.shown, isSync: frame.isSync) }
+        return stream.lostParts()
+    }
+
+    @Test func lostFramesAreFoundAroundALostKeyframe() {
+        // Keyframes every 10 frames. The one at 20 is among those lost.
+        let kept = (0..<60).filter { !(18..<23).contains($0) }
+        let frames = kept.map { index in
+            let time = Double(index) / 10
+            return (decoded: time, shown: time + 0.2, isSync: index % 10 == 0)
+        }
+        let parts = lostParts(frames)
+        #expect(parts.count == 1)
+        #expect(isApproximately(parts[0].start.seconds, 2))
+        #expect(isApproximately(parts[0].end.seconds, 3.2))
+    }
+
+    @Test func gapsInAVariableFrameRateAreNotCalledDamaged() {
+        var time = 0.0
+        let frames = (0..<100).map { index in
+            time += [0.03, 0.05, 0.03, 0.2][index % 4]
+            return (decoded: time, shown: time, isSync: index % 10 == 0)
+        }
+        #expect(lostParts(frames).isEmpty)
+        #expect(lostParts([]).isEmpty)
+    }
+
     @Test func lostPicturesOfADamagedTransportStreamAreNoticed() async throws {
         let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 150, in: folder)
         let asset = AVURLAsset(url: stream, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])

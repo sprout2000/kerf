@@ -119,6 +119,8 @@ enum KeyframeScanner {
 
             var times: [CMTime] = []
             var damage = Damage()
+            // Only streams lose whole frames without a trace: other files list them all.
+            var stream = TransportStream.splitsFrames(track) ? StreamFrames() : nil
             var hasKeyframes = false
             // The reader often stops at missing frames without an error, but only marks the real end with
             // `permanentEmptyMedia`, and never in some formats, such as AVI. With several edits, the times
@@ -141,6 +143,7 @@ enum KeyframeScanner {
                 let isSync = isKeyframe(attachments)
                 if isSync { hasKeyframes = true }
                 damage.add(sample)
+                stream?.add(sample, decodeTime: lastRead, isSync: isSync)
                 // Only decoded to reach later frames; an edit list hides it.
                 let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
                 if isSync, !isHidden {
@@ -148,7 +151,9 @@ enum KeyframeScanner {
                     if t.isNumeric { times.append(t) }
                 }
             }
-            let damaged = shown(damage.parts, across: damage.isReordered ? reorderingGap : roundingGap, edits: edits)
+            let gap = damage.isReordered ? reorderingGap : roundingGap
+            let damaged = merged(shown(damage.parts, across: gap, edits: edits)
+                + shown(stream?.lostParts() ?? [], edits: edits))
             if reader.status == .failed || !isComplete {
                 let (isAtEnd, missing, keyframes) = try missingFrames(
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, file: file,
@@ -233,6 +238,51 @@ enum KeyframeScanner {
             }
             guard isOngoing || isDamaged || end.map({ start < $0 }) == true else { return }
             KeyframeScanner.add(CMTimeRange(start: start, duration: sample.duration), to: &parts)
+        }
+    }
+
+    /// Notices frames that a damaged transport stream lost altogether: the reader just goes on after them.
+    struct StreamFrames {
+        /// In seconds, to keep them small: there can be millions.
+        private var frames: [(decoded: Double, shown: Double, isSync: Bool)] = []
+        private var end = 0.0
+
+        mutating func add(_ sample: CMSampleBuffer, decodeTime: CMTime, isSync: Bool) {
+            let shown = sample.presentationTimeStamp
+            guard decodeTime.isNumeric, shown.isNumeric else { return }
+            add(decoded: decodeTime.seconds, shown: shown.seconds, isSync: isSync)
+        }
+
+        mutating func add(decoded: Double, shown: Double, isSync: Bool) {
+            frames.append((decoded, shown, isSync))
+            end = max(end, shown)
+        }
+
+        /// From each gap to the next keyframe, as the frames up to it build on the lost ones. None if the frame
+        /// rate varies: then gaps are normal.
+        func lostParts() -> [CMTimeRange] {
+            // Unlike the times they're shown at, those of decoding are in order.
+            let steps = zip(frames, frames.dropFirst()).map { $1.decoded - $0.decoded }
+            guard !steps.isEmpty else { return [] }
+            let typical = steps.sorted()[steps.count / 2]
+            guard typical > 0 else { return [] }
+            let gaps = steps.indices.filter { steps[$0] > typical * 1.5 }
+            let irregular = steps.filter { abs($0 - typical) > typical * 0.1 }.count
+            guard !gaps.isEmpty, irregular <= max(1, steps.count / 20) else { return [] }
+            // How long after decoding a frame is shown at the earliest.
+            let delay = frames.map { $0.shown - $0.decoded }.min() ?? 0
+            var parts: [CMTimeRange] = []
+            var next = frames.endIndex
+            var nextKeyframe = end + typical
+            for gap in gaps.reversed() {
+                if let keyframe = frames[(gap + 1)..<next].first(where: \.isSync) { nextKeyframe = keyframe.shown }
+                next = gap + 1
+                let start = frames[gap].decoded + typical + delay
+                guard start < nextKeyframe else { continue }
+                parts.append(CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 90_000),
+                                         end: CMTime(seconds: nextKeyframe, preferredTimescale: 90_000)))
+            }
+            return parts.reversed()
         }
     }
 
