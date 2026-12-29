@@ -425,7 +425,7 @@ final class EditorModel: ObservableObject {
             let ext = url.pathExtension
             return isMovie(url) || contentType(url) == nil || ext.lowercased() == "mkv" || !ext.allSatisfy(\.isASCII)
         }
-        let files = urls.filter { !$0.hasDirectoryPath }
+        let files = urls.filter { $0.isFileURL && !$0.hasDirectoryPath }
         // A movie that can't be played is still what the error should name, rather than a file without an extension.
         guard let url = files.first(where: isVideo) ?? files.first(where: isMovie) ?? files.first(where: mayBeVideo)
                 ?? files.first ?? urls.first else { return false }
@@ -1453,9 +1453,11 @@ final class EditorModel: ObservableObject {
                                 }
                             }
                             outputs.append(saved)
-                            lostPictures += await self.lostPictures(in: saved, ranges: [range], of: asset)
+                            let lost = await self.lostPictures(in: saved, ranges: [range], of: asset)
+                            lostPictures += lost ?? []
                             savedRanges.append(range)
-                            settledSegments.append(selected[i])
+                            // Otherwise it may have to be cut in another way.
+                            if lost?.isEmpty == true { settledSegments.append(selected[i]) }
                         } catch where !Task.isCancelled && Exporter.mayOnlyAffectOneRange(error) {
                             failures.add(error.localizedDescription, segment: numbers[i])
                         }
@@ -1473,11 +1475,12 @@ final class EditorModel: ObservableObject {
                         }
                     }
                     outputs.append(saved.url)
-                    lostPictures += await self.lostPictures(in: saved.url, ranges: ranges, of: asset)
+                    let lost = await self.lostPictures(in: saved.url, ranges: ranges, of: asset)
+                    lostPictures += lost ?? []
                     savedRanges = ranges
                     earlyFrame = saved.earlyFrame
-                    // Otherwise they may have to be exported again, as separate files.
-                    if earlyFrame == nil { settledSegments += selected }
+                    // Otherwise they may have to be exported again, as separate files or cut in another way.
+                    if earlyFrame == nil, lost?.isEmpty == true { settledSegments += selected }
                 }
             } catch where error is CancellationError || Task.isCancelled {
                 // A cancelled step may throw its own error rather than CancellationError.
@@ -1532,12 +1535,12 @@ final class EditorModel: ObservableObject {
         [message, exportPictureNote, exportSoundNote].compactMap(\.self).joined(separator: "\n\n")
     }
 
-    /// Also empty if this can't be found out: the file is saved already.
-    private func lostPictures(in file: URL, ranges: [CMTimeRange], of asset: AVAsset) async -> [CMTime] {
+    /// Nil if the export was cancelled before this was found out. Empty if it can't be: the file is saved already.
+    private func lostPictures(in file: URL, ranges: [CMTimeRange], of asset: AVAsset) async -> [CMTime]? {
         let lost = try? await BlockingIO.run(givingUpAfter: .zero) {
             try await TransportStream.lostPictures(in: AVURLAsset(url: file), ranges: ranges, of: asset)
         }
-        return lost ?? []
+        return lost ?? (Task.isCancelled ? nil : [])
     }
 
     func cancelExport() {

@@ -353,20 +353,27 @@ enum TestVideo {
         let original = try await make(seconds: 3, frameTimes: (0..<90).map { $0 * 20 }, codec: .hevc)
         defer { try? FileManager.default.removeItem(at: original) }
         let samples = try await samples(of: original, .video)
-        let keyframes = samples.indices.dropFirst().filter {
-            !(samples[$0].sampleAttachments[0][.notSync] as? Bool ?? false)
-        }
+        let keyframes = markKeyframesAsPartial(samples)
         try #require(keyframes.count >= 3)
         try #require(keyframes.contains { index in
             samples[index...].contains { $0.presentationTimeStamp < samples[index].presentationTimeStamp }
         })
+        let url = folder.appendingPathComponent("partial.mov")
+        try await write(samples, to: url)
+        return url
+    }
+
+    /// All but the first. Returns their indices.
+    @discardableResult
+    static func markKeyframesAsPartial(_ samples: [CMSampleBuffer]) -> [Int] {
+        let keyframes = samples.indices.dropFirst().filter {
+            !(samples[$0].sampleAttachments[0][.notSync] as? Bool ?? false)
+        }
         for index in keyframes {
             samples[index].sampleAttachments[0][.notSync] = true
             samples[index].sampleAttachments[0][.partialSync] = true
         }
-        let url = folder.appendingPathComponent("partial.mov")
-        try await write(samples, to: url)
-        return url
+        return keyframes
     }
 
     /// Each frame has another gray, at 30 fps.
@@ -411,6 +418,22 @@ enum TestVideo {
         try #require(group < count)
         let entry = table + 4 + group * 4
         data.replaceSubrange(entry..<entry + 4, with: Data(bigEndian: UInt32(data.count + 1000)))
+        try data.write(to: video)
+    }
+
+    /// Replaces the only edit of a video of 1 s, whose header is at its end, and has the time scale of its track.
+    static func setEdits(of video: URL, _ ranges: [CMTimeRange]) throws {
+        var data = try Data(contentsOf: video)
+        let edits = try #require(data.range(of: Data("elst".utf8))).upperBound + 4
+        try #require(data[edits - 4] == 0 && data.number(at: edits) == 1)
+        let scale = Double(data.number(at: edits + 4)), start = Int(data.number(at: edits + 8))
+        let entries = ranges.map { range in
+            Data(bigEndian: UInt32(range.duration.seconds * scale))
+                + Data(bigEndian: UInt32(start + Int(range.start.seconds * scale))) + Data(bigEndian: 0x10000)
+        }
+        try growHeader(["moov", "trak", "edts", "elst"], around: edits, by: (ranges.count - 1) * 12, in: &data)
+        data.add(ranges.count - 1, at: edits)
+        data.replaceSubrange(edits + 4..<edits + 16, with: Data(entries.joined()))
         try data.write(to: video)
     }
 
