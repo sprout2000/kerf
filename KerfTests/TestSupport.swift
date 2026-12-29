@@ -670,11 +670,13 @@ enum TestVideo {
     }
 }
 
-private extension Data {
+extension Data {
     init(bigEndian number: UInt32) {
         self = Swift.withUnsafeBytes(of: number.bigEndian) { Data($0) }
     }
+}
 
+private extension Data {
     /// Changes the big-endian number at this index.
     mutating func add(_ change: Int, at index: Int) {
         replaceSubrange(index..<index + 4, with: Data(bigEndian: UInt32(Int(number(at: index)) + change)))
