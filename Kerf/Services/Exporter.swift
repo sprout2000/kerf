@@ -1016,8 +1016,7 @@ enum Exporter {
                 return try await attempt()
             } catch {
                 // A session goes on if the disk is renamed while it writes, but it can't start then.
-                guard !Task.isCancelled, try await BlockingIO.runToEnd({ folder.hasMoved(from: place) })
-                else { throw error }
+                guard !Task.isCancelled, try await folder.currentURL != place else { throw error }
             }
         }
 
@@ -1123,8 +1122,8 @@ enum Exporter {
             } catch {
                 failure = error
             }
-            let hasMoved = try await BlockingIO.runToEnd { work.hasMoved(from: place) }
-            if !hasMoved || Task.isCancelled {
+            let newPlace = try await work.currentURL
+            if newPlace == place || Task.isCancelled {
                 guard let failure else { return }
                 // The file can be in the export folder, and gone with it.
                 if !Task.isCancelled { try await checkExists(folder) }
