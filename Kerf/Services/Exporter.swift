@@ -388,9 +388,15 @@ enum Exporter {
     /// Throws if video is missing from an exported composition of `source`, or ends too early. The system doesn't
     /// report these. Transport streams aren't checked: after damage, what is left of them is saved, with a message.
     static func checkForMissingVideo(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
-        for track in try await videoTracks(of: output, composition: composition, source: source) {
-            let end = try await track.exported.load(.segments).last { !$0.isEmpty }?.timeMapping.target.end ?? .zero
-            let rounding = Double(track.composed.segments.count) * longestRounding
+        let chapters = try await chapterTrackIDs(of: source)
+        // Nobody sees the others.
+        for track in try await videoTracks(of: output, composition: composition, source: source)
+        where track.composed.isEnabled && !chapters.contains(track.original.trackID) {
+            let segments = try await track.exported.load(.segments)
+            let end = segments.last { !$0.isEmpty }?.timeMapping.target.end ?? .zero
+            // The file also has those of the source.
+            let count = max(track.composed.segments.count, track.parts.count, segments.count)
+            let rounding = Double(count) * longestRounding
             guard end.seconds < shownEnd(of: track).seconds - longestIgnoredGap - rounding else { continue }
             if try await !TransportStream.isStream(track.original) { throw UnexpectedGap() }
         }
@@ -552,7 +558,7 @@ enum Exporter {
     /// The error to show for one from an export of these ranges of `asset`.
     private static func explained(_ error: Error, in asset: AVAsset, ranges: [CMTimeRange]) async -> Error {
         let isUnclear = switch error {
-        case is WrongFrames, is UnexpectedGap, ExportError.failed: true
+        case is WrongFrames, ExportError.failed: true
         // The system can't name this one either.
         case let error as AVError: (error.userInfo[NSUnderlyingErrorKey] as? NSError)?.code == -16364
         default: false
@@ -560,8 +566,7 @@ enum Exporter {
         guard isUnclear, !Task.isCancelled else { return error }
         // Frames are only compared if the speed changes somewhere. In these ranges, it may change too little to tell.
         if error is WrongFrames { return ExportError.changedSpeed }
-        if await hasChangedSpeed(asset, in: ranges) { return ExportError.changedSpeed }
-        return error is UnexpectedGap ? ExportError.failed : error
+        return await hasChangedSpeed(asset, in: ranges) ? ExportError.changedSpeed : error
     }
 
     /// Where the video in an exported composition of `source` first shows a later frame while the source
@@ -1016,8 +1021,8 @@ enum Exporter {
                 let workFolder = try makeWorkFolder(url)
                 return (session, workFolder, WorkFolders().id(of: workFolder), FollowedItem(workFolder))
             }
-            // Leaves room for another attempt, so that the progress never goes back.
-            let mayTryAgain = timeRange == nil ? false : await hasChangedSpeed(asset)
+            // Such an export often needs another attempt. Leaves room for it, so that the progress never goes back.
+            let changesSpeed = timeRange == nil ? false : await hasChangedSpeed(asset)
             // It can be in the export folder, which may have been moved.
             @Sendable func removeWorkFolder() {
                 WorkFolders().remove(workFolder, at: work.movedURL, id: workFolderID)
@@ -1029,13 +1034,21 @@ enum Exporter {
                 if let timeRange { session.timeRange = timeRange }
                 if let metadata { session.metadata = metadata }
                 try await run(session, asset: asset, source: source, fileType: fileType,
-                              progress: { progress(mayTryAgain ? $0 / 2 : $0) })
+                              progress: { progress(changesSpeed ? $0 / 2 : $0) })
                 try await check(name, in: work) { file in
                     if let timeRange {
                         let output = AVURLAsset(url: file)
-                        let composition = try await makeComposition(asset: asset, ranges: [timeRange])
-                        try await checkForMissingVideo(in: output, composition: composition, source: asset)
-                        if await hasChangedSpeed(asset) {
+                        let composition: AVComposition?
+                        do {
+                            composition = try await makeComposition(asset: asset, ranges: [timeRange])
+                        } catch where !changesSpeed && !Task.isCancelled {
+                            // Only needed to check the file, which is most likely fine.
+                            composition = nil
+                        }
+                        if let composition {
+                            try await checkForMissingVideo(in: output, composition: composition, source: asset)
+                        }
+                        if changesSpeed, let composition {
                             try await checkFrames(in: output, composition: composition, source: asset,
                                                   acceptsEarlyFrames: false)
                         }
@@ -1056,13 +1069,15 @@ enum Exporter {
                 }
                 // Those of a merge are explained once no other way to join the segments is left.
                 guard let timeRange else { throw error }
-                let explanation = await explained(error, in: asset, ranges: [timeRange])
-                guard case ExportError.changedSpeed = explanation else { throw explanation }
+                if !(error is UnexpectedGap) {
+                    let explanation = await explained(error, in: asset, ranges: [timeRange])
+                    guard case ExportError.changedSpeed = explanation else { throw explanation }
+                }
                 // The system often gets the same range right if it comes from a composition.
                 return try await exportMerged(asset: asset, source: source, ranges: [timeRange], to: folder,
                                               name: name, suffix: suffix, fileType: fileType,
                                               checkFolder: checkFolder, makeWorkFolder: makeWorkFolder,
-                                              progress: { progress((1 + $0) / 2) }).url
+                                              progress: { progress(changesSpeed ? (1 + $0) / 2 : 1) }).url
             }
         }
     }

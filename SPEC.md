@@ -186,7 +186,7 @@ Some MOV files, such as those from some camcorders, mark keyframes as partial: a
 
 ### Missing pictures
 
-Before saving, Kerf checks that the pictures aren't missing from the exported file and don't end more than 0.1 seconds too early. Otherwise, it tries other ways to join merged segments, or saves nothing and says that the export failed. TS files are treated differently; see [Damaged TS files](#damaged-ts-files).
+Before saving, Kerf checks that the pictures aren't missing from the exported file and don't end more than 0.1 seconds too early. Otherwise, it tries another way to export them. If that doesn't work either, it saves nothing and says that the export failed. TS files are treated differently; see [Damaged TS files](#damaged-ts-files).
 
 ### Merging
 
