@@ -190,7 +190,7 @@ enum KeyframeScanner {
                 // After damage in a transport stream, the reader can stop early even though the file is there.
                 // It does so at the same frame each time, unlike when the file can't be read for a moment.
                 if reader.status == .completed, !isAtEnd, hasKeyframes, edits.count == 1, end.isNumeric,
-                   TransportStream.splitsFrames(track), file.canRead,
+                   isStream, file.canRead,
                    try lastFrameRead(of: track, asset: asset, isCancelled: isCancelled) == lastRead {
                     let rest = CMTimeRange(start: end, end: max(end, edits[0].source.end))
                     let later = keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: edits) }
