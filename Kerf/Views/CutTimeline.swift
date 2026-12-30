@@ -11,6 +11,7 @@ struct CutTimeline: View {
     /// past the gesture state's reset, for `onEnded`.
     @State private var clickTarget: Segment.ID?
     /// Where the gesture began. Another video that took long to open can replace the first one meanwhile.
+    /// Nil once a message has opened: closing it with the keyboard doesn't resume the drag.
     @State private var draggedSession: Int?
 
     private enum DragKind {
@@ -79,6 +80,8 @@ struct CutTimeline: View {
     private nonisolated static let clickDistance: CGFloat = 3
     /// Segments are at least this wide to clicks, however short they are.
     private static let minimumClickWidth: CGFloat = 8
+    /// So that they can be seen beside the outline of a segment.
+    static let minimumHatchedWidth: CGFloat = 4
     /// Top of the segment band. The ruler above it holds the keyframe ticks and playhead grip.
     private static let bandTop: CGFloat = 14
     /// Below the band. For VoiceOver, hatched parts are there.
@@ -119,8 +122,8 @@ struct CutTimeline: View {
 
                 let row = band.insetBy(dx: 0, dy: 4)
                 func frame(of segment: Segment) -> CGRect {
-                    CGRect(x: x(segment.start), y: row.minY,
-                           width: max(2, x(segment.end) - x(segment.start)), height: row.height)
+                    let span = Self.drawnSpan(from: x(segment.start), to: x(segment.end), atLeast: 2, bandEnd: band.maxX)
+                    return CGRect(x: span.startX, y: row.minY, width: span.width, height: row.height)
                 }
                 func draw(_ segment: Segment) {
                     let isSelected = segment.id == selectedID
@@ -154,7 +157,8 @@ struct CutTimeline: View {
                 segments.filter { $0.id == selectedID }.forEach(draw)
                 // Over the segments, which may include these parts, but not over the handles.
                 for (range, isDamaged) in hatchedRanges {
-                    let span = Self.hatchedSpan(from: x(range.lowerBound), to: x(range.upperBound), bandEnd: band.maxX)
+                    let span = Self.drawnSpan(from: x(range.lowerBound), to: x(range.upperBound),
+                                              atLeast: Self.minimumHatchedWidth, bandEnd: band.maxX)
                     let part = CGRect(x: span.startX, y: band.minY, width: span.width, height: band.height)
                     var hatched = ctx
                     hatched.clip(to: Path(roundedRect: band, cornerRadius: 6))
@@ -184,6 +188,9 @@ struct CutTimeline: View {
             // the state before the view updates, and then this never fires.
             .onChange(of: drag == nil) { _, ended in
                 if ended { finishDrag() }
+            }
+            .onChange(of: model.canEdit) { _, canEdit in
+                if !canEdit { draggedSession = nil }
             }
             .accessibilityLabel("Timeline")
             .accessibilityChildren { accessibilityElements(in: geo.size) }
@@ -239,18 +246,18 @@ struct CutTimeline: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 
-    /// Wide enough to be seen, also at the end of the video beside the outline of a segment.
-    static func hatchedSpan(from startX: CGFloat, to endX: CGFloat,
-                            bandEnd: CGFloat) -> (startX: CGFloat, width: CGFloat) {
-        let width = max(4, endX - startX)
+    /// Wide enough to be seen, also at the end of the video.
+    nonisolated static func drawnSpan(from startX: CGFloat, to endX: CGFloat, atLeast minimum: CGFloat,
+                                      bandEnd: CGFloat) -> (startX: CGFloat, width: CGFloat) {
+        let width = max(minimum, endX - startX)
         return (min(startX, bandEnd - width), width)
     }
 
     /// What VoiceOver finds of a hatched part.
     private func hatchedPart(_ range: ClosedRange<Double>, size: CGSize) -> some View {
         let scale = scale(width: size.width)
-        let span = Self.hatchedSpan(from: scale.position(of: range.lowerBound),
-                                    to: scale.position(of: range.upperBound), bandEnd: scale.bandEnd)
+        let span = Self.drawnSpan(from: scale.position(of: range.lowerBound), to: scale.position(of: range.upperBound),
+                                  atLeast: Self.minimumHatchedWidth, bandEnd: scale.bandEnd)
         return Rectangle()
             .frame(width: span.width, height: Self.bandBottomMargin)
             // Below the segments, so it doesn't overlap them.
@@ -285,10 +292,12 @@ struct CutTimeline: View {
     }
 
     /// Diagonal lines that cover `rect`, and go a little beyond it. Mirrored for damaged parts: these can be
-    /// exported, but missing ones can't.
-    private static func hatching(over rect: CGRect, isMirrored: Bool) -> Path {
+    /// exported, but missing ones can't. The lines are in the same places for all parts, as short ones can overlap.
+    static func hatching(over rect: CGRect, isMirrored: Bool) -> Path {
         var lines = Path()
-        for x in stride(from: rect.minX, to: rect.maxX + rect.height, by: 7) {
+        let distance: CGFloat = 7
+        let first = (rect.minX / distance).rounded(.down) * distance
+        for x in stride(from: first, to: rect.maxX + rect.height, by: distance) {
             lines.move(to: CGPoint(x: x, y: isMirrored ? rect.maxY : rect.minY))
             lines.addLine(to: CGPoint(x: x - rect.height, y: isMirrored ? rect.minY : rect.maxY))
         }
@@ -398,7 +407,7 @@ struct CutTimeline: View {
         DragGesture(minimumDistance: 0)
             .updating($drag) { value, drag, _ in
                 if drag == nil {
-                    draggedSession = model.editingSession
+                    draggedSession = model.canEdit ? model.editingSession : nil
                     let kind = beginDrag(at: value.startLocation, width: width)
                     drag = kind
                     var handleOwner: Segment.ID?
