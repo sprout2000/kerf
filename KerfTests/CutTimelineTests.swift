@@ -267,8 +267,25 @@ struct CutTimelineTests {
 
         model.exportResult = .finished([source])
         try await send(.leftMouseDragged, x: 500)
-        try await send(.leftMouseUp, x: 500)
         #expect(model.segments[0].end == end)
+
+        // Nor once it's closed with the keyboard, whether the pointer moved meanwhile or not.
+        model.exportResult = nil
+        try await send(.leftMouseDragged, x: 550)
+        #expect(model.segments[0].end == end)
+        try await send(.leftMouseUp, x: 550)
+        #expect(model.segments[0].end == end)
+
+        try await send(.leftMouseDown, x: 440)
+        try await send(.leftMouseDragged, x: 480)
+        let newEnd = model.segments[0].end
+        #expect(newEnd > end)
+        model.exportResult = .finished([source])
+        try await Task.sleep(nanoseconds: 50_000_000)
+        model.exportResult = nil
+        try await send(.leftMouseDragged, x: 550)
+        try await send(.leftMouseUp, x: 550)
+        #expect(model.segments[0].end == newEnd)
     }
 
     /// One that opens while the mouse button is held.
@@ -335,10 +352,40 @@ struct CutTimelineTests {
         #expect(try linesGoLeft(start + 4...760, in: image))
     }
 
+    /// Otherwise they would fill the gaps between each other's lines.
+    @Test(arguments: [false, true])
+    func theLinesOfOverlappingPartsAreInTheSamePlaces(isMirrored: Bool) {
+        func offsets(_ x: CGFloat) -> Set<CGFloat> {
+            var starts: Set<CGFloat> = []
+            let part = CGRect(x: x, y: 14, width: 4, height: 48)
+            CutTimeline.hatching(over: part, isMirrored: isMirrored).forEach { element in
+                if case .move(let point) = element { starts.insert(point.x.truncatingRemainder(dividingBy: 7)) }
+            }
+            return starts
+        }
+        #expect(offsets(100).count == 1)
+        #expect(offsets(100) == offsets(101))
+        #expect(offsets(100) == offsets(103.5))
+    }
+
+    @Test func aVeryShortSegmentAtTheEndStaysWithinTheVideo() async throws {
+        let video = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let model = EditorModel()
+        try #require(await model.load(video))
+        model.segments = [Segment(start: model.duration * 0.9999, end: model.duration, colorIndex: 0)]
+        model.selectedSegmentID = nil
+        let image = try render(model)
+        func color(_ x: Int) throws -> NSColor { try #require(image.colorAt(x: x, y: 40)) }
+        #expect(try color(790) == color(797))
+        #expect(try color(791) == color(797))
+        #expect(try color(788) != color(780))
+    }
+
     @Test func shortHatchedPartsStayWithinTheVideo() {
-        #expect(CutTimeline.hatchedSpan(from: 100, to: 300, bandEnd: 790) == (100, 200))
-        #expect(CutTimeline.hatchedSpan(from: 100, to: 100.1, bandEnd: 790) == (100, 4))
-        #expect(CutTimeline.hatchedSpan(from: 789.6, to: 790, bandEnd: 790) == (786, 4))
+        #expect(CutTimeline.drawnSpan(from: 100, to: 300, atLeast: 4, bandEnd: 790) == (100, 200))
+        #expect(CutTimeline.drawnSpan(from: 100, to: 100.1, atLeast: 4, bandEnd: 790) == (100, 4))
+        #expect(CutTimeline.drawnSpan(from: 789.6, to: 790, atLeast: 4, bandEnd: 790) == (786, 4))
     }
 
     @Test func theDamagedPartIsHatched() async throws {
