@@ -11,14 +11,19 @@ enum LostReferences {
     static func areMissing(in exported: FrameStepper, parts: [CMTimeMapping], of source: FrameStepper,
                            isCancelled: () -> Bool) -> Bool {
         parts.contains { part in
-            guard !isCancelled(),
-                  let original = source.framesSinceKeyframe(at: part.source.start),
-                  let saved = exported.framesSinceKeyframe(at: part.target.start),
+            // The system may leave a short gap before the first picture.
+            guard !isCancelled(), let savedStart = exported.firstTimeWithFrame(from: part.target.start) else { return false }
+            let gap = savedStart - part.target.start
+            // Its length may have been rounded down, to before the frame.
+            let start = part.source.start + (gap > .zero ? gap + KeyframeScanner.roundingGap : gap)
+            guard start < part.source.end,
+                  let original = source.framesSinceKeyframe(at: start),
+                  let saved = exported.framesSinceKeyframe(at: savedStart),
                   saved.count < original.count else { return false }
             // They may really not have been needed, so only the pictures tell.
-            let end = min(source.nextKeyframe(after: part.source.start) ?? part.source.end, part.source.end)
-            let shown = CMTimeRange(start: source.frameRange(at: part.source.start).start, end: end)
-            return !showsSamePictures(exported, from: part.target.start, as: source, in: shown,
+            let end = min(source.nextKeyframe(after: start) ?? part.source.end, part.source.end)
+            let shown = CMTimeRange(start: source.frameRange(at: start).start, end: end)
+            return !showsSamePictures(exported, from: savedStart, as: source, in: shown,
                                       keyframe: original.keyframe, isCancelled: isCancelled)
         }
     }
@@ -37,11 +42,14 @@ enum LostReferences {
         while !isCancelled() {
             /// Nil to go on.
             let result: Bool? = autoreleasepool {
-                // Nothing to compare with if the source can't be shown either.
-                guard let original = originals.next(from: range.start - KeyframeScanner.roundingGap) else { return true }
+                // If the source can't be shown from there either, there's nothing to compare with. The export then has to
+                // show something at least.
+                guard let original = originals.next(from: range.start - KeyframeScanner.roundingGap) else {
+                    return hasCompared || saved.next() != nil || originals.lacksDecoder || saved.lacksDecoder
+                }
                 // Rounding may leave out the last one.
                 guard let picture = saved.next() else {
-                    return hasCompared && !saved.hasFailed && originals.next() == nil
+                    return saved.lacksDecoder || hasCompared && !saved.hasFailed && originals.next() == nil
                 }
                 return Pictures.areEqual(original, picture) ? nil : false
             }
@@ -71,6 +79,11 @@ private final class Pictures {
     }
 
     var hasFailed: Bool { reader.status == .failed }
+
+    /// Tells nothing about the file. If frames are missing, the error is another one.
+    var lacksDecoder: Bool {
+        [.decoderNotFound, .decoderTemporarilyUnavailable].contains((reader.error as? AVError)?.code)
+    }
 
     func stop() { reader.cancelReading() }
 

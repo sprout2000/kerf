@@ -64,4 +64,40 @@ struct LostReferencesTests {
             #expect(isShown)
         }
     }
+
+    /// The keyframe before a range is often in another edit then. The part from 1.2 s lasts 1.5 s, and the keyframes
+    /// are at 0 and 1.83 s.
+    @Test(arguments: [false, true], [false, true])
+    func exportsOfVideosAtAChangedSpeedShowPictures(isMerge: Bool, saysWhichFramesAreNeeded: Bool) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = try TestVideo.makeAV1(saysWhichFramesAreNeeded: saysWhichFramesAreNeeded, in: folder)
+        let movie = AVMutableMovie(url: source)
+        let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        track.scaleTimeRange(range(1.2, 3.1), toDuration: CMTime(value: 3, timescale: 2))
+        let video = folder.appendingPathComponent("speed.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
+
+        let asset = AVURLAsset(url: video)
+        try #require(try await asset.load(.isPlayable), "This Mac can't play AV1")
+        var saved: [Double] = []
+        for start in [0, 1.2, 1.35, 2.85, 3] {
+            let output = folder.appendingPathComponent("\(start).mov")
+            let part = range(start, start + 0.5)
+            do {
+                if isMerge {
+                    try await Exporter.exportMerged(asset: asset, ranges: [part], to: output, fileType: .mov) { _ in }
+                } else {
+                    try await Exporter.export(asset: asset, timeRange: part, to: output, fileType: .mov) { _ in }
+                }
+                saved.append(start)
+                let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+                #expect(try await TestVideo.samples(of: output, .video, decodedAs: format).count >= 4, "from \(start) s")
+            } catch ExportError.startsBetweenKeyframes {
+            } catch ExportError.changedSpeed {}
+        }
+        // Only the first one starts at a keyframe.
+        #expect(saysWhichFramesAreNeeded ? saved == [0] : saved.contains(0) && saved.contains(3), "\(saved)")
+    }
 }

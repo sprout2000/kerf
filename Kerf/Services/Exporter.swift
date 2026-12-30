@@ -411,6 +411,17 @@ enum Exporter {
         }
     }
 
+    /// Throws if an exported composition of `source` shows other pictures than it should.
+    private static func checkPictures(in output: AVAsset, composition: AVComposition, source: AVAsset,
+                                      changesSpeed: Bool, acceptsEarlyFrames: Bool) async throws {
+        // First, as the other check may take wrong frames for lost ones. Another attempt may avoid wrong ones.
+        if changesSpeed {
+            try await checkFrames(in: output, composition: composition, source: source,
+                                  acceptsEarlyFrames: acceptsEarlyFrames)
+        }
+        try await checkForLostReferences(in: output, composition: composition, source: source)
+    }
+
     /// Throws if an exported composition of `source` lacks frames that others need. Only AV1 videos are checked, as no
     /// others are known to be wrong about which frames are needed.
     static func checkForLostReferences(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
@@ -777,11 +788,8 @@ enum Exporter {
                     let output = AVURLAsset(url: file)
                     try await checkForMissingVideo(in: output, composition: composition, source: asset)
                     try await checkForGaps(in: output, composition: composition, source: asset)
-                    try await checkForLostReferences(in: output, composition: composition, source: asset)
-                    if await hasChangedSpeed(asset) {
-                        try await checkFrames(in: output, composition: composition, source: asset,
-                                              acceptsEarlyFrames: hasCuts)
-                    }
+                    try await checkPictures(in: output, composition: composition, source: asset,
+                                            changesSpeed: hasChangedSpeed(asset), acceptsEarlyFrames: hasCuts)
                     if hasCuts {
                         // The file is fine otherwise, so it's kept if this can't be found out.
                         early = try? await earlyFrame(in: output, composition: composition, source: asset)
@@ -1099,11 +1107,8 @@ enum Exporter {
                         }
                         if let composition {
                             try await checkForMissingVideo(in: output, composition: composition, source: asset)
-                            try await checkForLostReferences(in: output, composition: composition, source: asset)
-                        }
-                        if changesSpeed, let composition {
-                            try await checkFrames(in: output, composition: composition, source: asset,
-                                                  acceptsEarlyFrames: false)
+                            try await checkPictures(in: output, composition: composition, source: asset,
+                                                    changesSpeed: changesSpeed, acceptsEarlyFrames: false)
                         }
                         try await addPlainNames(of: asset, in: timeRange, to: file, fileType: fileType)
                     }

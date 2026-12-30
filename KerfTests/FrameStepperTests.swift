@@ -204,6 +204,52 @@ final class FrameStepperEditTests {
                 sourceLocation: sourceLocation)
     }
 
+    /// Going through the edits in between could take long if they show something else.
+    @Test func keyframesAreFoundInOtherEditsThatGoOnRightThere() async throws {
+        let keyframed = try await TestVideo.make(seconds: 3, keyframeInterval: 30)
+        defer { try? FileManager.default.removeItem(at: keyframed) }
+        let asset = AVURLAsset(url: keyframed)
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        func stepper(_ edits: [(source: CMTimeRange, target: CMTimeRange)]) -> FrameStepper {
+            let segments = edits.map {
+                AVCompositionTrackSegment(url: keyframed, trackID: track.trackID, sourceTimeRange: $0.source,
+                                          targetTimeRange: $0.target)
+            }
+            return FrameStepper(track: track, segments: segments, duration: seconds(10), frameRate: 30, timescale: 90_000)
+        }
+        // Slower from 1.5 to 1.8 s, with keyframes at 0, 1, and 2 s.
+        let slower = stepper([(range(0, 1.5), range(0, 1.5)), (range(1.5, 1.8), range(1.5, 2.1)),
+                              (range(1.8, 3), range(2.1, 3.3))])
+        for time in [1.2, 1.7, 2.2] {
+            let found = try #require(slower.framesSinceKeyframe(at: seconds(time)))
+            #expect(isApproximately(found.keyframe.seconds, 1, tolerance: 0.001), "\(time)")
+            let next = try #require(slower.nextKeyframe(after: seconds(time)))
+            #expect(isApproximately(next.seconds, 2.3, tolerance: 0.001), "\(time)")
+        }
+        #expect(slower.framesSinceKeyframe(at: seconds(1.2))?.count == 6)
+        #expect(slower.nextKeyframe(after: seconds(2.5)) == nil)
+
+        // Shows the same part again later.
+        let repeated = stepper([(range(0, 3), range(0, 3)), (range(1.5, 1.8), range(3, 3.3)), (range(0, 1), range(3.3, 4.3))])
+        #expect(repeated.framesSinceKeyframe(at: seconds(3.1))?.keyframe == seconds(3))
+        #expect(repeated.nextKeyframe(after: seconds(3.1)) == seconds(3.3))
+        withExtendedLifetime(asset) {}
+    }
+
+    /// Such as after the start of an export, however many frames a gap there would hold.
+    @Test func theNextFrameIsFoundAfterAGap() async throws {
+        let edits = [(source: range(0, 0.5), target: range(0, 0.5)), (source: range(1, 1.5), target: range(0.75, 1.25))]
+        try await withStepper(edits: edits, duration: seconds(1.5)) { stepper in
+            #expect(stepper.firstTimeWithFrame(from: .zero) == .zero)
+            // In the middle of a frame.
+            #expect(stepper.firstTimeWithFrame(from: seconds(0.25)) == seconds(0.25))
+            for time in [0.5, 0.6, 0.74, 0.75] {
+                #expect(stepper.firstTimeWithFrame(from: seconds(time)) == seconds(0.75), "\(time)")
+            }
+            #expect(stepper.firstTimeWithFrame(from: seconds(1.25)) == nil)
+        }
+    }
+
     /// The frame at 1 s is held for a second.
     @Test func aFreezeFrameIsOneFrame() async throws {
         let edits = [(source: range(0, 1), target: range(0, 1)),
