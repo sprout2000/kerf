@@ -330,7 +330,7 @@ enum TestVideo {
 
     /// Writes a movie with the first track of the given type from each source.
     static func combine(_ sources: [(url: URL, type: AVMediaType)], to output: URL,
-                        configure: (Int, AVMutableCompositionTrack) -> Void) async throws {
+                        configure: @Sendable (Int, AVMutableCompositionTrack) -> Void) async throws {
         let composition = AVMutableComposition()
         // Tracks don't keep their asset alive, and the export still needs them all.
         let assets = sources.map { AVURLAsset(url: $0.url) }
