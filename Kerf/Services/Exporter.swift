@@ -794,7 +794,7 @@ enum Exporter {
             var early: CMTime?
             // A composition has no metadata of its own.
             let saved = try await export(asset: composition, source: source, timeRange: nil,
-                                         metadata: metadata(of: asset, for: ranges), to: folder, name: name, suffix: suffix,
+                                         metadata: metadata(of: asset, for: ranges, in: fileType), to: folder, name: name, suffix: suffix,
                                          fileType: fileType, checkFolder: checkFolder,
                                          makeWorkFolder: makeWorkFolder,
                                          progress: { progress(start + share * $0) }) { file in
@@ -884,19 +884,23 @@ enum Exporter {
                                                  with: asset, outputFileType: fileType)
     }
 
-    /// The metadata of a video for an export of these ranges, one after another.
-    private static func metadata(of asset: AVAsset, for ranges: [CMTimeRange]) async throws -> [AVMetadataItem] {
+    /// The metadata of a video for an export of these ranges, one after another, to a file of this type.
+    private static func metadata(of asset: AVAsset, for ranges: [CMTimeRange],
+                                 in fileType: AVFileType) async throws -> [AVMetadataItem] {
         var metadata: [AVMetadataItem] = []
         var hasDate = false
+        var hasChapterList = false
         for item in try await asset.load(.metadata) {
             if chapterLists.contains(item.identifier) {
-                guard let data = try? await item.load(.dataValue),
+                guard !hasChapterList, let data = try? await item.load(.dataValue),
                       let list = ChapterList(data)?.shown(in: ranges), !list.chapters.isEmpty else { continue }
                 let changed = AVMutableMetadataItem()
-                changed.identifier = item.identifier
-                changed.dataType = item.dataType
+                // The system leaves it out if it has the identifier of the other kind of file.
+                changed.identifier = fileType == .mov ? quickTimeChapterList : isoChapterList
+                changed.dataType = kCMMetadataBaseDataType_RawData as String
                 changed.value = list.data as NSData
                 metadata.append(changed)
+                hasChapterList = true
                 continue
             }
             metadata.append(item)
@@ -911,9 +915,9 @@ enum Exporter {
         return metadata
     }
 
-    private static let chapterLists: Set<AVMetadataIdentifier?> = [
-        AVMetadataIdentifier("uiso/chpl"), AVMetadataIdentifier("udta/chpl"),
-    ]
+    private static let isoChapterList = AVMetadataIdentifier("uiso/chpl")
+    private static let quickTimeChapterList = AVMetadataIdentifier("udta/chpl")
+    private static let chapterLists: Set<AVMetadataIdentifier?> = [isoChapterList, quickTimeChapterList]
 
     /// What composition tracks can't hold: names, tags such as the one for commentary, and which
     /// tracks are alternatives, such as audio languages. Group 0 means no alternatives.
@@ -1074,7 +1078,7 @@ enum Exporter {
 
     /// Exports to `folder` under this name, or a free one if it's taken by the time the export finishes.
     /// That one keeps `suffix`, the end of `name`, even if the name is too long. Returns where the file was
-    /// saved. `metadata` replaces that of the asset; see `metadata(of:for:)`. `source` is the file of the
+    /// saved. `metadata` replaces that of the asset; see `metadata(of:for:in:)`. `source` is the file of the
     /// video, if it may not be at the asset's URL anymore, as when its disk was renamed. `finish` can change
     /// the exported file before it's moved to `folder`. It's called again if the disk is renamed meanwhile, as
     /// it may not have found the file. `checkFolder` can refuse the place of `folder` before anything is written there.
@@ -1142,7 +1146,7 @@ enum Exporter {
                 if let timeRange { session.timeRange = timeRange }
                 if let metadata {
                     session.metadata = metadata
-                } else if let timeRange, let metadata = try? await Self.metadata(of: asset, for: [timeRange]) {
+                } else if let timeRange, let metadata = try? await Self.metadata(of: asset, for: [timeRange], in: fileType) {
                     session.metadata = metadata
                 }
                 try await run(session, asset: asset, source: source, fileType: fileType,
