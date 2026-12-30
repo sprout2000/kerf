@@ -259,7 +259,7 @@ struct WorkFolders: Sendable {
         func item(_ number: UInt64) -> URL? {
             var path = [CChar](repeating: 0, count: Int(PATH_MAX))
             guard var localID, fsgetpath(&path, path.count, &localID, number) > 0 else { return nil }
-            return URL(fileURLWithPath: String(cString: path), isDirectory: true)
+            return URL(fileURLWithPath: path.withUnsafeBytes(String.init(nullTerminated:)), isDirectory: true)
         }
     }
 

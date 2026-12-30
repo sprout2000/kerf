@@ -121,7 +121,7 @@ final class FollowedItem: Sendable {
 
     private static func path(of descriptor: Int32) -> String? {
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
-        return fcntl(descriptor, F_GETPATH, &buffer) == 0 ? String(cString: buffer) : nil
+        return fcntl(descriptor, F_GETPATH, &buffer) == 0 ? buffer.withUnsafeBytes(String.init(nullTerminated:)) : nil
     }
 
     /// Where the disk of an open file is mounted.
@@ -139,7 +139,7 @@ extension statfs {
     var networkAddress: String? { f_flags & UInt32(MNT_LOCAL) == 0 ? Self.string(f_mntfromname) : nil }
 
     private static func string<Characters>(_ characters: Characters) -> String {
-        withUnsafeBytes(of: characters) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        withUnsafeBytes(of: characters, String.init(nullTerminated:))
     }
 }
 
@@ -168,5 +168,12 @@ private extension String {
     /// starts with a combining character, which counts as one with the slash before it.
     func dropping(prefix: String) -> String? {
         utf8.starts(with: prefix.utf8) ? String(decoding: utf8.dropFirst(prefix.utf8.count), as: UTF8.self) : nil
+    }
+}
+
+extension String {
+    /// The text up to the first zero, as system calls write it into a buffer.
+    init(nullTerminated bytes: UnsafeRawBufferPointer) {
+        self.init(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
     }
 }

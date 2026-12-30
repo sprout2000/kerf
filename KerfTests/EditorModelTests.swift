@@ -1184,6 +1184,7 @@ final class EditorModelTests {
         var jumps = 0
         let observation = NotificationCenter.default
             .publisher(for: AVPlayerItem.timeJumpedNotification, object: model.player.currentItem)
+            .receive(on: DispatchQueue.main)
             .sink { _ in jumps += 1 }
         defer { observation.cancel() }
         for _ in 0..<5 { model.seek(to: 1) }
@@ -2674,6 +2675,17 @@ final class EditorModelTests {
         try await fail(model.player.currentItem)
         model.dismissError()
         #expect(model.errorMessage == nil)
+    }
+
+    /// The player may say so on any thread.
+    @Test func aVideoThatStopsPlayingIsReportedFromAnotherThread() async throws {
+        try #require(await model.load(source))
+        try await waitForPlayer()
+        let item = model.player.currentItem
+        DispatchQueue.global().async {
+            NotificationCenter.default.post(name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+        }
+        try await wait(for: "the error") { model.errorMessage != nil }
     }
 
     // MARK: Export folder
