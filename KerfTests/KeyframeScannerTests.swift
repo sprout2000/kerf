@@ -623,6 +623,20 @@ final class KeyframeScannerTests: Sendable {
         #expect(isApproximately(damaged[1].start.seconds, 1.4))
     }
 
+    /// Showing an earlier part later doesn't mean that frames are stored in another order.
+    @Test func framesBetweenDamagedOnesAreNotCalledDamagedInALaterEdit() async throws {
+        let video = try await TestVideo.make(seconds: 1, keyframeInterval: 1)
+        defer { try? FileManager.default.removeItem(at: video) }
+        try TestVideo.setEdits(of: video, [range(0.5, 1), range(0, 0.5)])
+        try await TestVideo.damage(video, 0.1..<0.13)
+        try await TestVideo.damage(video, 0.4..<0.43)
+        let damaged = try await result(video).damaged
+        try #require(damaged.count == 2, "\(damaged)")
+        #expect(isApproximately(damaged[0].start.seconds, 0.6))
+        #expect(isApproximately(damaged[0].end.seconds, 0.633))
+        #expect(isApproximately(damaged[1].start.seconds, 0.9))
+    }
+
     /// Decoding can start at these too, but frames stored after one and shown before it still need others.
     @Test func damageEndsAtAPartialSyncFrame() async throws {
         let video = try copyOfSource()

@@ -2266,6 +2266,47 @@ final class EditorModelTests {
         #expect(try disks.exportedFiles().count == 1)
     }
 
+    /// Such as a backup of the disk with the same name. Editing goes on, but it wasn't chosen for exports.
+    @Test func theExportFolderIsNotTakenForOneOnACopyOfTheDisk() async throws {
+        let disks = try await BlockingIO.runToEnd { try SwappableDisks() }
+        defer { disks.remove() }
+        let video = disks.exports.deletingLastPathComponent().appendingPathComponent("holiday.mov")
+        func attach(_ disk: URL) async throws {
+            try await BlockingIO.runToEnd { [source] in
+                try disks.attach(disk)
+                if !FileManager.default.fileExists(atPath: video.path) {
+                    try FileManager.default.copyItem(at: source, to: video)
+                    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_577_934_245)],
+                                                          ofItemAtPath: video.path)
+                }
+            }
+        }
+        try await attach(disks.chosen)
+        try #require(await model.load(video))
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        let mounted = try #require(try video.resourceValues(forKeys: [.volumeURLKey]).volume)
+        let exports = mounted.appendingPathComponent("exports", isDirectory: true)
+        model.chosenExportFolder = exports
+        try #require(await model.exportDisk?.value != nil)
+
+        // The other one can also be disconnected for a moment.
+        for (disk, isChosen) in [(disks.other, false), (disks.other, false), (disks.chosen, true)] {
+            try await attach(disk)
+            try await wait(for: "the message") { model.errorMessage != nil }
+            model.dismissError()
+            #expect(await model.load(video))
+            #expect(model.segments.count == 2)
+            #expect(model.exportFolder?.path == exports.path)
+            startExport(of: model, to: try #require(model.exportFolder))
+            try await wait(for: "the export") { !model.isExporting }
+            #expect(model.errorMessage == (isChosen ? nil : ExportError.folderNotFound("exports").localizedDescription))
+            #expect(try disks.exportedFiles().count == (isChosen ? 1 : 0))
+            model.dismissError()
+            model.exportResult = nil
+        }
+    }
+
     /// The disk that was there before may respond only after the folder was chosen again.
     @Test func aLateResponseDoesNotHoldUpTheChosenDisk() async throws {
         let volume = StuckVolume()
@@ -3056,6 +3097,33 @@ final class EditorModelTests {
             #expect((model.withExportNotes(result.message) != result.message) == isIncluded)
             model.exportResult = nil
         }
+    }
+
+    /// The file is saved already then, and nothing else tells that it isn't complete.
+    @Test(arguments: [ExportMode.separate, .merge])
+    func lostPicturesAreMentionedEvenIfCancelledOnceSaved(mode: ExportMode) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let exports = folder.appendingPathComponent("exports")
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
+        let stream = try await TestVideo.makeTransportStream(seconds: 20, damagedPackets: 150, in: folder)
+        try #require(await model.load(stream))
+        model.segments = [Segment(start: 0.5, end: model.duration, colorIndex: 0)]
+        var wasCancelled = false
+        let observation = model.exportProgress.$fraction.sink { [model] fraction in
+            let files = try? FileManager.default.contentsOfDirectory(at: exports, includingPropertiesForKeys: nil,
+                                                                     options: .skipsHiddenFiles)
+            guard fraction == 1, files?.contains(where: { $0.pathExtension == "mov" }) == true else { return }
+            wasCancelled = true
+            model.cancelExport()
+        }
+        defer { observation.cancel() }
+        startExport(of: model, to: exports, mode: mode)
+        try await wait(for: "the export") { !model.isExporting }
+        #expect(wasCancelled)
+        #expect(model.exportResult != nil)
+        #expect(model.exportPictureNote != nil)
+        #expect(model.hasSegmentsToLose)
     }
 
     @Test func stoppingAnExportWaitsForItsCleanUp() async throws {

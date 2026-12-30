@@ -343,6 +343,7 @@ enum KeyframeScanner {
         /// Frames are stored in another order than they're shown in.
         private(set) var isReordered = false
         private var latestStart = CMTime.negativeInfinity
+        private var lastDecoded = CMTime.negativeInfinity
         /// The last frame can have no duration. It's shown for a while anyway.
         private var lastDuration = typicalDuration
 
@@ -351,6 +352,10 @@ enum KeyframeScanner {
         mutating func add(_ sample: CMSampleBuffer) {
             let start = sample.presentationTimeStamp
             if sample.duration != .zero { lastDuration = sample.duration }
+            // Another edit can start with earlier frames, or show the same ones again.
+            let decoded = decodeTime(of: sample)
+            if decoded < lastDecoded { latestStart = .negativeInfinity }
+            lastDecoded = decoded
             if start < latestStart { isReordered = true }
             latestStart = max(latestStart, start)
             let attachments = sample.sampleAttachments.first

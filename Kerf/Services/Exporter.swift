@@ -361,26 +361,38 @@ enum Exporter {
     private typealias VideoTrackPair = (exported: AVAssetTrack, composed: AVCompositionTrack,
                                         original: AVAssetTrack, parts: [CMTimeRange])
 
-    /// The video tracks of an exported composition of `source`, with those they were made from. Throws if one is
-    /// missing that should be shown. Empty if it isn't clear which belong together.
-    private static func videoTracks(of output: AVAsset, composition: AVComposition,
-                                    source: AVAsset) async throws -> [VideoTrackPair] {
+    /// The video tracks of an exported composition of `source` that somebody sees, with those they were made from.
+    /// See `MediaSummary.shownVideoTracks`; images of chapters don't count either. Throws if one is missing. Empty
+    /// if it isn't clear which belong together.
+    private static func visibleVideoTracks(of output: AVAsset, composition: AVComposition,
+                                           source: AVAsset) async throws -> [VideoTrackPair] {
+        let sourceChapters = try await chapterTrackIDs(of: source)
+        let composed = composition.tracks(withMediaType: .video)
+        // Also those with only a gap: they are shown, too.
+        let withoutChapters = composed.filter { track in
+            !track.segments.contains { !$0.isEmpty && sourceChapters.contains($0.sourceTrackID) }
+        }
+        let visible = Set(try await MediaSummary.shownVideoTracks(in: withoutChapters).map(\.trackID))
+
         var used: [(composed: AVCompositionTrack, original: AVAssetTrack, parts: [CMTimeRange])] = []
-        for track in composition.tracks(withMediaType: .video) {
+        for track in composed {
             guard let (original, parts) = try await shownParts(of: track, from: source) else { continue }
             used.append((track, original, parts))
         }
         var exported = try await output.loadTracks(withMediaType: .video)
         if exported.count != used.count {
             // The export may leave out disabled tracks and chapter images. Then only the others are compared.
-            let sourceChapters = try await chapterTrackIDs(of: source)
-            used = used.filter { $0.composed.isEnabled && !sourceChapters.contains($0.original.trackID) }
+            used = used.filter { visible.contains($0.composed.trackID) }
             let chapters = try await chapterTrackIDs(of: output)
-            var shown: [AVAssetTrack] = []
-            for track in exported where !chapters.contains(track.trackID) {
-                if try await track.load(.isEnabled) { shown.append(track) }
+            exported = exported.filter { !chapters.contains($0.trackID) }
+            if withoutChapters.contains(where: \.isEnabled) {
+                // If only disabled ones are left, the others are missing.
+                var shown: [AVAssetTrack] = []
+                for track in exported where try await track.load(.isEnabled) { shown.append(track) }
+                exported = shown
+            } else {
+                exported = Array(exported.prefix(1))
             }
-            exported = shown
         }
         if exported.count < used.count {
             // It may also leave out one that is hardly shown.
@@ -392,14 +404,7 @@ enum Exporter {
         }
         guard exported.count == used.count else { return [] }
         return zip(exported, used).map { ($0, $1.composed, $1.original, $1.parts) }
-    }
-
-    /// Those of `videoTracks` that somebody sees: neither disabled nor the images of chapters.
-    private static func visibleVideoTracks(of output: AVAsset, composition: AVComposition,
-                                           source: AVAsset) async throws -> [VideoTrackPair] {
-        let chapters = try await chapterTrackIDs(of: source)
-        return try await videoTracks(of: output, composition: composition, source: source)
-            .filter { $0.composed.isEnabled && !chapters.contains($0.original.trackID) }
+            .filter { visible.contains($0.composed.trackID) }
     }
 
     /// Throws if video is missing from an exported composition of `source`, or ends too early. The system doesn't
@@ -459,7 +464,7 @@ enum Exporter {
     /// Throws if the video in an exported composition of `source` has gaps that it shouldn't have. The
     /// system doesn't report these.
     static func checkForGaps(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
-        for track in try await videoTracks(of: output, composition: composition, source: source) {
+        for track in try await visibleVideoTracks(of: output, composition: composition, source: source) {
             // What comes after the last picture is no gap, and mustn't hide one.
             let end = shownEnd(of: track)
             let expected = end.seconds - track.parts.map(\.duration.seconds).reduce(0, +)
@@ -526,7 +531,7 @@ enum Exporter {
     /// if `acceptsEarlyFrames` is false, or if the changed speed may be what makes them wrong.
     static func checkFrames(in output: AVAsset, composition: AVComposition, source: AVAsset,
                             acceptsEarlyFrames: Bool) async throws {
-        for track in try await videoTracks(of: output, composition: composition, source: source) {
+        for track in try await visibleVideoTracks(of: output, composition: composition, source: source) {
             let (exported, original, shown) = try await framesToCompare(of: track, in: output, source: source)
             let end = exported.segments.last { !$0.isEmpty }?.timeMapping.target.end ?? .zero
             let expectedEnd = shown.last?.target.end ?? .zero
@@ -637,7 +642,7 @@ enum Exporter {
     /// still shows the one before; see `CutPlacement`. Nil if it doesn't.
     static func earlyFrame(in output: AVAsset, composition: AVComposition,
                            source: AVAsset) async throws -> CMTime? {
-        for track in try await videoTracks(of: output, composition: composition, source: source) {
+        for track in try await visibleVideoTracks(of: output, composition: composition, source: source) {
             let (exported, original, segments) = try await framesToCompare(of: track, in: output, source: source)
             let early = try await BlockingIO.run { isCancelled in
                 earlyFrames(in: exported.frames(), segments: segments, of: original.frames(),
@@ -789,7 +794,7 @@ enum Exporter {
             var early: CMTime?
             // A composition has no metadata of its own.
             let saved = try await export(asset: composition, source: source, timeRange: nil,
-                                         metadata: asset.load(.metadata), to: folder, name: name, suffix: suffix,
+                                         metadata: metadata(of: asset, for: ranges), to: folder, name: name, suffix: suffix,
                                          fileType: fileType, checkFolder: checkFolder,
                                          makeWorkFolder: makeWorkFolder,
                                          progress: { progress(start + share * $0) }) { file in
@@ -878,6 +883,37 @@ enum Exporter {
         await AVAssetExportSession.compatibility(ofExportPreset: AVAssetExportPresetPassthrough,
                                                  with: asset, outputFileType: fileType)
     }
+
+    /// The metadata of a video for an export of these ranges, one after another.
+    private static func metadata(of asset: AVAsset, for ranges: [CMTimeRange]) async throws -> [AVMetadataItem] {
+        var metadata: [AVMetadataItem] = []
+        var hasDate = false
+        for item in try await asset.load(.metadata) {
+            if chapterLists.contains(item.identifier) {
+                guard let data = try? await item.load(.dataValue),
+                      let list = ChapterList(data)?.shown(in: ranges), !list.chapters.isEmpty else { continue }
+                let changed = AVMutableMetadataItem()
+                changed.identifier = item.identifier
+                changed.dataType = item.dataType
+                changed.value = list.data as NSData
+                metadata.append(changed)
+                continue
+            }
+            metadata.append(item)
+            // Even if it's just a year: the system takes that for a time of today, which must not be added below.
+            if item.commonKey == .commonKeyCreationDate { hasDate = true }
+            // M4V files have the date here. It can also be just a year, which the system ignores.
+            if item.identifier == .iTunesMetadataReleaseDate,
+               let date = try? await item.load(.stringValue), date.count > 4 { hasDate = true }
+        }
+        // The date may only be in the header of the file, which is new in an export.
+        if !hasDate, let date = try? await asset.load(.creationDate) { metadata.append(date) }
+        return metadata
+    }
+
+    private static let chapterLists: Set<AVMetadataIdentifier?> = [
+        AVMetadataIdentifier("uiso/chpl"), AVMetadataIdentifier("udta/chpl"),
+    ]
 
     /// What composition tracks can't hold: names, tags such as the one for commentary, and which
     /// tracks are alternatives, such as audio languages. Group 0 means no alternatives.
@@ -1038,7 +1074,7 @@ enum Exporter {
 
     /// Exports to `folder` under this name, or a free one if it's taken by the time the export finishes.
     /// That one keeps `suffix`, the end of `name`, even if the name is too long. Returns where the file was
-    /// saved. The asset's own metadata is kept unless `metadata` replaces it. `source` is the file of the
+    /// saved. `metadata` replaces that of the asset; see `metadata(of:for:)`. `source` is the file of the
     /// video, if it may not be at the asset's URL anymore, as when its disk was renamed. `finish` can change
     /// the exported file before it's moved to `folder`. It's called again if the disk is renamed meanwhile, as
     /// it may not have found the file. `checkFolder` can refuse the place of `folder` before anything is written there.
@@ -1104,7 +1140,11 @@ enum Exporter {
                 session.outputFileType = fileType
                 session.shouldOptimizeForNetworkUse = false
                 if let timeRange { session.timeRange = timeRange }
-                if let metadata { session.metadata = metadata }
+                if let metadata {
+                    session.metadata = metadata
+                } else if let timeRange, let metadata = try? await Self.metadata(of: asset, for: [timeRange]) {
+                    session.metadata = metadata
+                }
                 try await run(session, asset: asset, source: source, fileType: fileType,
                               progress: { progress(changesSpeed ? $0 / 2 : $0) })
                 try await check(name, in: work, for: folder) { file in

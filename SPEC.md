@@ -226,7 +226,8 @@ macOS plays the AC-3 sound of a merged file about 6 milliseconds too early after
 - All tracks are kept, including subtitles and alternate audio, unless the format can't hold them or macOS can't read them.
 - Sound that macOS can't read, such as MP3 in MP4 files or DTS, can't be played and is left out. The sidebar and the options say so.
 - **Timecode** is kept only in MOV files, and not if merged ranges have gaps or overlap.
-- **Chapters** are kept in MOV and M4V files, but not in MP4.
+- **Chapters** are kept in MOV and M4V files, but not in MP4. The additional list of chapters that FFmpeg writes is kept with the right times, unless the format changes between MOV and MP4 or M4V.
+- **The recording date** is kept, even if it's only in the header of the file. If the file has a tag with an incomplete date, such as a year, only the tag is kept.
 - The options say so if timecode or chapters will be left out.
 
 ### H.264 videos with open GOPs
@@ -296,6 +297,7 @@ Edits can't be undone and aren't saved, so Kerf asks before they are lost.
 | `Kerf/Services/Exporter.swift` | Exporting, merging, and file names |
 | `Kerf/Services/KeyframeScanner.swift` | Finds keyframes and missing parts |
 | `Kerf/Services/FrameChecker.swift` | Finds damaged frames |
+| `Kerf/Services/ChapterList.swift` | Adapts the list of chapters in some files to an export |
 | `Kerf/Services/FrameStepper.swift` | Exact frame times |
 | `Kerf/Services/MediaSummary.swift` | Describes the codecs, size, and frame rate |
 | `Kerf/Services/KeyboardLayout.swift` | Makes shortcuts work with different keyboard layouts |
