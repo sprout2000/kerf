@@ -79,9 +79,7 @@ struct WorkFolders: Sendable {
 
     /// Whether a session that failed or was cancelled may still create its file there.
     private func mayGetFile(_ entry: [String: Any]) -> Bool {
-        guard entry["mayGetFile"] as? Bool == true else { return false }
-        return entry["launch"] as? String == launch
-            || (entry["process"] as? pid_t).map(Self.isOtherCopyRunning) ?? false
+        entry["mayGetFile"] as? Bool == true && isOwnerRunning(entry, by: Self.isOtherCopyRunning)
     }
 
     /// Keeps other copies of the app, and other threads, from using or removing the folder with this entry. Nil if
@@ -326,7 +324,11 @@ struct WorkFolders: Sendable {
     }
 
     private func isInUse(_ entry: [String: Any], by isOtherCopy: (pid_t) -> Bool) -> Bool {
-        if entry["isFinished"] as? Bool == true { return false }
+        entry["isFinished"] as? Bool != true && isOwnerRunning(entry, by: isOtherCopy)
+    }
+
+    /// Whether the entry is of this launch, or of another copy of the app that is still running.
+    private func isOwnerRunning(_ entry: [String: Any], by isOtherCopy: (pid_t) -> Bool) -> Bool {
         if entry["launch"] as? String == launch { return true }
         // Damaged defaults may have a number that can't be a process: then the cast fails.
         return (entry["process"] as? pid_t).map(isOtherCopy) ?? false

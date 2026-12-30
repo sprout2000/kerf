@@ -51,7 +51,28 @@ struct CutTimeline: View {
         }
     }
 
-    private let inset: CGFloat = 10
+    /// Where times are on a timeline of this width, for drawing as well as for clicks and VoiceOver.
+    private struct Scale {
+        static let inset: CGFloat = 10
+        let width: CGFloat
+        /// The length of the video.
+        let duration: Double
+
+        var bandWidth: CGFloat { width - Self.inset * 2 }
+        var bandEnd: CGFloat { width - Self.inset }
+        /// How long a point is.
+        var pointLength: Double { duration / Double(max(1, bandWidth)) }
+
+        func position(of time: Double) -> CGFloat {
+            Self.inset + CGFloat(time / max(duration, 0.000_1)) * bandWidth
+        }
+
+        /// Goes past the ends of the video, so that an edge grabbed off-centre can still reach them.
+        func unclampedTime(at x: CGFloat) -> Double {
+            Double((x - Self.inset) / max(1, bandWidth)) * duration
+        }
+    }
+
     private nonisolated static let handleWidth: CGFloat = 5
     private static let handleHitWidth: CGFloat = 7
     /// Moving less than this is a click.
@@ -60,6 +81,8 @@ struct CutTimeline: View {
     private static let minimumClickWidth: CGFloat = 8
     /// Top of the segment band. The ruler above it holds the keyframe ticks and playhead grip.
     private static let bandTop: CGFloat = 14
+    /// Below the band. For VoiceOver, hatched parts are there.
+    private static let bandBottomMargin: CGFloat = 4
 
     var body: some View {
         GeometryReader { geo in
@@ -74,12 +97,12 @@ struct CutTimeline: View {
 
             Canvas { ctx, size in
                 guard duration > 0 else { return }
-                let usable = size.width - inset * 2
-                func x(_ t: Double) -> CGFloat { inset + CGFloat(t / duration) * usable }
+                let scale = Scale(width: size.width, duration: duration)
+                func x(_ t: Double) -> CGFloat { scale.position(of: t) }
 
                 // Track background
-                let band = CGRect(x: inset, y: Self.bandTop, width: usable,
-                                  height: size.height - Self.bandTop - 4)
+                let band = CGRect(x: Scale.inset, y: Self.bandTop, width: scale.bandWidth,
+                                  height: size.height - Self.bandTop - Self.bandBottomMargin)
                 ctx.fill(Path(roundedRect: band, cornerRadius: 6), with: .color(Color.primary.opacity(0.08)))
 
                 // Keyframe ticks
@@ -203,7 +226,7 @@ struct CutTimeline: View {
                     let spanWidth = max(Self.minimumClickWidth, span.endX - span.startX)
                     Button { model.selectSegment(segment.id, seek: true) } label: {
                         Rectangle()
-                            .frame(width: spanWidth, height: size.height - Self.bandTop - 4)
+                            .frame(width: spanWidth, height: size.height - Self.bandTop - Self.bandBottomMargin)
                     }
                     .buttonStyle(.plain)
                     .offset(x: (span.startX + span.endX - spanWidth) / 2, y: Self.bandTop)
@@ -225,12 +248,13 @@ struct CutTimeline: View {
 
     /// What VoiceOver finds of a hatched part.
     private func hatchedPart(_ range: ClosedRange<Double>, size: CGSize) -> some View {
-        let span = Self.hatchedSpan(from: position(of: range.lowerBound, width: size.width),
-                                    to: position(of: range.upperBound, width: size.width), bandEnd: size.width - inset)
+        let scale = scale(width: size.width)
+        let span = Self.hatchedSpan(from: scale.position(of: range.lowerBound),
+                                    to: scale.position(of: range.upperBound), bandEnd: scale.bandEnd)
         return Rectangle()
-            .frame(width: span.width, height: 4)
+            .frame(width: span.width, height: Self.bandBottomMargin)
             // Below the segments, so it doesn't overlap them.
-            .offset(x: span.startX, y: size.height - 4)
+            .offset(x: span.startX, y: size.height - Self.bandBottomMargin)
             .accessibilityElement()
             .accessibilityValue(TimeFormat.spokenRange(from: range.lowerBound, to: range.upperBound))
     }
@@ -242,29 +266,22 @@ struct CutTimeline: View {
         return Text("\(start) to \(end), excluded from export", comment: "VoiceOver value of a segment that won't be exported: its start and end time.")
     }
 
-    /// Goes past the ends of the video, so that an edge grabbed off-centre can still reach them.
-    private func unclampedTime(at x: CGFloat, width: CGFloat) -> Double {
-        Double((x - inset) / max(1, width - inset * 2)) * model.duration
-    }
-
-    private func time(at x: CGFloat, width: CGFloat) -> Double {
-        model.clamped(unclampedTime(at: x, width: width))
-    }
+    private func scale(width: CGFloat) -> Scale { Scale(width: width, duration: model.duration) }
 
     /// Where a click moves the playhead. Short segments can be clicked beside where they are, which can
     /// be many seconds away.
     private func clickTime(at x: CGFloat, width: CGFloat) -> Double {
-        let time = time(at: x, width: width)
+        let time = model.clamped(scale(width: width).unclampedTime(at: x))
         guard let clickTarget, let segment = model.segment(clickTarget) else { return time }
         return min(max(time, segment.start), segment.end)
     }
 
-    private func position(of t: Double, width: CGFloat) -> CGFloat {
-        inset + CGFloat(t / max(model.duration, 0.000_1)) * (width - inset * 2)
-    }
+    /// Where a segment is drawn.
+    typealias Span<ID> = (id: ID, startX: CGFloat, endX: CGFloat)
 
-    private func span(of segment: Segment, width: CGFloat) -> (id: Segment.ID, startX: CGFloat, endX: CGFloat) {
-        (segment.id, position(of: segment.start, width: width), position(of: segment.end, width: width))
+    private func span(of segment: Segment, width: CGFloat) -> Span<Segment.ID> {
+        let scale = scale(width: width)
+        return (segment.id, scale.position(of: segment.start), scale.position(of: segment.end))
     }
 
     /// Diagonal lines that cover `rect`, and go a little beyond it. Mirrored for damaged parts: these can be
@@ -311,11 +328,11 @@ struct CutTimeline: View {
     /// On a handle of the selected segment, a longer one only counts if the handles leave no
     /// other place to click it.
     static func clickedSegment<ID: Equatable>(at point: CGPoint,
-                                              in spans: [(id: ID, startX: CGFloat, endX: CGFloat)],
+                                              in spans: [Span<ID>],
                                               selected: ID?, onHandle: Bool) -> ID? {
         guard point.y >= bandTop else { return nil }
         let x = point.x
-        func distance(_ span: (id: ID, startX: CGFloat, endX: CGFloat)) -> CGFloat {
+        func distance(_ span: Span<ID>) -> CGFloat {
             abs(x - (span.startX + span.endX) / 2)
         }
         let short = spans
@@ -338,9 +355,7 @@ struct CutTimeline: View {
     }
 
     /// Whether `span` can be clicked somewhere off the handles of the selected segment.
-    private static func hasRoomOffHandles<ID: Equatable>(_ span: (id: ID, startX: CGFloat, endX: CGFloat),
-                                                         at y: CGFloat,
-                                                         in spans: [(id: ID, startX: CGFloat, endX: CGFloat)],
+    private static func hasRoomOffHandles<ID: Equatable>(_ span: Span<ID>, at y: CGFloat, in spans: [Span<ID>],
                                                          selected: ID?) -> Bool {
         guard let owner = spans.first(where: { $0.id == selected }) else { return true }
         // Tries the actual clicks, a point apart, until there are enough.
@@ -367,11 +382,12 @@ struct CutTimeline: View {
         guard let segment = model.selectedSegment else { return .scrub }
         let (_, startX, endX) = span(of: segment, width: width)
         guard let edge = Self.handle(at: point, startX: startX, endX: endX) else { return .scrub }
+        let scale = scale(width: width)
         return .edge(EdgeDrag(edge: edge, handlesOverlap: endX - startX < Self.handleWidth,
                               start: segment.start, end: segment.end,
-                              startPointerTime: unclampedTime(at: point.x, width: width),
+                              startPointerTime: scale.unclampedTime(at: point.x),
                               duration: model.duration,
-                              pointLength: model.duration / Double(max(1, width - inset * 2))),
+                              pointLength: scale.pointLength),
                      of: segment.id)
     }
 
@@ -398,7 +414,7 @@ struct CutTimeline: View {
                 case .scrub:
                     model.scrub(to: clickTime(at: value.location.x, width: width))
                 case .edge(var edgeDrag, let id):
-                    let newTime = edgeDrag.newTime(pointerTime: unclampedTime(at: value.location.x, width: width),
+                    let newTime = edgeDrag.newTime(pointerTime: scale(width: width).unclampedTime(at: value.location.x),
                                                    translation: value.translation.width)
                     drag = .edge(edgeDrag, of: id)
                     guard let t = newTime else {

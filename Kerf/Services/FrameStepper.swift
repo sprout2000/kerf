@@ -93,15 +93,14 @@ struct FrameStepper {
     func undoingRounding(of times: [CMTime]) -> [CMTime] {
         guard edits.contains(where: { $0.source.duration != $0.target.duration }) else { return times }
         return times.map { time in
-            edits.last { $0.target.containsTime(time) }.map { undoingRounding(of: time, in: $0) } ?? time
+            edit(at: time).map { undoingRounding(of: time, in: $0) } ?? time
         }
     }
 
     /// The exact start of the frame that starts at `time`, give or take rounding, if one does.
     func frameStart(at time: CMTime) -> CMTime? {
         let shown = time + tolerance
-        guard let edit = edits.last(where: { $0.target.containsTime(shown) }) else { return nil }
-        guard let cursor = cursor(at: shown, in: edit) else { return nil }
+        guard let edit = edit(at: shown), let cursor = cursor(at: shown, in: edit) else { return nil }
         let start = timelineTime(cursor.presentationTimeStamp, in: edit)
         return CMTimeAbsoluteValue(start - time) <= tolerance ? start : nil
     }
@@ -111,7 +110,7 @@ struct FrameStepper {
     func timeWithFrame(near time: CMTime) -> CMTime {
         // Streams that start with sound only count the video from the start, too.
         if let firstFrame, time < firstFrame { return firstFrame }
-        if edits.contains(where: { $0.target.containsTime(time) }) { return time }
+        if edit(at: time) != nil { return time }
         let earlier = edits.filter { $0.target.end <= time }
         if earlier.isEmpty { return edits.first?.target.start ?? time }
         return earlier.reversed().lazy.compactMap { edit in
@@ -153,7 +152,7 @@ struct FrameStepper {
     /// FFmpeg, the system only exports from the keyframe on, and leaves them out. The same goes for some H.264 videos.
     func exportableStart(at time: CMTime) -> CMTime {
         let shown = time + tolerance
-        guard let edit = edits.last(where: { $0.target.containsTime(shown) }) else { return time }
+        guard let edit = edit(at: shown) else { return time }
         var start = time
         while let cursor = cursor(at: start + tolerance, in: edit), Self.needsEarlierGOP(cursor) {
             let earlier = previous(before: start)
@@ -210,6 +209,9 @@ struct FrameStepper {
         return nil
     }
 
+    /// The edit that shows `time`. Nil where the track has no frames.
+    private func edit(at time: CMTime) -> CMTimeMapping? { edits.last { $0.target.containsTime(time) } }
+
     private func index(of edit: CMTimeMapping) -> Int? { edits.firstIndex { $0.target == edit.target } }
 
     /// Whether the edit shows what comes right after the one before it, such as at another speed.
@@ -244,7 +246,7 @@ struct FrameStepper {
 
     /// A cursor on the frame shown at `time`, and the edit that shows it. Nil if there's no frame.
     private func shownFrame(at time: CMTime) -> (edit: CMTimeMapping, cursor: AVSampleCursor)? {
-        guard let edit = edits.last(where: { $0.target.containsTime(time) }),
+        guard let edit = edit(at: time),
               let cursor = cursor(at: time, in: edit),
               // Before the first frame, the cursor is already on it.
               cursor.presentationTimeStamp <= mediaTime(time, in: edit) else { return nil }
@@ -270,7 +272,7 @@ struct FrameStepper {
     /// When the frame shown at `time` ends, and whether that's where another one of the same edit starts.
     private func next(after time: CMTime) -> (time: CMTime, isFrame: Bool) {
         let shown = time + tolerance
-        guard let edit = edits.last(where: { $0.target.containsTime(shown) }) else {
+        guard let edit = edit(at: shown) else {
             let nextStart = edits.map(\.target.start).first { $0 > shown } ?? duration
             return (min(time + typicalFrame, nextStart), false)
         }
@@ -288,7 +290,7 @@ struct FrameStepper {
     private func previous(before time: CMTime) -> CMTime {
         var time = time
         let shown = time + tolerance
-        if let edit = edits.last(where: { $0.target.containsTime(shown) }) {
+        if let edit = edit(at: shown) {
             guard let cursor = cursor(at: shown, in: edit) else { return time - typicalFrame }
             let start = edit.target.start
             // A frame that starts within the tolerance counts as shown from the start of the edit.
