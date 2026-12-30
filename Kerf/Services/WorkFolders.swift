@@ -4,12 +4,13 @@ import os
 /// The temporary folders exports write to. They are remembered while in use, so that the next launch
 /// can remove those left behind by a crash: on other volumes than the startup disk, unfinished
 /// videos could otherwise stay for good in a hidden folder.
-struct WorkFolders {
-    var defaults = UserDefaults.standard
+struct WorkFolders: Sendable {
+    /// Safe to use on any thread, although the system doesn't declare it so.
+    nonisolated(unsafe) var defaults = UserDefaults.standard
     /// Tells the folders of this launch from those of earlier ones. The process ID doesn't: it can be
     /// the same again.
     var launch = currentLaunch
-    var now = { Date() }
+    var now: @Sendable () -> Date = { Date() }
 
     private static let currentLaunch = UUID().uuidString
 

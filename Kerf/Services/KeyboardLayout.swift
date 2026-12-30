@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 enum KeyboardLayout {
-    static let us = layout(named: "US")
+    @MainActor static let us = layout(named: "US")
 
     /// The layout macOS uses for shortcuts while a non-Latin one, such as Russian or Japanese kana,
     /// is selected. If the selected layout is Latin, it's that one.
@@ -17,6 +17,7 @@ enum KeyboardLayout {
 
     /// The characters to compare with a shortcut. Non-Latin layouts may not have the letters and
     /// brackets used there, so for those it's what the key types in a Latin one.
+    @MainActor
     static func shortcutCharacters(for event: NSEvent, latin: @autoclosure () -> TISInputSource? = latin,
                                    selected: @autoclosure () -> TISInputSource? = selected,
                                    keyboard: UInt32 = thisKeyboard) -> String? {

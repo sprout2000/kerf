@@ -52,10 +52,10 @@ struct CutTimeline: View {
     }
 
     private let inset: CGFloat = 10
-    private static let handleWidth: CGFloat = 5
+    private nonisolated static let handleWidth: CGFloat = 5
     private static let handleHitWidth: CGFloat = 7
     /// Moving less than this is a click.
-    private static let clickDistance: CGFloat = 3
+    private nonisolated static let clickDistance: CGFloat = 3
     /// Segments are at least this wide to clicks, however short they are.
     private static let minimumClickWidth: CGFloat = 8
     /// Top of the segment band. The ruler above it holds the keyframe ticks and playhead grip.

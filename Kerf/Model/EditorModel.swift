@@ -567,7 +567,7 @@ final class EditorModel: ObservableObject {
             let frameSource = try await FrameStepper.Source(videoTrack, duration: cmDuration)
             let frameStepper = frameSource.frames()
             let isH264 = try await videoTrack.load(.formatDescriptions).contains { $0.mediaSubType == .h264 }
-            let summary = await MediaSummary.describe(tracks)
+            let summary = await MediaSummary.describe(asset)
             let trackIDs = Set(tracks.map(\.trackID))
             let hasUnreadableSound = try await BlockingIO.run { isCancelled in
                 UnreadableSound.exists(in: url, besides: trackIDs, isCancelled: isCancelled)

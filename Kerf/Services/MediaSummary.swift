@@ -4,7 +4,8 @@ import AVFoundation
 enum MediaSummary {
     /// The codecs of the video and audio tracks, with the size and frame rate of the pictures. Alternate sound that is
     /// turned off counts too, as exports keep it.
-    static func describe(_ tracks: [AVAssetTrack]) async -> String {
+    static func describe(_ asset: AVAsset) async -> String {
+        let tracks = (try? await asset.load(.tracks)) ?? []
         var parts: [String] = []
         let shownVideo = (try? await shownVideoTracks(in: tracks)) ?? tracks
         for track in tracks where track.mediaType != .video || shownVideo.contains(track) {
