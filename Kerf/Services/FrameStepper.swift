@@ -110,7 +110,10 @@ struct FrameStepper {
     func timeWithFrame(near time: CMTime) -> CMTime {
         // Streams that start with sound only count the video from the start, too.
         if let firstFrame, time < firstFrame { return firstFrame }
-        if edit(at: time) != nil { return time }
+        // Even an edit has none if it starts before the first frame of the track.
+        if let edit = edit(at: time),
+           cursor(at: time, in: edit)?.presentationTimeStamp ?? .negativeInfinity
+               <= mediaTime(time + tolerance, in: edit) { return time }
         let earlier = edits.filter { $0.target.end <= time }
         if earlier.isEmpty { return edits.first?.target.start ?? time }
         return earlier.reversed().lazy.compactMap { edit in
@@ -137,7 +140,7 @@ struct FrameStepper {
     }
 
     /// How long before `time` the frame shown then starts, even if that is before the edit it's in.
-    /// Nil if there's no frame.
+    /// Nil if there's no frame, or if it's a freeze frame.
     func age(ofFrameAt time: CMTime) -> CMTime? {
         guard let (edit, cursor) = shownFrame(at: time), edit.source.duration > .zero else { return nil }
         let age = mediaTime(time, in: edit) - cursor.presentationTimeStamp

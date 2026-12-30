@@ -411,6 +411,20 @@ final class FrameStepperEditTests {
         }
     }
 
+    /// Snapshots of that part show the last frame before it, as in other gaps.
+    @Test func anEditCanStartWithoutAPicture() async throws {
+        let edits = [(source: range(1, 1.5), target: range(0, 0.5)), (source: range(-0.1, 1), target: range(0.5, 1.6))]
+        try await withStepper(edits: edits, duration: seconds(1.6)) { stepper in
+            for time in [0.5, 0.55, 0.59] {
+                let found = stepper.timeWithFrame(near: seconds(time)).seconds
+                #expect(isApproximately(found, 14.0 / 30, tolerance: 0.0001), "\(time): \(found)")
+            }
+            for time in [0.45, 0.6, 0.61, 1.59] {
+                #expect(stepper.timeWithFrame(near: seconds(time)) == seconds(time), "\(time)")
+            }
+        }
+    }
+
     @Test func thereIsNoAgeBeforeTheFirstFrame() async throws {
         let edits = [(source: range(-0.1, 1), target: range(0, 1.1))]
         try await withStepper(edits: edits, duration: seconds(1.1)) { stepper in
