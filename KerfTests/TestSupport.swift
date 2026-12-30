@@ -725,7 +725,8 @@ extension Exporter {
     /// `export` to a file in a folder that needs no following.
     @discardableResult
     static func export(asset: AVAsset, source: URL? = nil, timeRange: CMTimeRange?, to url: URL, suffix: String = "",
-                       fileType: AVFileType, makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
+                       fileType: AVFileType,
+                       makeWorkFolder: @escaping @Sendable (URL) throws -> URL = { try WorkFolders().make(for: $0) },
                        progress: @escaping @Sendable (Double) -> Void,
                        finish: (URL) async throws -> Void = { _ in }) async throws -> URL {
         try await export(asset: asset, source: source.map(FollowedItem.init), timeRange: timeRange,
@@ -738,7 +739,7 @@ extension Exporter {
     static func exportMerged(asset: AVAsset, copy: AVURLAsset? = nil, source: URL? = nil, ranges: [CMTimeRange],
                              to url: URL, suffix: String = "", fileType: AVFileType,
                              placements: [CutPlacement] = CutPlacement.all,
-                             makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
+                             makeWorkFolder: @escaping @Sendable (URL) throws -> URL = { try WorkFolders().make(for: $0) },
                              progress: @escaping @Sendable (Double) -> Void) async throws -> MergedExport {
         try await exportMerged(asset: asset, copy: copy, source: source.map(FollowedItem.init), ranges: ranges,
                                to: FollowedItem(url.deletingLastPathComponent()), name: url.lastPathComponent,

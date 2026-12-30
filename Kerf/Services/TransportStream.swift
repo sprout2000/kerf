@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 
 /// Reading a transport stream to its end sometimes makes the system lose the last frame for everything that uses
 /// the same asset: steps can't reach it, and merged exports leave it out. So whatever reads that far needs an

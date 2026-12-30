@@ -1160,7 +1160,7 @@ final class ExporterExportTests {
         _ = try await asset.load(.tracks)
         let output = disk.old.appendingPathComponent("a.mov")
         let workFolders = OSAllocatedUnfairLock<[URL]>(initialState: [])
-        let makeWorkFolder = { (url: URL) in
+        let makeWorkFolder = { @Sendable (url: URL) in
             let folder = try WorkFolders().make(for: url)
             workFolders.withLock { $0.append(folder) }
             if !isWritten { disk.rename() }

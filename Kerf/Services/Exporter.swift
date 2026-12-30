@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 
 enum ExportMode: String, CaseIterable, Identifiable {
     case separate, merge
@@ -129,7 +129,7 @@ enum Exporter {
         return values?.volumeIsLocal == false
     }
 
-    static func uniqueURL(in folder: URL, baseName: String, suffix: String = "", ext: String) -> URL {
+    @Sendable static func uniqueURL(in folder: URL, baseName: String, suffix: String = "", ext: String) -> URL {
         let isOnNetwork = isOnNetwork(folder)
         func candidate(_ suffix: String) -> URL {
             folder.appendingPathComponent(fileName(baseName, suffix: "\(suffix).\(ext)", isOnNetwork: isOnNetwork))
@@ -742,8 +742,8 @@ enum Exporter {
                              suffix: String = "",
                              fileType: AVFileType,
                              placements: [CutPlacement] = CutPlacement.all,
-                             checkFolder: @escaping (URL) throws -> Void = { _ in },
-                             makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
+                             checkFolder: @escaping @Sendable (URL) throws -> Void = { _ in },
+                             makeWorkFolder: @escaping @Sendable (URL) throws -> URL = { try WorkFolders().make(for: $0) },
                              progress: @escaping @Sendable (Double) -> Void) async throws -> MergedExport {
         let hasCuts = hasGapsOrOverlaps(ranges)
         // Without those that change nothing.
@@ -1014,8 +1014,9 @@ enum Exporter {
             let movie = AVMutableMovie(url: file)
             let trackCount = try await movie.load(.tracks).count
             try await change(movie)
+            let handover = Handover(value: movie)
             try await BlockingIO.runToEnd {
-                try movie.writeHeader(to: file, fileType: fileType, options: .addMovieHeaderToDestination)
+                try handover.value.writeHeader(to: file, fileType: fileType, options: .addMovieHeaderToDestination)
             }
             // Writing can succeed and still leave tracks that can't be read.
             guard try await AVURLAsset(url: file).load(.tracks).count == trackCount else { throw ExportError.failed }
@@ -1041,8 +1042,8 @@ enum Exporter {
                        name: String,
                        suffix: String = "",
                        fileType: AVFileType,
-                       checkFolder: @escaping (URL) throws -> Void = { _ in },
-                       makeWorkFolder: @escaping (URL) throws -> URL = WorkFolders().make(for:),
+                       checkFolder: @escaping @Sendable (URL) throws -> Void = { _ in },
+                       makeWorkFolder: @escaping @Sendable (URL) throws -> URL = { try WorkFolders().make(for: $0) },
                        progress: @escaping @Sendable (Double) -> Void,
                        finish: (URL) async throws -> Void = { _ in }) async throws -> URL {
         // Don't start a session for a task that's already cancelled.
@@ -1064,7 +1065,7 @@ enum Exporter {
                 assetToRead = try await TransportStream.ownAsset(for: asset, reading: [timeRange],
                                                                  at: source?.currentURL) ?? asset
             }
-            let (session, workFolder, workFolderID, work) = try await BlockingIO.runToEnd { [assetToRead] in
+            let (newSession, workFolder, workFolderID, work) = try await BlockingIO.runToEnd { [assetToRead] in
                 guard let session = AVAssetExportSession(asset: assetToRead, presetName: AVAssetExportPresetPassthrough)
                 else { throw ExportError.sessionUnavailable }
                 guard session.supportedFileTypes.contains(fileType) else {
@@ -1078,8 +1079,9 @@ enum Exporter {
                 // A cancelled session can still create its file late, and `url` may have been taken by
                 // another app in the meantime; neither may leave or delete anything at `url`.
                 let workFolder = try makeWorkFolder(url)
-                return (session, workFolder, WorkFolders().id(of: workFolder), FollowedItem(workFolder))
+                return (Handover(value: session), workFolder, WorkFolders().id(of: workFolder), FollowedItem(workFolder))
             }
+            let session = newSession.value
             // Such an export often needs another attempt. Leaves room for it, so that the progress never goes back.
             let changesSpeed = timeRange == nil ? false : await hasChangedSpeed(asset)
             // It can be in the export folder, which may have been moved.
@@ -1373,6 +1375,12 @@ struct MovieHeaderBackup {
         }
         try handle.truncate(atOffset: fileSize)
     }
+}
+
+/// Hands a value that only one thread may use at a time over to another one. The one that had it must no longer use
+/// it, or wait until the other one is done.
+private struct Handover<Value>: @unchecked Sendable {
+    let value: Value
 }
 
 /// Starts and cancels an export session without letting the two overlap. Starting a session
