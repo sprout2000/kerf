@@ -654,6 +654,12 @@ final class EditorModelTests {
         window.contentView?.addSubview(list)
         try #require(window.makeFirstResponder(list) && window.firstResponder === list)
         #expect(AppDelegate().isForListBehindPopover(down))
+        // With Option, it would select the last segment.
+        let optionDown = try event(125, "\u{F701}", [.option, .function, .numericPad], in: window)
+        #expect(AppDelegate().isForListBehindPopover(optionDown))
+        // As the commands of VoiceOver.
+        let voiceOver = try event(125, "\u{F701}", [.control, .option, .function, .numericPad], in: window)
+        #expect(!AppDelegate().isForListBehindPopover(voiceOver))
         #expect(try !AppDelegate().isForListBehindPopover(event(53, "\u{1B}", in: window)))
         #expect(try !AppDelegate().isForListBehindPopover(event(12, "q", .command, in: window)))
         // With the Globe key, for full screen.
@@ -3503,6 +3509,79 @@ final class EditorModelTests {
         // Now they are all exported.
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateNow)
         #expect(asked == 2)
+    }
+
+    /// Otherwise it would ask about the segments, too.
+    @Test func noVideoCanBeOpenedBehindTheQuestionWhetherToQuit() async throws {
+        let delegate = AppDelegate()
+        let model = delegate.model
+        model.beep = {}
+        await model.load(source)
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        var asked = 0
+        delegate.confirmQuitLosingSegments = { [source] in
+            asked += 1
+            #expect(!model.canOpen)
+            #expect(!model.open(source))
+            return false
+        }
+        #expect(delegate.applicationShouldTerminate(NSApp) == .terminateCancel)
+        #expect(asked == 1)
+        #expect(model.canOpen)
+        #expect(model.canEdit)
+    }
+
+    /// One that was already being opened.
+    @Test func aVideoWaitsForTheQuestionWhetherToQuit() async throws {
+        let other = try await TestVideo.make(seconds: 1)
+        defer { try? FileManager.default.removeItem(at: other) }
+        let model = EditorModel()
+        await model.load(source)
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        var asked = 0
+        model.confirmDiscardingSegments = { _ in asked += 1; return true }
+        model.isAskingToQuit = true
+        let loading = Task { await model.load(other) }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(asked == 0)
+        #expect(model.url == source)
+        model.isAskingToQuit = false
+        #expect(await loading.value)
+        #expect(asked == 1)
+        #expect(model.url == other)
+    }
+
+    /// Close All closes it before the question. SwiftUI may also have made a new window during the export.
+    @Test func theWindowIsShownAgainIfTheExportGoesOn() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let delegate = AppDelegate()
+        delegate.confirmQuitWhileExporting = { false }
+        await delegate.model.load(source)
+        startExport(of: delegate.model, to: folder)
+
+        // As if SwiftUI had replaced the first one.
+        let new = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        let windows = NSApp.windows.filter { $0.isEditorWindow }
+        try #require(windows.count > 1 && windows.last === new)
+        let shown = windows.filter { $0.isVisible }
+        defer {
+            shown.forEach { $0.orderFront(nil) }
+            new.orderOut(nil)
+        }
+        windows.forEach { $0.orderOut(nil) }
+        // The second time, it's there already.
+        for _ in 0..<2 {
+            #expect(delegate.applicationShouldTerminate(NSApp) == .terminateCancel)
+            #expect(windows.filter { $0.isVisible } == [new])
+        }
+
+        delegate.quitInsteadOfClosing(new)
+        #expect(!new.styleMask.contains(.closable))
+        try await stopExport(of: delegate.model)
     }
 
     /// It can't be continued anymore. The segments are still lost.

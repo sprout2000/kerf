@@ -51,7 +51,7 @@ Kerf opens videos that macOS can play, such as MOV, MP4, M4V, and TS files. A Fi
 - The previous video can still be used in the meantime. If another video is opened, the latest one wins.
 - A newly opened video has one segment that covers all of it.
 - If segments would be lost, Kerf asks first (see [Protecting edits](#7-protecting-edits)).
-- No video can be opened while the export options, an export, or the question about losing segments is open, or while Kerf is quitting.
+- No video can be opened while the export options, an export, or a question about losing segments or quitting is open, or while Kerf is quitting.
 
 ### If a file can't be opened
 
