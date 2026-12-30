@@ -141,7 +141,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The Dock can quit an app that is hidden or behind others, where nobody would see the question.
     private static func runInFront(_ alert: NSAlert) -> NSApplication.ModalResponse {
         // Once the alert is open: before, a hidden app would only be shown, but stay behind others.
-        RunLoop.main.perform(inModes: [.modalPanel]) { NSApp.activate(ignoringOtherApps: true) }
+        RunLoop.main.perform(inModes: [.modalPanel]) {
+            MainActor.assumeIsolated { NSApp.activate(ignoringOtherApps: true) }
+        }
         return alert.runModal()
     }
 

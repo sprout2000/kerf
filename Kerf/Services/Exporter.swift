@@ -1174,15 +1174,15 @@ enum Exporter {
     private static func run(_ session: AVAssetExportSession, asset: AVAsset, source: FollowedItem?,
                             fileType: AVFileType, progress: @escaping @Sendable (Double) -> Void) async throws {
         try Task.checkCancellation()
+        let run = ExportRun(session)
         let poller = Task.detached {
             while !Task.isCancelled {
-                progress(Double(session.progress))
+                progress(run.progress)
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
         }
         defer { poller.cancel() }
 
-        let run = ExportRun(session)
         await withTaskCancellationHandler {
             await run.start()
         } onCancel: {
@@ -1392,6 +1392,9 @@ private final class ExportRun: @unchecked Sendable {
     private var isCancelled = false
 
     init(_ session: AVAssetExportSession) { self.session = session }
+
+    /// Without the lock: cancelling may hold it for long, waiting for a volume that doesn't respond.
+    var progress: Double { Double(session.progress) }
 
     /// Runs the session to its end, or returns at once if it was already cancelled.
     func start() async {

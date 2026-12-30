@@ -30,7 +30,7 @@ struct MediaSummaryTests {
             try await TestVideo.combine([(hidden, .video), (shown, .video)], to: video) { i, track in
                 track.isEnabled = enabled[i]
             }
-            let summary = await MediaSummary.describe(try await AVURLAsset(url: video).load(.tracks))
+            let summary = await MediaSummary.describe(AVURLAsset(url: video))
             #expect(summary.components(separatedBy: " · ").map { $0.components(separatedBy: " ").suffix(2).first } == fps)
         }
     }
@@ -44,7 +44,7 @@ struct MediaSummaryTests {
         try await Exporter.export(asset: AVURLAsset(url: stream), timeRange: nil, to: movie, fileType: .mov) { _ in }
         for file in [stream, movie] {
             let asset = AVURLAsset(url: file)
-            let summary = await MediaSummary.describe(try await asset.load(.tracks))
+            let summary = await MediaSummary.describe(asset)
             #expect(summary.hasPrefix("H.264 85×64 "), "\(file.pathExtension): \(summary)")
         }
     }
@@ -66,7 +66,7 @@ struct MediaSummaryTests {
         let joined = folder.appendingPathComponent("joined.mov")
         try await Exporter.export(asset: composition, timeRange: nil, to: joined, fileType: .mov) { _ in }
         withExtendedLifetime(assets) {}
-        let summary = await MediaSummary.describe(try await AVURLAsset(url: joined).load(.tracks))
+        let summary = await MediaSummary.describe(AVURLAsset(url: joined))
         #expect(summary.hasPrefix("H.264/jpeg 64×64"), "\(summary)")
     }
 
