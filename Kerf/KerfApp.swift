@@ -24,8 +24,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var menuState = MenuState(model: model)
     private var keyMonitor: Any?
     private var exportObservation: AnyCancellable?
-    /// Windows that can't be closed until the export ends.
-    private var heldWindows: [NSWindow] = []
     private var windowObservation: AnyCancellable?
     private var mountObservation: AnyCancellable?
     /// Tests replace it.
@@ -66,10 +64,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Single-key shortcuts (Space, I, O, arrows …) are handled here so that
         // they work no matter which view currently has focus.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self,
-                  self.shouldHandle(event, keyboardNavigation: NSApp.isFullKeyboardAccessEnabled)
-            else { return self?.isForListBehindPopover(event) == true ? nil : event }
-            return self.model.handleKey(event) ? nil : event
+            guard let self else { return event }
+            if shouldHandle(event, keyboardNavigation: NSApp.isFullKeyboardAccessEnabled) {
+                return model.handleKey(event) ? nil : event
+            }
+            return isForListBehindPopover(event) ? nil : event
         }
         // SwiftUI may create the window later, or replace it.
         windowObservation = NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)
@@ -77,14 +76,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .merge(with: NSApp.windows.publisher)
             .filter(\.isEditorWindow)
             .sink { [weak self] in self?.quitInsteadOfClosing($0) }
-        // Closing the window quits the app. Keep it open during an export, so the progress and
-        // Cancel stay in reach; quitting asks first.
-        exportObservation = model.$isExporting.sink { [weak self] isExporting in
-            guard let self else { return }
-            // Remember them: a window minimized or hidden meanwhile can't become main.
-            heldWindows.forEach { $0.styleMask.insert(.closable) }
-            heldWindows = isExporting ? NSApp.windows.filter(\.canBecomeMain) : []
-            heldWindows.forEach { $0.styleMask.remove(.closable) }
+        exportObservation = model.$isExporting.sink { Self.allowClosing(!$0) }
+    }
+
+    /// Closing the window quits the app. It stays open during an export, so the progress and
+    /// Cancel stay in reach; quitting asks first.
+    static func allowClosing(_ isAllowed: Bool) {
+        for window in NSApp.windows where window.isEditorWindow {
+            if isAllowed { window.styleMask.insert(.closable) } else { window.styleMask.remove(.closable) }
         }
     }
 
