@@ -3465,6 +3465,27 @@ final class EditorModelTests {
     }
 
     /// Also with the Close command, which is `performClose`.
+    @Test func theWindowCannotBeClosedDuringAnExportEvenIfHidden() {
+        func window(_ style: NSWindow.StyleMask) -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+                                  styleMask: style, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        // Never shown, so neither can become main.
+        let editor = window([.titled, .closable, .miniaturizable])
+        let other = window([.titled, .closable])
+        defer {
+            AppDelegate.allowClosing(true)
+            [editor, other].forEach { $0.close() }
+        }
+        AppDelegate.allowClosing(false)
+        #expect(!editor.styleMask.contains(.closable))
+        #expect(other.styleMask.contains(.closable))
+        AppDelegate.allowClosing(true)
+        #expect(editor.styleMask.contains(.closable))
+    }
+
     @Test func closingTheWindowQuitsInstead() async throws {
         let delegate = AppDelegate()
         var quits = 0
