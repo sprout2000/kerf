@@ -134,6 +134,12 @@ final class WorkFoldersTests {
         #expect(next.leftovers().isEmpty)
     }
 
+    private func makeFolder(_ url: URL, id: String) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try Data(id.utf8).write(to: url.appendingPathComponent(".kerf-export"))
+        folders.remember(url, volume: WorkFolders.volume(of: url), id: id)
+    }
+
     private func makeDisk(_ name: String) throws -> URL { try KerfTests.makeDisk(name, in: folder) }
 
     /// Otherwise the finished file would be copied across volumes, without a way to cancel.
@@ -405,7 +411,13 @@ final class WorkFoldersTests {
         folders.remove(made, at: made, id: nil)
         #expect(!exists(video))
         let id = folders.id(of: made)
+        // The address of a share can change. That doesn't make it another folder.
+        let key = "exportFolder " + made.path
+        var entry = try #require(folders.defaults.dictionary(forKey: key))
+        entry["volume"] = "//me@server/Videos"
+        folders.defaults.set(entry, forKey: key)
         #expect(try next.make(for: exports.appendingPathComponent("c.mov")) == made)
+        #expect(folders.defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(key) } == [key])
         #expect(folders.id(of: made) != id)
         #expect(!next.leftovers { _ in true }.map(\.path).contains(made.path))
 
@@ -430,10 +442,8 @@ final class WorkFoldersTests {
         defer { if isOnOtherDisk { try? hdiutil("detach", volume.path, "-force") } }
         let exports = volume.appendingPathComponent("Exports"), renamed = volume.appendingPathComponent("Renamed")
         let left = exports.appendingPathComponent(".kerf-1")
-        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
-        try Data("1".utf8).write(to: left.appendingPathComponent(".kerf-export"))
+        try makeFolder(left, id: "1")
         try Data([1]).write(to: left.appendingPathComponent("a.mov"))
-        folders.remember(left, volume: WorkFolders.volume(of: left), id: "1")
         try FileManager.default.moveItem(at: exports, to: renamed)
 
         removeLeftovers()
@@ -579,5 +589,98 @@ final class WorkFoldersTests {
         try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", moved.path)
         removeLeftovers()
         #expect(exists(moved.appendingPathComponent(String(left.path.dropFirst(root.count + 1)))))
+    }
+
+    /// Shares without a place for temporary folders always get the same name.
+    @Test func aFolderOnAnotherDiskInTheSamePlaceIsNotForgotten() throws {
+        let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
+        let (disk, other) = (try makeDisk("disk"), try makeDisk("other"))
+        defer { for url in [volume, moved] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
+        let left = volume.appendingPathComponent("same")
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        try makeFolder(left, id: "1")
+        try hdiutil("detach", volume.path, "-force")
+        try hdiutil("attach", other.path, "-nobrowse", "-mountpoint", volume.path)
+        try makeFolder(left, id: "2")
+        #expect(folders.id(of: left) == "2")
+        folders.remove(left, at: left, id: "2")
+        #expect(!exists(left))
+
+        // Whether it's back in the same place or not.
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", moved.path)
+        try #require(exists(moved.appendingPathComponent("same")))
+        removeLeftovers()
+        #expect(!exists(moved.appendingPathComponent("same")))
+        #expect(next.leftovers().isEmpty)
+    }
+
+    /// The one who has the lock writes the marker first.
+    @Test func aFolderThatIsAboutToBeUsedIsNotForgotten() async throws {
+        let left = try folders.make(for: folder.appendingPathComponent("a.mov"))
+        defer { try? FileManager.default.removeItem(at: left) }
+        let id = try #require(folders.id(of: left))
+        let descriptor = open(WorkFolders.lockFile(for: id).path, O_RDONLY | O_CREAT, 0o600)
+        try #require(flock(descriptor, LOCK_EX) == 0)
+        try Data("newer".utf8).write(to: left.appendingPathComponent(".kerf-export"))
+        next.removeLeftovers()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(folders.id(of: left) == id)
+        folders.remember(left, volume: WorkFolders.volume(of: left), id: "newer")
+        close(descriptor)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(folders.id(of: left) == "newer")
+    }
+
+    /// Shares can't tell where a folder is by its number.
+    @Test func aFolderThatWasMovedDuringTheExportIsFoundByItsNewPath() throws {
+        let volume = folder.appendingPathComponent("volume")
+        try hdiutil("attach", makeDisk("disk").path, "-nobrowse", "-mountpoint", volume.path)
+        defer { try? hdiutil("detach", volume.path, "-force") }
+        let exports = volume.appendingPathComponent("Exports"), renamed = volume.appendingPathComponent("Renamed")
+        let left = exports.appendingPathComponent(".kerf-1"), moved = renamed.appendingPathComponent(".kerf-1")
+        try makeFolder(left, id: "1")
+        try Data([1]).write(to: left.appendingPathComponent("a.mov"))
+        let key = "exportFolder " + left.path
+        var entry = try #require(folders.defaults.dictionary(forKey: key))
+        entry["fileNumber"] = nil
+        folders.defaults.set(entry, forKey: key)
+        try FileManager.default.moveItem(at: exports, to: renamed)
+
+        let video = moved.appendingPathComponent("a.mov")
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: video.path)
+        folders.remove(left, at: moved, id: "1")
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: video.path)
+        #expect(exists(video))
+        removeLeftovers()
+        #expect(!exists(moved))
+        #expect(next.leftovers().isEmpty)
+    }
+
+    /// A copy made after the crash has the same UUID and the folder, too.
+    @Test func aFolderIsAlsoRemovedFromACopyOfTheDisk() throws {
+        let (volume, moved) = (folder.appendingPathComponent("volume"), folder.appendingPathComponent("moved"))
+        let (disk, copy) = (try makeDisk("disk"), folder.appendingPathComponent("copy.dmg"))
+        defer { for url in [volume, moved] where exists(url) { try? hdiutil("detach", url.path, "-force") } }
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", volume.path)
+        let left = try folders.make(for: volume.appendingPathComponent("a.mov"))
+        let path = try #require(left.pathOnVolume)
+        try hdiutil("detach", volume.path, "-force")
+        try FileManager.default.copyItem(at: disk, to: copy)
+
+        try hdiutil("attach", copy.path, "-nobrowse", "-mountpoint", volume.path)
+        try hdiutil("attach", disk.path, "-nobrowse", "-mountpoint", moved.path)
+        let both = [volume, moved].map { $0.appendingPathComponent(path) }
+        try #require(both.allSatisfy(exists))
+        // It isn't forgotten if only one of them can be removed.
+        let video = both[1].appendingPathComponent("a.mov")
+        try Data([1]).write(to: video)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: video.path)
+        removeLeftovers()
+        #expect(exists(video))
+        #expect(next.leftovers().map(\.path) == [left.path])
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: video.path)
+        removeLeftovers()
+        #expect(!both.contains(where: exists))
+        #expect(next.leftovers().isEmpty)
     }
 }

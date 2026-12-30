@@ -53,9 +53,12 @@ struct WorkFolders: Sendable {
         return folder
     }
 
-    private func use(_ folder: URL) throws {
+    /// `earlier` is the entry of a folder that is used again.
+    private func use(_ folder: URL, insteadOf earlier: [String: Any]? = nil) throws {
         let id = UUID().uuidString
         try Data(id.utf8).write(to: Self.marker(in: folder))
+        // Otherwise it could be taken for one on another disk: the address of a share can change.
+        if let earlier { replace(earlier, of: folder, with: nil) }
         remember(folder, volume: Self.volume(of: folder), id: id)
     }
 
@@ -72,7 +75,7 @@ struct WorkFolders: Sendable {
                 guard Self.isMarker(marker, of: entry),
                       (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) == [marker.lastPathComponent]
                 else { return false }
-                return (try? use(folder)) != nil
+                return (try? use(folder, insteadOf: entry)) != nil
             } ?? false
         }
     }
@@ -92,7 +95,10 @@ struct WorkFolders: Sendable {
             guard descriptor >= 0 else { return nil }
             // Also unlocks it.
             defer { close(descriptor) }
-            guard flock(descriptor, waits ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else { return nil }
+            while flock(descriptor, waits ? LOCK_EX : LOCK_EX | LOCK_NB) != 0 {
+                // A signal can end the wait.
+                guard errno == EINTR else { return nil }
+            }
             var locked = stat(), current = stat()
             guard fstat(descriptor, &locked) == 0 else { return nil }
             // The one who had the lock before has removed the file. Another one may be there by now.
@@ -115,7 +121,14 @@ struct WorkFolders: Sendable {
         entry["volume"] = volume
         entry["pathOnVolume"] = folder.pathOnVolume
         entry["fileNumber"] = try? FileManager.default.attributesOfItem(atPath: folder.path)[.systemFileNumber]
-        Self.lock.withLockUnchecked { defaults.set(entry, forKey: Self.keyPrefix + folder.path) }
+        Self.lock.withLockUnchecked {
+            // One on another disk that was in the same place is still found by its path there, whatever the key says.
+            if let earlier = self.entry(for: folder), let earlierID = Self.id(of: earlier), earlierID != id,
+               let earlierVolume = earlier["volume"] as? String, earlierVolume != volume {
+                defaults.set(earlier, forKey: Self.keyPrefix + folder.path + " " + earlierID)
+            }
+            defaults.set(entry, forKey: Self.keyPrefix + folder.path)
+        }
     }
 
     /// Removes the folder with its contents, and forgets it unless that failed. Then it counts as left behind,
@@ -163,7 +176,12 @@ struct WorkFolders: Sendable {
         if isEmpty { try? FileManager.default.removeItem(at: location) }
         guard var entry else { return }
         if Self.isMissing(location), Self.isVolume(volume, at: location) {
-            if isEmpty { replace(entry, of: folder, with: nil) } else { forgetLater(folder, entry: entry) }
+            guard isEmpty else { return forgetLater(folder, entry: entry) }
+            // A copy of the disk can have it, too.
+            if let other = Self.location(of: folder, entry: entry), Self.isMarker(Self.marker(in: other), of: entry) {
+                return removeContents(of: folder, at: other, entry: entry)
+            }
+            replace(entry, of: folder, with: nil)
             return
         }
         if isEmpty, Self.isMissing(marker), let id = Self.id(of: entry) {
@@ -173,6 +191,8 @@ struct WorkFolders: Sendable {
         entry["isFinished"] = true
         entry["missingSince"] = nil
         entry["volume"] = volume
+        // It may have been moved, which not every volume can tell later.
+        if isRecognized, let path = location.pathOnVolume { entry["pathOnVolume"] = path }
         replace(entry, of: folder, with: entry)
     }
 
@@ -180,16 +200,19 @@ struct WorkFolders: Sendable {
     /// of what the defaults say. The name doesn't tell, as it can depend on the language.
     func removeLeftover(_ folder: URL) {
         // An export may have started to use the same path in the meantime.
-        guard let entry = entry(for: folder), !isInUse(entry, by: Self.isOtherCopyRunning),
-              let location = Self.location(of: folder, entry: entry, includingSameName: true)
-        else { return }
-        let marker = Self.marker(in: location)
-        if Self.isMarker(marker, of: entry) {
-            remove(folder, at: location, entry: entry)
-        } else if Self.isMissing(marker) || (try? Data(contentsOf: marker)) != nil {
-            // Gone, or of another export, such as one from another Mac to a shared disk.
-            if Self.isVolume(entry["volume"] as? String, at: location) { forgetLater(folder, entry: entry) }
+        guard let entry = entry(for: folder), !isInUse(entry, by: Self.isOtherCopyRunning) else { return }
+        func remove() {
+            guard let location = Self.location(of: folder, entry: entry, includingSameName: true) else { return }
+            let marker = Self.marker(in: location)
+            if Self.isMarker(marker, of: entry) {
+                removeContents(of: folder, at: location, entry: entry)
+            } else if Self.isMissing(marker) || (try? Data(contentsOf: marker)) != nil {
+                // Gone, or of another export, such as one from another Mac to a shared disk.
+                if Self.isVolume(entry["volume"] as? String, at: location) { forgetLater(folder, entry: entry) }
+            }
         }
+        // Another copy of the app that has the lock may be about to use the folder.
+        Self.withLock(on: entry, waits: true, remove) ?? remove()
     }
 
     /// Forgets a folder that isn't found. Not right away if it was on another disk than the startup disk: the one
@@ -383,6 +406,8 @@ struct WorkFolders: Sendable {
         // Another server's volume can have the same name, and so the same place.
         var volume = statfs()
         if statfs(url.path, &volume) == 0, let address = volume.networkAddress { return address }
+        // URLs remember it, even if another disk is in the same place by now.
+        url.removeAllCachedResourceValues()
         // Not every volume has a UUID.
         let values = try? url.resourceValues(forKeys: [.volumeUUIDStringKey, .volumeURLKey])
         return values?.volumeUUIDString ?? values?.volume?.path
