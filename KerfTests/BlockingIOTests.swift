@@ -43,7 +43,7 @@ struct BlockingIOTests {
     @Test func aCancelledTaskStartsNothingToCleanUp() async {
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            try await BlockingIO.run(givingUpAfter: .seconds(60)) { Issue.record("Started after being cancelled") }
+            _ = try await BlockingIO.run(givingUpAfter: .seconds(60)) { Issue.record("Started after being cancelled") }
         }
         await #expect(throws: CancellationError.self) { try await task.value }
     }
