@@ -647,7 +647,8 @@ final class EditorModel: ObservableObject {
             }
             failureObservation = NotificationCenter.default
                 .publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
-                .sink { [weak self] _ in
+                // May be posted on any thread. Without `@Sendable`, the app would crash there.
+                .sink { @Sendable [weak self] _ in
                     Task { @MainActor in self?.playbackFailed(of: item) }
                 }
             player.replaceCurrentItem(with: item)
