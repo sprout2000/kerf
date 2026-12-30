@@ -394,13 +394,18 @@ enum Exporter {
         return zip(exported, used).map { ($0, $1.composed, $1.original, $1.parts) }
     }
 
+    /// Those of `videoTracks` that somebody sees: neither disabled nor the images of chapters.
+    private static func visibleVideoTracks(of output: AVAsset, composition: AVComposition,
+                                           source: AVAsset) async throws -> [VideoTrackPair] {
+        let chapters = try await chapterTrackIDs(of: source)
+        return try await videoTracks(of: output, composition: composition, source: source)
+            .filter { $0.composed.isEnabled && !chapters.contains($0.original.trackID) }
+    }
+
     /// Throws if video is missing from an exported composition of `source`, or ends too early. The system doesn't
     /// report these. Transport streams aren't checked: after damage, what is left of them is saved, with a message.
     static func checkForMissingVideo(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
-        let chapters = try await chapterTrackIDs(of: source)
-        // Nobody sees the others.
-        for track in try await videoTracks(of: output, composition: composition, source: source)
-        where track.composed.isEnabled && !chapters.contains(track.original.trackID) {
+        for track in try await visibleVideoTracks(of: output, composition: composition, source: source) {
             let segments = try await track.exported.load(.segments)
             let end = segments.last { !$0.isEmpty }?.timeMapping.target.end ?? .zero
             // The file also has those of the source.
@@ -425,15 +430,11 @@ enum Exporter {
     /// Throws if an exported composition of `source` lacks frames that others need. Only AV1 videos are checked, as no
     /// others are known to be wrong about which frames are needed.
     static func checkForLostReferences(in output: AVAsset, composition: AVComposition, source: AVAsset) async throws {
-        let chapters = try await chapterTrackIDs(of: source)
-        // Nobody sees the others, and their keyframes may be elsewhere.
-        for track in try await videoTracks(of: output, composition: composition, source: source)
-        where track.composed.isEnabled && !chapters.contains(track.original.trackID) {
+        // The keyframes of the others may be elsewhere.
+        for track in try await visibleVideoTracks(of: output, composition: composition, source: source) {
             let formats = try await track.original.load(.formatDescriptions)
             guard formats.contains(where: { $0.mediaSubType.rawValue == kCMVideoCodecType_AV1 }) else { continue }
-            let exported = try await FrameStepper.Source(track.exported, duration: output.load(.duration))
-            let original = try await FrameStepper.Source(track.original, duration: source.load(.duration))
-            let parts = partsAsExported(of: track.composed, in: exported.segments)
+            let (exported, original, parts) = try await framesToCompare(of: track, in: output, source: source)
             let areMissing = try await BlockingIO.run { isCancelled in
                 LostReferences.areMissing(in: exported.frames(), parts: parts, of: original.frames(),
                                           isCancelled: isCancelled)
@@ -526,9 +527,7 @@ enum Exporter {
     static func checkFrames(in output: AVAsset, composition: AVComposition, source: AVAsset,
                             acceptsEarlyFrames: Bool) async throws {
         for track in try await videoTracks(of: output, composition: composition, source: source) {
-            let exported = try await FrameStepper.Source(track.exported, duration: output.load(.duration))
-            let original = try await FrameStepper.Source(track.original, duration: source.load(.duration))
-            let shown = partsAsExported(of: track.composed, in: exported.segments)
+            let (exported, original, shown) = try await framesToCompare(of: track, in: output, source: source)
             let end = exported.segments.last { !$0.isEmpty }?.timeMapping.target.end ?? .zero
             let expectedEnd = shown.last?.target.end ?? .zero
             guard end.seconds <= expectedEnd.seconds + longestIgnoredGap else { throw WrongFrames() }
@@ -617,7 +616,11 @@ enum Exporter {
     }
 
     /// The error to show for one from an export of these ranges of `asset`.
-    private static func explained(_ error: Error, in asset: AVAsset, ranges: [CMTimeRange]) async -> Error {
+    private static func explained(_ error: Error, in asset: AVAsset, source: FollowedItem?, ranges: [CMTimeRange],
+                                  fileType: AVFileType) async -> Error {
+        if case ExportError.incompleteVideo = error {
+            return await whatIsIncomplete(in: asset, source: source, ranges: ranges, fileType: fileType)
+        }
         let isUnclear = switch error {
         case is WrongFrames, ExportError.failed: true
         // The system can't name this one either.
@@ -635,9 +638,7 @@ enum Exporter {
     static func earlyFrame(in output: AVAsset, composition: AVComposition,
                            source: AVAsset) async throws -> CMTime? {
         for track in try await videoTracks(of: output, composition: composition, source: source) {
-            let exported = try await FrameStepper.Source(track.exported, duration: output.load(.duration))
-            let original = try await FrameStepper.Source(track.original, duration: source.load(.duration))
-            let segments = partsAsExported(of: track.composed, in: exported.segments)
+            let (exported, original, segments) = try await framesToCompare(of: track, in: output, source: source)
             let early = try await BlockingIO.run { isCancelled in
                 earlyFrames(in: exported.frames(), segments: segments, of: original.frames(),
                             longerThan: longestIgnoredGap, isCancelled: isCancelled)
@@ -645,6 +646,14 @@ enum Exporter {
             if let first = early.first { return first.time }
         }
         return nil
+    }
+
+    /// What is needed to compare the frames of an exported track with those it was made from; see `partsAsExported`.
+    private static func framesToCompare(of track: VideoTrackPair, in output: AVAsset, source: AVAsset) async throws
+        -> (exported: FrameStepper.Source, original: FrameStepper.Source, parts: [CMTimeMapping]) {
+        let exported = try await FrameStepper.Source(track.exported, duration: output.load(.duration))
+        let original = try await FrameStepper.Source(track.original, duration: source.load(.duration))
+        return (exported, original, partsAsExported(of: track.composed, in: exported.segments))
     }
 
     /// What a composed track shows, at the times where it is in the exported one.
@@ -778,36 +787,32 @@ enum Exporter {
             // The video matters more than these, so it's exported even if they can't be read.
             let details = (try? await trackDetails(of: asset, in: composition, for: fileType)) ?? [:]
             var early: CMTime?
-            do {
-                // A composition has no metadata of its own.
-                let saved = try await export(asset: composition, source: source, timeRange: nil,
-                                             metadata: asset.load(.metadata), to: folder, name: name, suffix: suffix,
-                                             fileType: fileType, checkFolder: checkFolder,
-                                             makeWorkFolder: makeWorkFolder,
-                                             progress: { progress(start + share * $0) }) { file in
-                    let output = AVURLAsset(url: file)
-                    try await checkForMissingVideo(in: output, composition: composition, source: asset)
-                    try await checkForGaps(in: output, composition: composition, source: asset)
-                    try await checkPictures(in: output, composition: composition, source: asset,
-                                            changesSpeed: hasChangedSpeed(asset), acceptsEarlyFrames: hasCuts)
-                    if hasCuts {
-                        // The file is fine otherwise, so it's kept if this can't be found out.
-                        early = try? await earlyFrame(in: output, composition: composition, source: asset)
-                        try Task.checkCancellation()
-                    }
-                    if early != nil, !acceptsEarlyFrame { throw FrameTooEarly() }
-                    try await add(details, to: file, fileType: fileType)
+            // A composition has no metadata of its own.
+            let saved = try await export(asset: composition, source: source, timeRange: nil,
+                                         metadata: asset.load(.metadata), to: folder, name: name, suffix: suffix,
+                                         fileType: fileType, checkFolder: checkFolder,
+                                         makeWorkFolder: makeWorkFolder,
+                                         progress: { progress(start + share * $0) }) { file in
+                let output = AVURLAsset(url: file)
+                try await checkForMissingVideo(in: output, composition: composition, source: asset)
+                try await checkForGaps(in: output, composition: composition, source: asset)
+                try await checkPictures(in: output, composition: composition, source: asset,
+                                        changesSpeed: hasChangedSpeed(asset), acceptsEarlyFrames: hasCuts)
+                if hasCuts {
+                    // The file is fine otherwise, so it's kept if this can't be found out.
+                    early = try? await earlyFrame(in: output, composition: composition, source: asset)
+                    try Task.checkCancellation()
                 }
-                return MergedExport(url: saved, earlyFrame: early)
-            } catch ExportError.incompleteVideo {
-                throw await whatIsIncomplete(in: asset, source: source, ranges: ranges, fileType: fileType)
+                if early != nil, !acceptsEarlyFrame { throw FrameTooEarly() }
+                try await add(details, to: file, fileType: fileType)
             }
+            return MergedExport(url: saved, earlyFrame: early)
         }
         let merged: MergedExport
         do {
             merged = try await exportFirstUsable(attempts, export: exportOnce)
         } catch {
-            throw await explained(error, in: asset, ranges: ranges)
+            throw await explained(error, in: asset, source: source, ranges: ranges, fileType: fileType)
         }
         // The caller may have given up, and another export may be showing its progress.
         if !Task.isCancelled { progress(1) }
@@ -867,9 +872,11 @@ enum Exporter {
     }
 
     /// Whether the video can be exported to MP4, which leaves out timecode and chapters.
-    static func fitsMP4(_ asset: AVAsset) async -> Bool {
+    static func fitsMP4(_ asset: AVAsset) async -> Bool { await fits(asset, .mp4) }
+
+    private static func fits(_ asset: AVAsset, _ fileType: AVFileType) async -> Bool {
         await AVAssetExportSession.compatibility(ofExportPreset: AVAssetExportPresetPassthrough,
-                                                 with: asset, outputFileType: .mp4)
+                                                 with: asset, outputFileType: fileType)
     }
 
     /// What composition tracks can't hold: names, tags such as the one for commentary, and which
@@ -888,15 +895,19 @@ enum Exporter {
     private static let plainNameIdentifiers: Set = [AVMetadataIdentifier("udta/name"), AVMetadataIdentifier("uiso/name")]
 
     private static func hasName(_ metadata: [AVMetadataItem], among identifiers: Set<AVMetadataIdentifier>) -> Bool {
-        metadata.contains { $0.identifier.map(identifiers.contains) ?? false }
+        !items(in: metadata, among: identifiers).isEmpty
+    }
+
+    private static func items(in metadata: [AVMetadataItem],
+                              among identifiers: Set<AVMetadataIdentifier>) -> [AVMetadataItem] {
+        metadata.filter { $0.identifier.map(identifiers.contains) ?? false }
     }
 
     /// The name in a `name` atom, which some tools write. It holds plain bytes and doesn't carry
     /// over to other formats, so this returns it as the kind of name that `fileType` uses.
     private static func plainName(in metadata: [AVMetadataItem],
                                   for fileType: AVFileType) async throws -> AVMetadataItem? {
-        guard let atom = metadata.first(where: { $0.identifier.map(plainNameIdentifiers.contains) ?? false })
-        else { return nil }
+        guard let atom = items(in: metadata, among: plainNameIdentifiers).first else { return nil }
         // AVFoundation gives the bytes from MP4, but from QuickTime a string read as Mac OS Roman,
         // even though tools write UTF-8.
         let text = try await atom.load(.stringValue)
@@ -921,7 +932,7 @@ enum Exporter {
             guard let (original, _) = try await shownParts(of: track, from: source) else { continue }
             let group = (groups.firstIndex { $0.contains(original.trackID) } ?? -1) + 1
             let all = try await original.load(.metadata)
-            var metadata = all.filter { $0.identifier.map(copiedIdentifiers.contains) ?? false }
+            var metadata = items(in: all, among: copiedIdentifiers)
             if !hasName(metadata, among: nameIdentifiers), let name = try await plainName(in: all, for: fileType) {
                 metadata.append(name)
             }
@@ -1124,13 +1135,11 @@ enum Exporter {
             } catch {
                 let mayGetFile = session.status != .completed
                 try? await BlockingIO.runToEnd { removeWorkFolder(mayGetFile: mayGetFile) }
-                if case ExportError.incompleteVideo = error, let timeRange {
-                    throw await whatIsIncomplete(in: asset, source: source, ranges: [timeRange], fileType: fileType)
-                }
                 // Those of a merge are explained once no other way to join the segments is left.
                 guard let timeRange else { throw error }
                 if !(error is UnexpectedGap) {
-                    let explanation = await explained(error, in: asset, ranges: [timeRange])
+                    let explanation = await explained(error, in: asset, source: source, ranges: [timeRange],
+                                                      fileType: fileType)
                     guard case ExportError.changedSpeed = explanation else { throw explanation }
                 }
                 // The system often gets the same range right if it comes from a composition.
@@ -1205,8 +1214,7 @@ enum Exporter {
         // asked after a failure, so that a wrong answer can't block an export that works, and
         // only for the matching error, so that others, such as a full disk, are still shown.
         if fileType != .mov, (session.error as? AVError)?.code == .operationNotSupportedForAsset,
-           await !AVAssetExportSession.compatibility(ofExportPreset: AVAssetExportPresetPassthrough,
-                                                     with: asset, outputFileType: fileType) {
+           await !fits(asset, fileType) {
             throw ExportError.unsupportedFileType(fileType)
         }
         throw session.error ?? ExportError.failed
@@ -1310,71 +1318,6 @@ extension URL {
 
     /// The same for its whole path.
     var shownPath: String { path(percentEncoded: false).replacingOccurrences(of: ":", with: "/") }
-}
-
-/// What is needed of a `FileHandle` to look something up in a file. Tests count what is read.
-protocol SeekableFile {
-    func seek(toOffset offset: UInt64) throws
-    func seekToEnd() throws -> UInt64
-    func read(upToCount count: Int) throws -> Data?
-}
-
-extension FileHandle: SeekableFile {}
-
-/// Where a part of a movie file is, and what it holds.
-struct MovieBox {
-    let type: String
-    let size: UInt64
-    let content: Range<UInt64>
-
-    /// Only reads its header. Nil if that is damaged, or if the box goes on after `end`.
-    init?(at offset: UInt64, before end: UInt64, of file: some SeekableFile) throws {
-        // A box starts with its size and type. Size 1 means a 64-bit size follows the type,
-        // 0 that the box goes on to the end of the file.
-        try file.seek(toOffset: offset)
-        let start = try file.read(upToCount: 16) ?? Data()
-        guard start.count >= 8 else { return nil }
-        var size = Self.number(start.prefix(4)), header: UInt64 = 8
-        if size == 1 { (size, header) = (Self.number(start.dropFirst(8)), 16) }
-        if size == 0 { size = end - offset }
-        guard size >= header, size <= end - offset else { return nil }
-        type = String(decoding: start.dropFirst(4).prefix(4), as: UTF8.self)
-        self.size = size
-        content = offset + header..<offset + size
-    }
-
-    static func number(_ bytes: some Sequence<UInt8>) -> UInt64 { bytes.reduce(0) { $0 << 8 | UInt64($1) } }
-}
-
-/// Everything in a movie file but its media data, which can be many gigabytes.
-struct MovieHeaderBackup {
-    private var parts: [(offset: UInt64, data: Data)] = []
-    private let fileSize: UInt64
-
-    init(of file: URL) throws {
-        let handle = try FileHandle(forReadingFrom: file)
-        defer { try? handle.close() }
-        fileSize = try handle.seekToEnd()
-        var offset: UInt64 = 0
-        while offset < fileSize {
-            guard let box = try MovieBox(at: offset, before: fileSize, of: handle) else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            try handle.seek(toOffset: offset)
-            parts.append((offset, try handle.read(upToCount: Int(box.type == "mdat" ? min(box.size, 16) : box.size)) ?? Data()))
-            offset += box.size
-        }
-    }
-
-    func restore(to file: URL) throws {
-        let handle = try FileHandle(forWritingTo: file)
-        defer { try? handle.close() }
-        for part in parts {
-            try handle.seek(toOffset: part.offset)
-            try handle.write(contentsOf: part.data)
-        }
-        try handle.truncate(atOffset: fileSize)
-    }
 }
 
 /// Hands a value that only one thread may use at a time over to another one. The one that had it must no longer use

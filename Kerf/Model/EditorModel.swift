@@ -126,6 +126,12 @@ final class PlaybackVolume: ObservableObject {
     }
 }
 
+/// How much of an export is done, from 0 to 1. It changes about 10 times a second, so only the bar observes it.
+@MainActor
+final class ExportProgress: ObservableObject {
+    @Published fileprivate(set) var fraction: Double = 0
+}
+
 @MainActor
 final class EditorModel: ObservableObject {
     // MARK: Media
@@ -297,7 +303,7 @@ final class EditorModel: ObservableObject {
     @Published private var isConfirmingDiscard = false
     /// Nothing new can be started then, as quitting wouldn't wait for it.
     @Published private(set) var isQuitting = false
-    @Published private(set) var exportProgress: Double = 0
+    let exportProgress = ExportProgress()
     @Published private(set) var exportStatus: String = ""
     @Published var exportResult: ExportResult?
     /// Shown along with `exportResult`, if the sound of the saved files may be wrong.
@@ -370,7 +376,8 @@ final class EditorModel: ObservableObject {
     var canEdit: Bool { hasVideo && canOpen && errorMessage == nil && exportResult == nil }
     var canExport: Bool { canEdit && !enabledSegments.isEmpty }
     var canSaveSnapshot: Bool { hasVideo && !isQuitting }
-    var selectedIndex: Int? { segments.firstIndex { $0.id == selectedSegmentID } }
+    private func index(of id: Segment.ID?) -> Int? { segments.firstIndex { $0.id == id } }
+    var selectedIndex: Int? { index(of: selectedSegmentID) }
     var selectedSegment: Segment? { selectedIndex.map { segments[$0] } }
     func segment(_ id: Segment.ID) -> Segment? { segments.first { $0.id == id } }
     /// The earliest end of a segment that starts at `start`: segments last at least one frame.
@@ -614,10 +621,7 @@ final class EditorModel: ObservableObject {
             self.isH264 = isH264
             self.hasTimecode = tracks.contains { $0.mediaType == .timecode }
             self.hasChapters = !chapterLocales.isEmpty
-            self.keyframeTimes = []
-            self.damagedRanges = []
-            self.openKeyframes = []
-            self.closedKeyframes = []
+            setScanResult(KeyframeScanner.Result(keyframes: []))
             if isBack {
                 // So is the folder, if it's on the same disk.
                 if let volume, let folder = chosenExportFolder {
@@ -1026,7 +1030,7 @@ final class EditorModel: ObservableObject {
 
     /// Does nothing if the segment is gone, such as when another video was opened meanwhile.
     func deleteSegment(_ id: Segment.ID) {
-        guard canEdit, let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        guard canEdit, let i = index(of: id) else { return }
         segments.remove(at: i)
         guard id == selectedSegmentID else { return }
         selectedSegmentID = segments.isEmpty ? nil : segments[min(i, segments.count - 1)].id
@@ -1034,7 +1038,7 @@ final class EditorModel: ObservableObject {
 
     /// Includes the segment in the export, or excludes it. Does nothing if it's gone.
     func setEnabled(_ isEnabled: Bool, for id: Segment.ID) {
-        guard canEdit, let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        guard canEdit, let i = index(of: id) else { return }
         segments[i].isEnabled = isEnabled
     }
 
@@ -1055,7 +1059,7 @@ final class EditorModel: ObservableObject {
     }
 
     func moveEdge(of id: Segment.ID, start: Double? = nil, end: Double? = nil) {
-        guard canEdit, let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        guard canEdit, let i = index(of: id) else { return }
         // An edge that is already past its limit stays put, instead of being pushed out.
         if let start {
             let latest = max(segments[i].start, latestStart(to: segments[i].end))
@@ -1293,29 +1297,27 @@ final class EditorModel: ObservableObject {
         guard cutMode == .keyframe else {
             return Merge(ranges: segments.map { range(for: $0, cutMode: cutMode) })
         }
-        var ranges: [CMTimeRange] = []
-        var kept = 0.0
-        var startsSomeWhereMarked = false
+        var merge = Merge(ranges: [])
         for segment in segments {
-            let range = self.range(for: segment, cutMode: .keyframe)
+            let range = range(for: segment, cutMode: .keyframe)
             let markedStart = mediaTime(segment.start)
             // A keyframe just after the marked start counts too, but leaves no gap.
             let earliestStart = min(range.start, markedStart)
-            let latestEnd = ranges.map(\.end).max() ?? .zero
-            if let last = ranges.last, last.end == latestEnd, earliestStart <= last.end,
+            let latestEnd = merge.ranges.map(\.end).max() ?? .zero
+            if let last = merge.ranges.last, last.end == latestEnd, earliestStart <= last.end,
                last.end <= markedStart {
                 // Keep the start: moving it back could repeat a range before the last one.
-                ranges[ranges.count - 1] = CMTimeRange(start: last.start, end: range.end)
-                kept += (markedStart - last.end).seconds
+                merge.ranges[merge.ranges.count - 1] = CMTimeRange(start: last.start, end: range.end)
+                merge.keptBetweenSegments += (markedStart - last.end).seconds
             } else if range.start < markedStart, range.start < latestEnd {
-                ranges.append(self.range(for: segment, cutMode: .precise))
-                startsSomeWhereMarked = true
+                merge.ranges.append(CMTimeRange(start: markedStart, end: range.end))
+                merge.startsSomeWhereMarked = true
             } else {
-                if !ranges.isEmpty { kept += (markedStart - earliestStart).seconds }
-                ranges.append(range)
+                if !merge.ranges.isEmpty { merge.keptBetweenSegments += (markedStart - earliestStart).seconds }
+                merge.ranges.append(range)
             }
         }
-        return Merge(ranges: ranges, keptBetweenSegments: kept, startsSomeWhereMarked: startsSomeWhereMarked)
+        return merge
     }
 
     /// Why an export with these options would leave out the video's timecode, or nil if it has none
@@ -1394,7 +1396,7 @@ final class EditorModel: ObservableObject {
         let (fileType, ext) = Exporter.fileType(for: options.container, source: url)
         let baseName = url.deletingPathExtension().lastPathComponent
         // As in the list.
-        let numbers = selected.map { segment in (segments.firstIndex { $0.id == segment.id } ?? 0) + 1 }
+        let numbers = selected.map { (index(of: $0.id) ?? 0) + 1 }
         exportableStarts = [:]
         let ranges = exportRanges(of: selected, mode: options.mode, cutMode: options.cutMode)
 
@@ -1412,7 +1414,7 @@ final class EditorModel: ObservableObject {
         exportSoundNote = nil
         exportPictureNote = nil
         isExporting = true
-        exportProgress = 0
+        exportProgress.fraction = 0
         // Not that of the last export until the folder's disk responds.
         exportStatus = String(localized: "Exporting…")
         // Nobody may use the Mac during a long export. Its display can still turn off.
@@ -1461,7 +1463,7 @@ final class EditorModel: ObservableObject {
                                 try await Exporter.export(asset: asset, source: video, timeRange: range, to: folder,
                                                           name: name, suffix: stamp, fileType: fileType,
                                                           checkFolder: checkDisk, makeWorkFolder: makeWorkFolder) { p in
-                                    Task { @MainActor in self.exportProgress = (Double(i) + p) / count }
+                                    Task { @MainActor in self.exportProgress.fraction = (Double(i) + p) / count }
                                 }
                             }
                             outputs.append(saved)
@@ -1483,7 +1485,7 @@ final class EditorModel: ObservableObject {
                                                         to: folder, name: name, suffix: suffix, fileType: fileType,
                                                         placements: cutPlacements,
                                                         checkFolder: checkDisk, makeWorkFolder: makeWorkFolder) { p in
-                            Task { @MainActor in self.exportProgress = p }
+                            Task { @MainActor in self.exportProgress.fraction = p }
                         }
                     }
                     outputs.append(saved.url)
