@@ -44,9 +44,10 @@ final class EditorModelTests {
     }
 
     private func keyEvent(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [],
-                          isARepeat: Bool = false, ignoringModifiers: String? = nil) -> NSEvent? {
+                          isARepeat: Bool = false, ignoringModifiers: String? = nil,
+                          in window: NSWindow? = nil) -> NSEvent? {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
-                         timestamp: 0, windowNumber: 0, context: nil,
+                         timestamp: 0, windowNumber: window?.windowNumber ?? 0, context: nil,
                          characters: characters, charactersIgnoringModifiers: ignoringModifiers ?? characters,
                          isARepeat: isARepeat, keyCode: keyCode)
     }
@@ -588,6 +589,13 @@ final class EditorModelTests {
         #expect(!isFocused(NSWindow()))
     }
 
+    private func event(_ keyCode: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [],
+                       in window: NSWindow) throws -> NSEvent {
+        let event = try #require(keyEvent(characters, keyCode: keyCode, modifiers: modifiers, in: window))
+        try #require(event.window === window)
+        return event
+    }
+
     /// Space works even if the slider in the popover has the focus, because Space can't press a slider.
     @Test func onlySpaceWorksInAPopover() async throws {
         final class FocusableControl: NSControl {
@@ -615,15 +623,6 @@ final class EditorModelTests {
         panel.orderFront(nil)
         defer { panel.close() }
 
-        func event(_ keyCode: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [],
-                   in window: NSWindow) throws -> NSEvent {
-            let event = try #require(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, characters: characters,
-                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
-            try #require(event.window === window)
-            return event
-        }
         func handles(_ keyCode: UInt16, _ characters: String, in window: NSWindow,
                      keyboardNavigation: Bool = false) throws -> Bool {
             try AppDelegate().shouldHandle(event(keyCode, characters, in: window),
