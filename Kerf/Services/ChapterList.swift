@@ -1,7 +1,8 @@
 import CoreMedia
 
 /// The chapters of an MP4 or MOV file as the `chpl` box lists them, which FFmpeg and other tools write, often next to
-/// a chapter track. The system copies it without changing the times, and doesn't read it itself.
+/// a chapter track. The system copies it without changing the times, and only to the same kind of file. It doesn't
+/// read it itself.
 struct ChapterList: Equatable {
     struct Chapter: Equatable {
         var start: CMTime
@@ -12,6 +13,8 @@ struct ChapterList: Equatable {
 
     /// In hundreds of nanoseconds.
     private static let timescale: CMTimeScale = 10_000_000
+    /// FFmpeg doesn't write more, and reads only one byte of the number.
+    private static let maximumCount = 255
 
     init(chapters: [Chapter]) { self.chapters = chapters }
 
@@ -44,25 +47,37 @@ struct ChapterList: Equatable {
     }
 
     /// Those of a video that shows these ranges one after another. The times of chapters are rounded, so one that starts
-    /// or ends where a range does may seem to be shown for a moment.
+    /// or ends where a range does may seem to be shown for a moment. There may be more chapters after a full list, so
+    /// its last one isn't taken to go on where a range starts later.
     func shown(in ranges: [CMTimeRange]) -> ChapterList {
         let sorted = chapters.sorted { $0.start < $1.start }
+        let gap = KeyframeScanner.roundingGap
         var shown: [Chapter] = []
         var last: Int?
         var offset = CMTime.zero
+        var previousEnd: CMTime?
         for range in ranges {
-            for (i, chapter) in sorted.enumerated() where last != i {
+            let known = sorted.enumerated().compactMap { i, chapter -> (index: Int, chapter: Chapter)? in
                 // The chapter goes on until the next one.
                 let end = i + 1 < sorted.count ? min(sorted[i + 1].start, range.end) : range.end
                 let start = max(chapter.start, range.start)
-                guard end - start > KeyframeScanner.roundingGap else { continue }
+                let mayHaveEnded = i + 1 == Self.maximumCount && i + 1 == sorted.count && start - chapter.start > gap
+                guard end - start > gap, !mayHaveEnded else { return nil }
                 let delay = start - range.start
-                shown.append(Chapter(start: delay > KeyframeScanner.roundingGap ? offset + delay : offset,
-                                     title: chapter.title))
+                return (i, Chapter(start: delay > gap ? offset + delay : offset, title: chapter.title))
+            }
+            // Without a title, or the chapter of the range before would seem to go on after a jump.
+            if known.first?.chapter.start != offset, range.start != previousEnd, shown.last?.title.isEmpty == false {
+                shown.append(Chapter(start: offset, title: Data()))
+                last = nil
+            }
+            for (i, chapter) in known where i != last {
+                shown.append(chapter)
                 last = i
             }
             offset = offset + range.duration
+            previousEnd = range.end
         }
-        return ChapterList(chapters: shown)
+        return ChapterList(chapters: Array(shown.prefix(Self.maximumCount)))
     }
 }

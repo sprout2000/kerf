@@ -997,24 +997,44 @@ final class ExporterExportTests {
         #expect(try await dates.first?.load(.stringValue) == date)
     }
 
+    private func chapterList(_ identifier: String, _ chapters: [ChapterList.Chapter]) -> AVMetadataItem {
+        let item = AVMutableMetadataItem()
+        item.identifier = AVMetadataIdentifier(identifier)
+        item.dataType = kCMMetadataBaseDataType_RawData as String
+        item.value = ChapterList(chapters: chapters).data as NSData
+        return item
+    }
+
+    private func chapters(of asset: AVAsset) async throws -> [ChapterList.Chapter]? {
+        let items = try await asset.load(.metadata).filter { $0.identifier?.rawValue.hasSuffix("/chpl") == true }
+        #expect(items.count < 2)
+        return try await items.first?.load(.dataValue).flatMap(ChapterList.init)?.chapters
+    }
+
+    /// The system doesn't copy it to the other kind of file.
+    @Test(arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4"), (.m4v, "m4v")])
+    func theChapterListOfAQuickTimeFileIsKept(type: (AVFileType, String)) async throws {
+        let list = chapterList("udta/chpl", [chapter("One", 0), chapter("Two", 1.2)])
+        let video = try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil, metadata: [list],
+                                              to: FollowedItem(folder), name: "chapters.mov", fileType: .mov) { _ in }
+        let asset = AVURLAsset(url: video)
+        try #require(try await chapters(of: asset)?.count == 2)
+        let output = folder.appendingPathComponent("exported.\(type.1)")
+        try await Exporter.export(asset: asset, timeRange: range(0.5, 1.5), to: output, fileType: type.0) { _ in }
+        #expect(try await chapters(of: AVURLAsset(url: output)) == [chapter("One", 0), chapter("Two", 0.7)])
+    }
+
     /// FFmpeg also writes the chapters as a list, with the times of the whole video. Other players would show
     /// them in the wrong places of an export. Some cameras only write the date in the header of the file.
     @Test(arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4"), (.m4v, "m4v")], [true, false])
     func exportsAdaptTheChapterListAndKeepTheDate(type: (AVFileType, String), merged: Bool) async throws {
-        let list = AVMutableMetadataItem()
-        list.identifier = AVMetadataIdentifier("uiso/chpl")
-        list.dataType = kCMMetadataBaseDataType_RawData as String
-        list.value = ChapterList(chapters: [chapter("One", 0), chapter("Two", 1.2)]).data as NSData
+        let list = chapterList("uiso/chpl", [chapter("One", 0), chapter("Two", 1.2)])
         let title = TestVideo.metadataItem(AVMetadataIdentifier("uiso/titl"), "Title")
         let video = try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil, metadata: [list, title],
                                               to: FollowedItem(folder), name: "chapters.mp4", fileType: .mp4) { _ in }
         let date = Date(timeIntervalSince1970: 1_577_934_245)
         try TestVideo.setHeaderDate(of: video, to: date)
         let asset = AVURLAsset(url: video)
-        func chapters(of asset: AVAsset) async throws -> [ChapterList.Chapter]? {
-            let item = try await asset.load(.metadata).first { $0.identifier?.rawValue.hasSuffix("/chpl") == true }
-            return try await item?.load(.dataValue).flatMap(ChapterList.init)?.chapters
-        }
         try #require(try await chapters(of: asset)?.count == 2)
         try #require(try await asset.load(.metadata).allSatisfy { $0.commonKey != .commonKeyCreationDate })
         try #require(try await asset.load(.creationDate)?.load(.dateValue) == date)
@@ -1027,8 +1047,7 @@ final class ExporterExportTests {
             try await Exporter.export(asset: asset, timeRange: range(0.5, 1.5), to: output, fileType: type.0) { _ in }
         }
         let exported = AVURLAsset(url: output)
-        // The system doesn't copy it to another kind of file.
-        #expect(try await chapters(of: exported) == (type.0 == .mov ? nil : [chapter("One", 0), chapter("Two", 0.7)]))
+        #expect(try await chapters(of: exported) == [chapter("One", 0), chapter("Two", 0.7)])
         #expect(try await exported.load(.creationDate)?.load(.dateValue) == date)
         let titles = try await exported.load(.commonMetadata).filter { $0.commonKey == .commonKeyTitle }
         #expect(try await titles.first?.load(.stringValue) == "Title")
