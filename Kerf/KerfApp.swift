@@ -102,17 +102,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // A cancelled export that is still cleaning up can't be continued.
-        if model.isExporting, !model.isCancellingExport {
-            guard confirmQuitWhileExporting() else { return .terminateCancel }
-        } else if model.hasSegmentsToLose {
-            guard confirmQuitLosingSegments() else {
-                // Close All has closed it already.
-                if let window = NSApp.windows.first(where: \.isEditorWindow), !window.isVisible, !window.isMiniaturized {
-                    window.makeKeyAndOrderFront(nil)
-                }
-                return .terminateCancel
+        guard confirmQuit() else {
+            // Close All has closed it already. If SwiftUI has replaced it, the earlier one may still be there.
+            let windows = NSApp.windows.filter(\.isEditorWindow)
+            if !windows.contains(where: { $0.isVisible || $0.isMiniaturized }) {
+                windows.last?.makeKeyAndOrderFront(nil)
             }
+            return .terminateCancel
         }
         guard model.isExporting || model.isSavingSnapshots else { return .terminateNow }
         Task {
@@ -123,6 +119,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    /// Asks first if something would be lost.
+    private func confirmQuit() -> Bool {
+        model.isAskingToQuit = true
+        defer { model.isAskingToQuit = false }
+        // A cancelled export that is still cleaning up can't be continued.
+        if model.isExporting, !model.isCancellingExport { return confirmQuitWhileExporting() }
+        return !model.hasSegmentsToLose || confirmQuitLosingSegments()
+    }
+
     /// Closing the window quits the app, which may ask first. By then the window would be gone, so don't
     /// even close it. The Close command uses the button's action, too. A delegate of our own could also
     /// refuse, but SwiftUI needs its delegate: without it, opening a file from the Finder loses the window.
@@ -130,6 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let button = window.standardWindowButton(.closeButton)
         button?.target = self
         button?.action = #selector(closeWindow)
+        // One that SwiftUI only made during the export; see `allowClosing`.
+        if model.isExporting { window.styleMask.remove(.closable) }
     }
 
     @objc private func closeWindow() {
@@ -169,11 +176,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Whether the key would reach the segment list behind an open popover, where the arrows would select
-    /// another segment. Esc still closes the popover, and Tab moves the focus.
+    /// another segment, even with Option. Esc still closes the popover, and Tab moves the focus.
     func isForListBehindPopover(_ event: NSEvent) -> Bool {
         guard let window = event.window, window.hasOpenPopover, window.firstResponder is NSTableView
         else { return false }
-        return event.modifierFlags.isDisjoint(with: [.command, .control, .option]) && !event.isGlobeShortcut
+        return event.modifierFlags.isDisjoint(with: [.command, .control]) && !event.isGlobeShortcut
             && event.keyCode != 48 && event.keyCode != 53
     }
 

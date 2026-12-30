@@ -303,6 +303,8 @@ final class EditorModel: ObservableObject {
     /// The export was cancelled, but still has to clean up.
     @Published private(set) var isCancellingExport = false
     @Published private var isConfirmingDiscard = false
+    /// While the question whether to quit is open. No other video is opened behind it.
+    @Published var isAskingToQuit = false
     /// Nothing new can be started then, as quitting wouldn't wait for it.
     @Published private(set) var isQuitting = false
     let exportProgress = ExportProgress()
@@ -372,7 +374,7 @@ final class EditorModel: ObservableObject {
     /// what is exported must not change unseen. The same goes for the question whether to discard
     /// the segments. Nor can anything be started while quitting.
     var canOpen: Bool { !isBusy && !isExportSheetPresented }
-    private var isBusy: Bool { isExporting || isConfirmingDiscard || isQuitting }
+    private var isBusy: Bool { isExporting || isConfirmingDiscard || isAskingToQuit || isQuitting }
     /// Not behind a message either: it may name segments by their numbers. All edits check this themselves, as
     /// a button that was pressed before the message opened still acts when it's released.
     var canEdit: Bool { hasVideo && canOpen && errorMessage == nil && exportResult == nil }
@@ -582,6 +584,8 @@ final class EditorModel: ObservableObject {
                 UnreadableSound.exists(in: url, besides: trackIDs, isCancelled: isCancelled)
             }
             let chapterLocales = (try? await asset.load(.availableChapterLocales)) ?? []
+            // It may also ask about the segments, and would replace the video that the other question is about.
+            while isAskingToQuit { try? await Task.sleep(for: .milliseconds(50)) }
             guard generation == loadGeneration else { return false }
             loadingURL = nil
 
