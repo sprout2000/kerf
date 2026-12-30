@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 
 /// Finds the presentation times of all sync samples (keyframes) in a video track
 /// by reading the compressed samples without decoding them. Partial sync samples count too: some

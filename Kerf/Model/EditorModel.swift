@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import AppKit
 import Combine
 import UniformTypeIdentifiers
@@ -246,19 +246,19 @@ final class EditorModel: ObservableObject {
     /// Tests replace it to make the scan fail.
     var scanForKeyframes: (AVAsset, AVAssetTrack) async throws -> KeyframeScanner.Result = KeyframeScanner.scan
     /// Tests replace it to act like a disk that doesn't respond.
-    var findOriginal: (URL) throws -> URL = EditorModel.original
+    var findOriginal: @Sendable (URL) throws -> URL = EditorModel.original
     /// Tests replace it to act like a disk that stops responding.
-    var checkContent: (URL, _ isCancelled: () -> Bool) throws -> Content = EditorModel.content
+    var checkContent: @Sendable (URL, _ isCancelled: () -> Bool) throws -> Content = EditorModel.content
     /// How long looking for the reason of an error may hold it up.
     var checkLimit = Duration.seconds(2)
     /// Tests replace it to act like a disk that responds late or is renamed meanwhile.
-    var findDisk: (URL) -> String? = { $0.diskUUID }
+    var findDisk: @Sendable (URL) -> String? = { $0.diskUUID }
     /// Tests replace it to act like a folder that doesn't respond.
-    var findUniqueURL: (_ folder: URL, _ baseName: String, _ suffix: String, _ ext: String) -> URL
+    var findUniqueURL: @Sendable (_ folder: URL, _ baseName: String, _ suffix: String, _ ext: String) -> URL
         = Exporter.uniqueURL(in:baseName:suffix:ext:)
     /// Tests replace these for the same reason.
-    var makeWorkFolder: (URL) throws -> URL = WorkFolders().make(for:)
-    var writeSnapshot: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+    var makeWorkFolder: @Sendable (URL) throws -> URL = { try WorkFolders().make(for: $0) }
+    var writeSnapshot: @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
     /// Why the Mac doesn't go to sleep during an export, as `pmset -g assertions` shows it. Tests replace it to
     /// tell their exports apart.
     var exportActivityReason = "Exporting video"
@@ -483,7 +483,7 @@ final class EditorModel: ObservableObject {
     }
 
     /// The file that a Finder alias stands for. Other files, and symbolic links, stay as they are.
-    private nonisolated static func original(of url: URL) throws -> URL {
+    @Sendable private nonisolated static func original(of url: URL) throws -> URL {
         let values = try? url.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey])
         guard values?.isAliasFile == true, values?.isSymbolicLink != true,
               // An alias that was overwritten with a video is still marked as one.
@@ -495,7 +495,7 @@ final class EditorModel: ObservableObject {
     enum Content { case some, none, probablyNone }
 
     /// Of a large file, only reads parts from all over it.
-    private nonisolated static func content(of url: URL, isCancelled: () -> Bool) throws -> Content {
+    @Sendable private nonisolated static func content(of url: URL, isCancelled: () -> Bool) throws -> Content {
         let partSize = 65_536, partCount = 64
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
@@ -1436,7 +1436,7 @@ final class EditorModel: ObservableObject {
                 // It may not have responded yet. Cancelling ends the wait at once.
                 let disk = try await BlockingIO.run(givingUpAfter: .zero) { await findingDisk?.value }
                 /// Another disk may have a folder with the same name, and take the place even during the export.
-                let checkDisk = { [findDisk] (place: URL) in
+                let checkDisk = { @Sendable [findDisk] (place: URL) in
                     guard disk == nil || findDisk(place) == disk else {
                         throw ExportError.folderNotFound(options.folder.shownName)
                     }
