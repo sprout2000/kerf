@@ -266,7 +266,7 @@ final class EditorModelTests {
     }
 
     @Test(arguments: [(CMTime(value: 1001, timescale: 24000), 23.976), (CMTime(value: 1001, timescale: 30000), 29.97),
-                      (CMTime(value: 1, timescale: 25), 25)])
+                      (CMTime(value: 1, timescale: 25), 25)] as [(CMTime, Double)])
     func theSummaryShowsFractionalFrameRates(frameDuration: CMTime, fps: Double) async throws {
         let url = try await TestVideo.make(seconds: 1, frameDuration: frameDuration)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -2113,7 +2113,7 @@ final class EditorModelTests {
         window.orderFront(nil)
         defer { window.close() }
         // As if the disk had been disconnected before the scan was done.
-        model.scanForKeyframes = { asset, track in
+        model.scanForKeyframes = { @Sendable asset, track in
             var result = try await KeyframeScanner.scan(asset: asset, track: track)
             result.keyframes = Array(result.keyframes.prefix(1))
             return result
@@ -2444,7 +2444,7 @@ final class EditorModelTests {
                 return true
             }
             try? await BlockingIO.runToEnd { try hdiutil("detach", volume.path, "-force") }
-            _ = await unmounts.first { $0.hasSuffix(folder.lastPathComponent + "/volume") }
+            _ = await unmounts.first { @Sendable path in path.hasSuffix(folder.lastPathComponent + "/volume") }
             return true
         }
         #expect(await !model.load(next))
@@ -3461,9 +3461,9 @@ final class EditorModelTests {
                               styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         var closed = false
-        let observer = NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: nil) { _ in closed = true }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        let observation = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
+            .sink { _ in closed = true }
+        defer { observation.cancel() }
         delegate.quitInsteadOfClosing(window)
 
         try #require(window.standardWindowButton(.closeButton)).performClick(nil)

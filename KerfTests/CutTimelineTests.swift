@@ -4,6 +4,7 @@ import SwiftUI
 import Testing
 @testable import Kerf
 
+@MainActor
 struct CutTimelineTests {
     @Test func rulerNeverGrabsAHandle() {
         // Right after opening a video, the playhead sits on the segment's start.
@@ -79,14 +80,14 @@ struct CutTimelineTests {
         #expect(drag.edge == .start)
     }
 
-    @MainActor @Test func theControlBarFitsTheSmallestWindow() {
+    @Test func theControlBarFitsTheSmallestWindow() {
         let available = EditorView.minimumWidth - EditorView.sidebarWidth - 1 - EditorView.controlBarPadding * 2
         let bar = NSHostingController(rootView: ControlBar().environmentObject(EditorModel()))
         let size = bar.sizeThatFits(in: CGSize(width: available, height: 100))
         #expect(size.width <= available, "\(size.width) of \(available)")
     }
 
-    @MainActor @Test func voiceOverReadsTheTimesOfTheControlBarInWords() async throws {
+    @Test func voiceOverReadsTheTimesOfTheControlBarInWords() async throws {
         let source = try await TestVideo.make(seconds: 3)
         defer { try? FileManager.default.removeItem(at: source) }
         let model = EditorModel()
@@ -107,7 +108,7 @@ struct CutTimelineTests {
         #expect(model.playhead.accessibilityTime(isPlaying: true) == 1)
     }
 
-    @MainActor @Test func theControlBarDoesNotMoveWithTheVolume() throws {
+    @Test func theControlBarDoesNotMoveWithTheVolume() throws {
         let suite = "kerf-test-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
@@ -139,14 +140,14 @@ struct CutTimelineTests {
         #expect(seams((.blue, 100, 100.3), (.blue, 100.3, 200)) == [100.3])
     }
 
-    @MainActor private func render(_ model: EditorModel) throws -> NSBitmapImageRep {
+    private func render(_ model: EditorModel) throws -> NSBitmapImageRep {
         let renderer = ImageRenderer(content: CutTimeline(playhead: model.playhead)
             .environmentObject(model).frame(width: 800, height: 66))
         return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
     }
 
     /// Deleting the segment between two others and moving an edge can bring the same color together.
-    @MainActor @Test func touchingSegmentsOfTheSameColorCanBeToldApart() async throws {
+    @Test func touchingSegmentsOfTheSameColorCanBeToldApart() async throws {
         let source = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: source) }
         let model = EditorModel()
@@ -164,7 +165,7 @@ struct CutTimelineTests {
     }
 
     /// The first one is drawn wider than it is, so that it can be seen.
-    @MainActor @Test func aVeryShortSegmentHasASeamWhereItEnds() async throws {
+    @Test func aVeryShortSegmentHasASeamWhereItEnds() async throws {
         let source = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: source) }
         let model = EditorModel()
@@ -186,7 +187,7 @@ struct CutTimelineTests {
         #expect(try opacity(399...402, in: other) < inside + 0.3)
     }
 
-    @MainActor private func showTimeline(of model: EditorModel) -> NSWindow {
+    private func showTimeline(of model: EditorModel) -> NSWindow {
         let (window, view) = makeWindow(showing: CutTimeline(playhead: model.playhead).environmentObject(model),
                                         width: 800, height: 66)
         window.orderFront(nil)
@@ -194,13 +195,13 @@ struct CutTimelineTests {
         return window
     }
 
-    @MainActor private func send(_ type: NSEvent.EventType, at location: CGPoint, to window: NSWindow) async throws {
+    private func send(_ type: NSEvent.EventType, at location: CGPoint, to window: NSWindow) async throws {
         window.sendEvent(try mouseEvent(type, at: location, in: window))
         try await Task.sleep(for: .milliseconds(50))
     }
 
     /// It can be clicked beside where it is, which can be many seconds away in a long video.
-    @MainActor @Test(arguments: [CGFloat(397), 403])
+    @Test(arguments: [CGFloat(397), 403])
     func clickingAVeryShortSegmentStaysWithinIt(x: CGFloat) async throws {
         let source = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: source) }
@@ -218,7 +219,7 @@ struct CutTimelineTests {
     }
 
     /// One that took long to open, while the previous one could still be used. Or the same one again.
-    @MainActor @Test(arguments: [CGFloat(60), 30], [false, true])
+    @Test(arguments: [CGFloat(60), 30], [false, true])
     func aDragDoesNotGoOnInTheNextVideo(y: CGFloat, isSame: Bool) async throws {
         let first = try await TestVideo.make(seconds: 2)
         let second = isSame ? first : try await TestVideo.make(seconds: 3)
@@ -247,7 +248,7 @@ struct CutTimelineTests {
     }
 
     /// One that opens during the drag. It may name segments by their numbers.
-    @MainActor @Test func aDragDoesNotEditBehindAMessage() async throws {
+    @Test func aDragDoesNotEditBehindAMessage() async throws {
         let source = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: source) }
         let model = EditorModel()
@@ -271,7 +272,7 @@ struct CutTimelineTests {
     }
 
     /// One that opens while the mouse button is held.
-    @MainActor @Test func aClickDoesNotSelectBehindAMessage() async throws {
+    @Test func aClickDoesNotSelectBehindAMessage() async throws {
         let source = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: source) }
         let model = EditorModel()
@@ -310,7 +311,7 @@ struct CutTimelineTests {
     }
 
     /// Also over a segment, whether it's selected or not.
-    @MainActor @Test(arguments: [false, true])
+    @Test(arguments: [false, true])
     func theMissingPartIsHatched(isSelected: Bool) async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -340,7 +341,7 @@ struct CutTimelineTests {
         #expect(CutTimeline.hatchedSpan(from: 789.6, to: 790, bandEnd: 790) == (786, 4))
     }
 
-    @MainActor @Test func theDamagedPartIsHatched() async throws {
+    @Test func theDamagedPartIsHatched() async throws {
         let video = try await TestVideo.make(seconds: 2)
         defer { try? FileManager.default.removeItem(at: video) }
         try await TestVideo.damage(video, 0.5..<1)
@@ -461,7 +462,7 @@ struct CutTimelineTests {
     }
 
     /// VoiceOver sees only what the view exposes, not the drawing.
-    @MainActor @Test func voiceOverCanMoveThePlayheadAndSelectSegments() async throws {
+    @Test func voiceOverCanMoveThePlayheadAndSelectSegments() async throws {
         let source = try await TestVideo.make(seconds: 3, keyframeInterval: 15)
         defer { try? FileManager.default.removeItem(at: source) }
         let model = EditorModel()

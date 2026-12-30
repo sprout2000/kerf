@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import Kerf
 
-final class KeyframeScannerTests {
+final class KeyframeScannerTests: Sendable {
     let source: URL
     let folder: URL
 

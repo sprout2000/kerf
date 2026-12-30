@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Foundation
 import Testing
 @testable import Kerf
@@ -165,7 +165,7 @@ final class FrameStepperTests {
         let file = try FileHandle(forWritingTo: video)
         try file.write(contentsOf: Data(count: size))
         try file.close()
-        await #expect(throws: (any Error).self) { try await AVURLAsset(url: video).load(.tracks) }
+        await #expect(throws: (any Error).self) { _ = try await AVURLAsset(url: video).load(.tracks) }
 
         #expect(stops(loaded) == expected)
     }
