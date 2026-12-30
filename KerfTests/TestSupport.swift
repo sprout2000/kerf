@@ -314,6 +314,17 @@ enum TestVideo {
         return item
     }
 
+    /// Changes when the file was made, according to its header.
+    static func setHeaderDate(of video: URL, to date: Date) throws {
+        var data = try Data(contentsOf: video)
+        let header = try #require(data.range(of: Data("mvhd".utf8), options: .backwards)).upperBound
+        // Version 0 has 32 bits for a date, in seconds since 1904.
+        try #require(data[header] == 0)
+        let seconds = UInt32(date.timeIntervalSince1970) + 2_082_844_800
+        data.replaceSubrange(header + 4..<header + 8, with: Data(bigEndian: seconds))
+        try data.write(to: video)
+    }
+
     /// Adds metadata and a disabled alternate track, as cameras and editors may.
     static func addExtras(to url: URL, creationDate: String) async throws {
         let movie = AVMutableMovie(url: url)

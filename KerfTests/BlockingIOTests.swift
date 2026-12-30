@@ -100,4 +100,22 @@ struct BlockingIOTests {
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(!volume.hasAnswered)
     }
+
+    /// Such as a check that still matters then.
+    @Test func workCanGoOnAfterCancellingUntilTheLimit() async throws {
+        func run(_ work: Duration, limit: Duration) async throws -> Bool {
+            let task = Task {
+                // Cancelled before it starts.
+                try? await Task.sleep(for: .seconds(60))
+                return try await BlockingIO.run(givingUpAfter: limit, cancelsAtOnce: false) {
+                    try? await Task.sleep(for: work)
+                    return Task.isCancelled
+                }
+            }
+            task.cancel()
+            return try await task.value
+        }
+        #expect(try await !run(.milliseconds(100), limit: .seconds(60)))
+        await #expect(throws: CancellationError.self) { try await run(.seconds(60), limit: .milliseconds(100)) }
+    }
 }

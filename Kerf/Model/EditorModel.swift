@@ -282,6 +282,8 @@ final class EditorModel: ObservableObject {
     }
     /// Another disk may take the place of the one with the chosen folder then.
     private var isExportFolderDisconnected = false
+    /// The UUID of that disk, if the video was on it, too.
+    private var lostExportDisk: String?
     var exportFolder: URL? { chosenExportFolder ?? url?.deletingLastPathComponent() }
     /// Finds the UUID of the disk with `exportFolder`, as another one may take its place. Nil for disks
     /// without one, such as network drives: the address of the same drive can change.
@@ -623,8 +625,10 @@ final class EditorModel: ObservableObject {
             self.hasChapters = !chapterLocales.isEmpty
             setScanResult(KeyframeScanner.Result(keyframes: []))
             if isBack {
-                // So is the folder, if it's on the same disk.
-                if let volume, let folder = chosenExportFolder {
+                // So is the folder, if it's on the same disk. Another one, such as a backup, may have the same name
+                // and the same video. Exports still look for the folder's own disk then.
+                let isOtherDisk = if let lostExportDisk, let placeOnDisk { lostExportDisk != placeOnDisk.disk } else { false }
+                if !isOtherDisk, let volume, let folder = chosenExportFolder {
                     if isExportFolderDisconnected, let lostVolume, Self.isFile(folder, on: lostVolume) {
                         chosenExportFolder = Self.moved(folder, from: lostVolume, to: volume)
                     } else if isExportFolderDisconnected, Self.isFile(folder, on: volume) {
@@ -751,7 +755,10 @@ final class EditorModel: ObservableObject {
             // The player goes on with the file, but exports are saved next to this URL.
             if !isURLDisconnected, let url, Self.isFile(url, on: old) { self.url = Self.moved(url, from: old, to: new) }
         } else {
-            if let chosenExportFolder, Self.isFile(chosenExportFolder, on: old) { isExportFolderDisconnected = true }
+            if !isExportFolderDisconnected, let chosenExportFolder, Self.isFile(chosenExportFolder, on: old) {
+                isExportFolderDisconnected = true
+                lostExportDisk = old.path == volume?.path ? placeOnDisk?.disk : nil
+            }
             if let url, Self.isFile(url, on: old) { isURLDisconnected = true }
         }
         guard old.path == volume?.path else { return }
@@ -1549,12 +1556,12 @@ final class EditorModel: ObservableObject {
         [message, exportPictureNote, exportSoundNote].compactMap(\.self).joined(separator: "\n\n")
     }
 
-    /// Nil if the export was cancelled before this was found out. Empty if it can't be: the file is saved already.
+    /// Empty if this can't be found out: the file is saved already. So cancelling the export doesn't stop this,
+    /// but it may only take as long as cleaning up then. Nil if that wasn't enough.
     private func lostPictures(in file: URL, ranges: [CMTimeRange], of asset: AVAsset) async -> [CMTime]? {
-        let lost = try? await BlockingIO.run(givingUpAfter: .zero) {
-            try await TransportStream.lostPictures(in: AVURLAsset(url: file), ranges: ranges, of: asset)
+        try? await BlockingIO.run(givingUpAfter: cancelLimit, cancelsAtOnce: false) {
+            (try? await TransportStream.lostPictures(in: AVURLAsset(url: file), ranges: ranges, of: asset)) ?? []
         }
-        return lost ?? (Task.isCancelled ? nil : [])
     }
 
     func cancelExport() {

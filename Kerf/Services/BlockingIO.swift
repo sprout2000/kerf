@@ -38,10 +38,11 @@ enum BlockingIO {
     }
 
     /// Runs a task that cleans up when it's cancelled. Cancelling the caller cancels the task and
-    /// waits for it, but no longer than `limit`. After that it goes on by itself.
-    static func run<Output: Sendable>(givingUpAfter limit: Duration,
+    /// waits for it, but no longer than `limit`. After that it goes on by itself. With `cancelsAtOnce` false, the
+    /// task is only cancelled after `limit`, and also started if the caller is cancelled already.
+    static func run<Output: Sendable>(givingUpAfter limit: Duration, cancelsAtOnce: Bool = true,
                                       _ operation: @escaping @Sendable () async throws -> Output) async throws -> Output {
-        try Task.checkCancellation()
+        if cancelsAtOnce { try Task.checkCancellation() }
         let (results, result) = AsyncThrowingStream.makeStream(of: Output.self)
         let task = Task {
             do {
@@ -59,10 +60,12 @@ enum BlockingIO {
         return try await withTaskCancellationHandler {
             try await wait.value
         } onCancel: {
-            task.cancel()
+            if cancelsAtOnce { task.cancel() }
             Task {
                 try? await Task.sleep(for: limit)
+                // First, so that the result of a task that was stopped doesn't count.
                 wait.cancel()
+                task.cancel()
             }
         }
     }

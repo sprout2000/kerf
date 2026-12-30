@@ -380,6 +380,26 @@ final class ExporterExportTests {
         try await expectNoGap(in: output, of: still)
     }
 
+    /// Nobody sees them there, and another attempt to join the segments could be worse for the video itself.
+    @Test func gapsAndEarlyFramesInADisabledTrackDoNotCount() async throws {
+        let still = try await TestVideo.makeStill()
+        defer { try? FileManager.default.removeItem(at: still) }
+        let shown = try await TestVideo.make(seconds: 6)
+        defer { try? FileManager.default.removeItem(at: shown) }
+        let video = folder.appendingPathComponent("alternate.mov")
+        try await TestVideo.combine([(shown, .video), (still, .video)], to: video) { i, track in
+            track.isEnabled = i == 0
+        }
+        let asset = AVURLAsset(url: video)
+        let composition = try await Exporter.makeComposition(asset: asset, copy: asset, ranges: cutsWithinAFrame,
+                                                             placement: .unchanged)
+        let output = AVURLAsset(url: folder.appendingPathComponent("cut.mov"))
+        try await Exporter.export(asset: composition, timeRange: nil, to: output.url, fileType: .mov) { _ in }
+        try #require(try await output.loadTracks(withMediaType: .video).count == 2)
+        try await Exporter.checkForGaps(in: output, composition: composition, source: asset)
+        #expect(try await Exporter.earlyFrame(in: output, composition: composition, source: asset) == nil)
+    }
+
     /// The system keeps chapter images, but may leave out others.
     @Test func theVideoIsCheckedEvenIfADisabledTrackWasLeftOut() async throws {
         let still = try await TestVideo.makeStill()
@@ -400,8 +420,17 @@ final class ExporterExportTests {
     }
 
     /// The file would be saved with sound only, or without a picture from some point on.
-    @Test func missingVideoIsNoticed() async throws {
+    /// If all video tracks are turned off, players show the first one.
+    @Test(arguments: [true, false])
+    func missingVideoIsNoticed(isEnabled: Bool) async throws {
         let video = try await TestVideo.makeWithSound(seconds: 3, compressed: true, in: folder)
+        if !isEnabled {
+            let movie = AVMutableMovie(url: video)
+            try await movie.loadTracks(withMediaType: .video)[0].isEnabled = false
+            try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
+            let track = try await AVURLAsset(url: video).loadTracks(withMediaType: .video)[0]
+            try #require(try await !track.load(.isEnabled))
+        }
         let asset = AVURLAsset(url: video)
         let expected = try await Exporter.makeComposition(asset: asset, ranges: [range(0, 3)])
         func check(_ name: String, videoEnd: Double) async throws {
@@ -965,6 +994,86 @@ final class ExporterExportTests {
 
         let dates = AVMetadataItem.metadataItems(from: try await merged.load(.metadata),
                                                  filteredByIdentifier: .quickTimeMetadataCreationDate)
+        #expect(try await dates.first?.load(.stringValue) == date)
+    }
+
+    /// FFmpeg also writes the chapters as a list, with the times of the whole video. Other players would show
+    /// them in the wrong places of an export. Some cameras only write the date in the header of the file.
+    @Test(arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4"), (.m4v, "m4v")], [true, false])
+    func exportsAdaptTheChapterListAndKeepTheDate(type: (AVFileType, String), merged: Bool) async throws {
+        let list = AVMutableMetadataItem()
+        list.identifier = AVMetadataIdentifier("uiso/chpl")
+        list.dataType = kCMMetadataBaseDataType_RawData as String
+        list.value = ChapterList(chapters: [chapter("One", 0), chapter("Two", 1.2)]).data as NSData
+        let title = TestVideo.metadataItem(AVMetadataIdentifier("uiso/titl"), "Title")
+        let video = try await Exporter.export(asset: AVURLAsset(url: source), timeRange: nil, metadata: [list, title],
+                                              to: FollowedItem(folder), name: "chapters.mp4", fileType: .mp4) { _ in }
+        let date = Date(timeIntervalSince1970: 1_577_934_245)
+        try TestVideo.setHeaderDate(of: video, to: date)
+        let asset = AVURLAsset(url: video)
+        func chapters(of asset: AVAsset) async throws -> [ChapterList.Chapter]? {
+            let item = try await asset.load(.metadata).first { $0.identifier?.rawValue.hasSuffix("/chpl") == true }
+            return try await item?.load(.dataValue).flatMap(ChapterList.init)?.chapters
+        }
+        try #require(try await chapters(of: asset)?.count == 2)
+        try #require(try await asset.load(.metadata).allSatisfy { $0.commonKey != .commonKeyCreationDate })
+        try #require(try await asset.load(.creationDate)?.load(.dateValue) == date)
+
+        let output = folder.appendingPathComponent("exported.\(type.1)")
+        if merged {
+            try await Exporter.exportMerged(asset: asset, ranges: [range(0, 0.5), range(1, 1.5)], to: output,
+                                            fileType: type.0) { _ in }
+        } else {
+            try await Exporter.export(asset: asset, timeRange: range(0.5, 1.5), to: output, fileType: type.0) { _ in }
+        }
+        let exported = AVURLAsset(url: output)
+        // The system doesn't copy it to another kind of file.
+        #expect(try await chapters(of: exported) == (type.0 == .mov ? nil : [chapter("One", 0), chapter("Two", 0.7)]))
+        #expect(try await exported.load(.creationDate)?.load(.dateValue) == date)
+        let titles = try await exported.load(.commonMetadata).filter { $0.commonKey == .commonKeyTitle }
+        #expect(try await titles.first?.load(.stringValue) == "Title")
+    }
+
+    /// M4V files have it in another place. The date in their header is that of the export.
+    @Test func theDateOfAnM4VFileIsNotTakenFromItsHeader() async throws {
+        let rich = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: rich) }
+        try await TestVideo.addExtras(to: rich, creationDate: "2020-01-02T03:04:05+0900")
+        let first = folder.appendingPathComponent("first.m4v"), second = folder.appendingPathComponent("second.mov")
+        try await Exporter.export(asset: AVURLAsset(url: rich), timeRange: range(0, 1.5), to: first, fileType: .m4v) { _ in }
+        try await Exporter.export(asset: AVURLAsset(url: first), timeRange: range(0, 1), to: second, fileType: .mov) { _ in }
+        for file in [first, second] {
+            let metadata = try await AVURLAsset(url: file).load(.metadata)
+            #expect(metadata.contains { $0.identifier == .iTunesMetadataReleaseDate })
+            #expect(metadata.allSatisfy { $0.commonKey != .commonKeyCreationDate })
+        }
+    }
+
+    /// The system can't read a month, and takes a year for a time of today.
+    @Test(arguments: ["2010-05", "2010"])
+    func anIncompleteDateStaysAsItIs(incomplete: String) async throws {
+        let video = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: video) }
+        try await TestVideo.addExtras(to: video, creationDate: incomplete)
+        let output = folder.appendingPathComponent("incomplete.mov")
+        try await Exporter.export(asset: AVURLAsset(url: video), timeRange: range(0.5, 1.5), to: output,
+                                  fileType: .mov) { _ in }
+        let dates = try await AVURLAsset(url: output).load(.metadata).filter { $0.commonKey == .commonKeyCreationDate }
+        #expect(dates.count == 1)
+        #expect(try await dates.first?.load(.stringValue) == incomplete)
+    }
+
+    /// Only one date, with its time zone, although the header has one as well.
+    @Test func singleExportsKeepTheirOwnDate() async throws {
+        let rich = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: rich) }
+        let date = "2020-01-02T03:04:05+0900"
+        try await TestVideo.addExtras(to: rich, creationDate: date)
+        let output = folder.appendingPathComponent("date.mov")
+        try await Exporter.export(asset: AVURLAsset(url: rich), timeRange: range(0.5, 1.5), to: output,
+                                  fileType: .mov) { _ in }
+        let dates = try await AVURLAsset(url: output).load(.metadata).filter { $0.commonKey == .commonKeyCreationDate }
+        #expect(dates.count == 1)
         #expect(try await dates.first?.load(.stringValue) == date)
     }
 
