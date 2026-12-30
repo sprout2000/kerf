@@ -259,6 +259,7 @@ In some H.264 videos, such as those made by x264 with `open-gop`, frames shown b
 
 - The current frame can be saved as PNG or JPEG (quality 0.95).
 - The suggested name is `name-time.png`, in the folder of the video.
+- In HEVC videos with open GOPs whose keyframes aren't marked as such (see [Cut modes](#cut-modes)), macOS can't show the few frames just before a keyframe after moving there. The picture of an earlier frame stays on screen, although the playhead is in the right place. If playback starts there, it goes on at the keyframe. Playback from an earlier frame shows them, and snapshots and exports contain the right pictures.
 
 ## 7. Protecting edits
 
@@ -299,6 +300,7 @@ Edits can't be undone and aren't saved, so Kerf asks before they are lost.
 | `Kerf/Services/FrameChecker.swift` | Finds damaged frames |
 | `Kerf/Services/ChapterList.swift` | Adapts the list of chapters in some files to an export |
 | `Kerf/Services/FrameStepper.swift` | Exact frame times |
+| `Kerf/Services/SnapshotReader.swift` | Reads the picture of a frame for a snapshot |
 | `Kerf/Services/MediaSummary.swift` | Describes the codecs, size, and frame rate |
 | `Kerf/Services/KeyboardLayout.swift` | Makes shortcuts work with different keyboard layouts |
 | `Kerf/Services/WorkFolders.swift` | Temporary folders for exports |

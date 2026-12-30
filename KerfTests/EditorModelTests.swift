@@ -1751,6 +1751,38 @@ final class EditorModelTests {
         #expect(name == "10/12 clip-00.00.01.000.png")
     }
 
+    /// The system can't decode the frames just before a keyframe on their own if the file, like those from x265,
+    /// doesn't say what kind of keyframe that is.
+    @Test func snapshotsJustBeforeAKeyframeOfAnOpenGOPShowTheirFrame() async throws {
+        let video = try await TestVideo.make(seconds: 2, frameTimes: (0..<60).map { $0 * 20 },
+                                             withOpenGOPs: true, codec: .hevc)
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer {
+            try? FileManager.default.removeItem(at: video)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try TestVideo.hideKeyframeKinds(in: video)
+        try #require(await model.load(video))
+        let asset = try #require(model.asset)
+
+        var failures = 0
+        var last = -1
+        for frame in 0..<45 {
+            let time = CMTime(value: CMTimeValue(frame * 20), timescale: 600)
+            if (try? await TestVideo.grayLevel(of: video, at: time)) == nil { failures += 1 }
+            let output = folder.appendingPathComponent("\(frame).png")
+            await model.saveSnapshot(of: asset, at: time, to: output).value
+            try #require(model.errorMessage == nil, "\(frame)")
+            let image = try #require(NSBitmapImageRep(data: Data(contentsOf: output)))
+            #expect(image.pixelsWide == 64 && image.pixelsHigh == 64)
+            // Each frame is lighter than the one before.
+            let level = Int((try #require(image.colorAt(x: 32, y: 32)).redComponent * 255).rounded())
+            #expect(level > last && abs(level - frame * 4) < 12, "\(frame): \(level) after \(last)")
+            last = level
+        }
+        try #require(failures > 0, "The video has no such frames")
+    }
+
     @Test func aSnapshotThatCannotBeSavedIsReported() async throws {
         let output = URL(fileURLWithPath: "/missing-\(UUID().uuidString)/frame.png")
         await model.saveSnapshot(of: try #require(model.asset), at: .zero, to: output).value

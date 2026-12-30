@@ -1163,8 +1163,10 @@ final class EditorModel: ObservableObject {
     func saveSnapshot(of asset: AVAsset, at time: CMTime, to output: URL) -> Task<Void, Never> {
         let previous = snapshotTasks[output]
         unsavedSnapshots += 1
+        // Another video may be opened meanwhile.
+        let frameStepper = frameStepper
         let task = Task {
-            await saveSnapshot(of: asset, at: time, to: output, after: previous)
+            await saveSnapshot(of: asset, at: time, to: output, after: previous, frameStepper: frameStepper)
             unsavedSnapshots -= 1
             if !isSavingSnapshots { snapshotTasks = [:] }
         }
@@ -1174,13 +1176,9 @@ final class EditorModel: ObservableObject {
 
     /// Waits for `previous`, which saves an older frame in the same file, so that it can't replace this one.
     private func saveSnapshot(of asset: AVAsset, at time: CMTime, to output: URL,
-                              after previous: Task<Void, Never>?) async {
+                              after previous: Task<Void, Never>?, frameStepper: FrameStepper?) async {
         do {
-            let generator = AVAssetImageGenerator(asset: asset)
-            generator.appliesPreferredTrackTransform = true
-            generator.requestedTimeToleranceBefore = .zero
-            generator.requestedTimeToleranceAfter = .zero
-            let (image, _) = try await generator.image(at: time)
+            let image = try await SnapshotReader.image(of: asset, at: time) { frameStepper?.exportableStart(at: time) }
             await previous?.value
             try await BlockingIO.run { [writeSnapshot] _ in
                 let rep = NSBitmapImageRep(cgImage: image)
