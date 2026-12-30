@@ -88,10 +88,12 @@ enum KeyframeScanner {
         return missing
     }
 
+    private typealias MissingParts = [(track: AVAssetTrack, parts: [CMTimeRange])]
+
     /// What the file ends before in each of the other tracks that miss something, as far as they can be read.
     private static func missingParts(of asset: AVAsset, except track: AVAssetTrack, file: SourceFile)
-        async -> [(track: AVAssetTrack, parts: [CMTimeRange])] {
-        var missing: [(track: AVAssetTrack, parts: [CMTimeRange])] = []
+        async -> MissingParts {
+        var missing: MissingParts = []
         for other in (try? await asset.load(.tracks)) ?? [] where other.trackID != track.trackID {
             guard let parts = try? await missingParts(of: other, file: file), !parts.isEmpty else { continue }
             missing.append((other, parts))
@@ -100,9 +102,8 @@ enum KeyframeScanner {
     }
 
     /// These parts of other tracks as they are now. Those that can't be looked up again stay the same.
-    private static func stillMissing(_ missing: [(track: AVAssetTrack, parts: [CMTimeRange])], file: SourceFile)
-        async -> [(track: AVAssetTrack, parts: [CMTimeRange])] {
-        var still: [(track: AVAssetTrack, parts: [CMTimeRange])] = []
+    private static func stillMissing(_ missing: MissingParts, file: SourceFile) async -> MissingParts {
+        var still: MissingParts = []
         for (track, parts) in missing {
             let now = (try? await missingParts(of: track, file: file)) ?? parts
             if !now.isEmpty { still.append((track, now)) }
@@ -172,14 +173,10 @@ enum KeyframeScanner {
     private static func scan(asset: AVAsset, track: AVAssetTrack, edits: [CMTimeMapping], file: SourceFile,
                              isStream: Bool, isH264: Bool, upTo limit: CMTime?) async throws -> (result: Result, missing: [CMTimeRange]) {
         try await BlockingIO.run { isCancelled in
-            let reader = try AVAssetReader(asset: asset)
+            let (reader, output) = try makeReader(of: track, asset: asset)
             // A little less, as the limit may be rounded up. The last frame before it lasts longer than that.
             let readEnd = limit.map { max($0 - roundingGap, .zero) }
             if let readEnd { reader.timeRange = CMTimeRange(start: .zero, end: readEnd) }
-            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-            output.alwaysCopiesSampleData = false
-            guard reader.canAdd(output) else { throw CocoaError(.fileReadUnknown) }
-            reader.add(output)
             // An empty range can't be read.
             let canRead = readEnd.map { $0 > .zero } ?? true
             if canRead, !reader.startReading() {
@@ -191,11 +188,7 @@ enum KeyframeScanner {
             // Only streams lose whole frames without a trace: other files list them all.
             var stream = isStream ? StreamFrames() : nil
             var hasKeyframes = false
-            var openKeyframes: [CMTime] = []
-            /// When those known to be open or not are shown. Another edit can show the same ones again.
-            var known: Set<CMTime> = []
-            /// The last keyframe, if it may be an open one.
-            var candidate: (shown: CMTime, decoded: CMTime, output: CMTime)?
+            var open = OpenKeyframes()
             // The reader often stops at missing frames without an error, but only marks the real end with
             // `permanentEmptyMedia`, and never in some formats, such as AVI. With several edits, the times
             // can't tell: an earlier one, or its hidden frames, may reach the last frame.
@@ -215,24 +208,18 @@ enum KeyframeScanner {
 
                 let attachments = sample.sampleAttachments.first
                 let isSync = isKeyframe(attachments)
-                if isSync { hasKeyframes = true }
                 damage.add(sample)
                 stream?.add(sample, decodeTime: lastRead, isSync: isSync)
-                // Only decoded to reach later frames; an edit list hides it.
-                let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
+                open.add(sample, decodeTime: lastRead, isSync: isSync)
                 if isSync {
-                    known.insert(sample.outputPresentationTimeStamp)
-                    candidate = FrameChecker.isH264WithoutIDR(sample)
-                        ? (sample.presentationTimeStamp, lastRead, sample.outputPresentationTimeStamp) : nil
-                } else if let open = candidate, sample.presentationTimeStamp < open.shown {
-                    if open.output.isNumeric { openKeyframes.append(open.output) }
-                    candidate = nil
-                }
-                if isSync, !isHidden {
-                    let t = sample.outputPresentationTimeStamp
-                    if t.isNumeric { times.append(t) }
+                    hasKeyframes = true
+                    // Only decoded to reach later frames; an edit list hides it.
+                    let isHidden = attachments?[.doNotDisplay] as? Bool ?? false
+                    let time = sample.outputPresentationTimeStamp
+                    if !isHidden, time.isNumeric { times.append(time) }
                 }
             }
+            var openKeyframes = open.times
             let gap = damage.isReordered ? reorderingGap : roundingGap
             let damaged = merged(shown(damage.parts, across: gap, edits: edits)
                 + shown(stream?.lostParts() ?? [], edits: edits))
@@ -243,14 +230,13 @@ enum KeyframeScanner {
                     of: track, after: edits.count <= 1 ? lastRead : .negativeInfinity, file: file,
                     isCancelled: isCancelled)
                 if isH264 {
-                    // The frame after it wasn't read.
-                    if let candidate, lastRead == candidate.decoded { known.remove(candidate.output) }
+                    open.forgetKeyframe(decodedAt: lastRead)
                     // In streams, those that weren't read can't be checked, but are most likely like the others.
                     let areOpen = isStream && !openKeyframes.isEmpty
                     let others = edits.filter { $0.source.duration != .zero }
                     for keyframe in keyframes {
                         if isCancelled() { throw CancellationError() }
-                        let times = shown(keyframe, edits: others).filter { !known.contains($0) }
+                        let times = shown(keyframe, edits: others).filter { !open.known.contains($0) }
                         guard !times.isEmpty,
                               areOpen || isOpenKeyframe(at: keyframe.start, of: track, asset: asset) else { continue }
                         openKeyframes += times
@@ -302,13 +288,21 @@ enum KeyframeScanner {
         return FrameChecker.isH264WithoutIDR(sample)
     }
 
-    /// When the last frame that a reader gets to is decoded.
-    private static func lastFrameRead(of track: AVAssetTrack, asset: AVAsset,
-                                      isCancelled: () -> Bool) throws -> CMTime {
+    /// Reads the compressed frames of a track without decoding them.
+    private static func makeReader(of track: AVAssetTrack, asset: AVAsset)
+        throws -> (reader: AVAssetReader, output: AVAssetReaderTrackOutput) {
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
         output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { throw CocoaError(.fileReadUnknown) }
         reader.add(output)
+        return (reader, output)
+    }
+
+    /// When the last frame that a reader gets to is decoded.
+    private static func lastFrameRead(of track: AVAssetTrack, asset: AVAsset,
+                                      isCancelled: () -> Bool) throws -> CMTime {
+        let (reader, output) = try makeReader(of: track, asset: asset)
         var last = CMTime.negativeInfinity
         guard reader.startReading() else { return last }
         while let sample = output.copyNextSampleBuffer() {
@@ -422,6 +416,32 @@ enum KeyframeScanner {
                                          end: CMTime(seconds: nextKeyframe, preferredTimescale: 90_000)))
             }
             return parts.reversed()
+        }
+    }
+
+    /// Notices open keyframes among the frames of a track, in decoding order; see `Result.openKeyframes`.
+    private struct OpenKeyframes {
+        private(set) var times: [CMTime] = []
+        /// When the keyframes known to be open or not are shown. Another edit can show the same ones again.
+        private(set) var known: Set<CMTime> = []
+        /// The last keyframe, if it may be an open one.
+        private var candidate: (shown: CMTime, decoded: CMTime, output: CMTime)?
+
+        mutating func add(_ sample: CMSampleBuffer, decodeTime: CMTime, isSync: Bool) {
+            let shown = sample.presentationTimeStamp
+            if isSync {
+                let output = sample.outputPresentationTimeStamp
+                known.insert(output)
+                candidate = FrameChecker.isH264WithoutIDR(sample) ? (shown, decodeTime, output) : nil
+            } else if let open = candidate, shown < open.shown {
+                if open.output.isNumeric { times.append(open.output) }
+                candidate = nil
+            }
+        }
+
+        /// If the last keyframe was also the last frame read, it isn't known whether it's open.
+        mutating func forgetKeyframe(decodedAt lastRead: CMTime) {
+            if let candidate, lastRead == candidate.decoded { known.remove(candidate.output) }
         }
     }
 

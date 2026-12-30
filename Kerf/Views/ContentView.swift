@@ -182,7 +182,7 @@ struct ExportProgressView: View {
             VStack(spacing: 14) {
                 Text(model.isCancellingExport ? String(localized: "Cancelling…") : model.exportStatus)
                     .font(.headline)
-                ProgressView(value: model.exportProgress)
+                ExportProgressBar(progress: model.exportProgress)
                     .frame(width: 280)
                 Button("Cancel") { model.cancelExport() }
                     .keyboardShortcut(.cancelAction)
@@ -192,4 +192,10 @@ struct ExportProgressView: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         }
     }
+}
+
+private struct ExportProgressBar: View {
+    @ObservedObject var progress: ExportProgress
+
+    var body: some View { ProgressView(value: progress.fraction) }
 }
