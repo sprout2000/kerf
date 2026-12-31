@@ -1141,15 +1141,18 @@ final class EditorModel: ObservableObject {
     func saveSnapshot() {
         guard canSaveSnapshot, let asset = readableAsset(), let url else { return }
         player.pause()
-        let time = snapshotTime
+        // Before the panel, as another video may be opened behind it.
+        let frame = snapshotFrame(at: snapshotTime)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .jpeg]
         panel.directoryURL = url.deletingLastPathComponent()
-        panel.nameFieldStringValue = Self.snapshotName(for: url, at: time)
+        panel.nameFieldStringValue = Self.snapshotName(for: url, at: frame.time)
         guard panel.runModal() == .OK, let output = panel.url else { return }
 
-        saveSnapshot(of: asset, at: time, to: output)
+        saveSnapshot(of: asset, frame, to: output)
     }
+
+    func snapshotFrame(at time: CMTime) -> SnapshotReader.Frame { .init(at: time, in: frameStepper) }
 
     /// The name to suggest. The panel shows and expects a slash where the name on disk has a colon.
     static func snapshotName(for video: URL, at time: CMTime) -> String {
@@ -1160,13 +1163,11 @@ final class EditorModel: ObservableObject {
 
     /// Counts as being saved right away, so that quitting can't miss it.
     @discardableResult
-    func saveSnapshot(of asset: AVAsset, at time: CMTime, to output: URL) -> Task<Void, Never> {
+    func saveSnapshot(of asset: AVAsset, _ frame: SnapshotReader.Frame, to output: URL) -> Task<Void, Never> {
         let previous = snapshotTasks[output]
         unsavedSnapshots += 1
-        // Another video may be opened meanwhile.
-        let frameStepper = frameStepper
         let task = Task {
-            await saveSnapshot(of: asset, at: time, to: output, after: previous, frameStepper: frameStepper)
+            await saveSnapshot(of: asset, frame, to: output, after: previous)
             unsavedSnapshots -= 1
             if !isSavingSnapshots { snapshotTasks = [:] }
         }
@@ -1175,10 +1176,10 @@ final class EditorModel: ObservableObject {
     }
 
     /// Waits for `previous`, which saves an older frame in the same file, so that it can't replace this one.
-    private func saveSnapshot(of asset: AVAsset, at time: CMTime, to output: URL,
-                              after previous: Task<Void, Never>?, frameStepper: FrameStepper?) async {
+    private func saveSnapshot(of asset: AVAsset, _ frame: SnapshotReader.Frame, to output: URL,
+                              after previous: Task<Void, Never>?) async {
         do {
-            let image = try await SnapshotReader.image(of: asset, at: time) { frameStepper?.exportableStart(at: time) }
+            let image = try await SnapshotReader.image(of: asset, frame)
             await previous?.value
             try await BlockingIO.run { [writeSnapshot] _ in
                 let rep = NSBitmapImageRep(cgImage: image)

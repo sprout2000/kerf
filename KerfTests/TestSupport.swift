@@ -758,3 +758,11 @@ extension Exporter {
                                makeWorkFolder: makeWorkFolder, progress: progress)
     }
 }
+
+extension EditorModel {
+    /// `saveSnapshot` of the frame that the open video shows at `time`.
+    @discardableResult
+    func saveSnapshot(of asset: AVAsset, at time: CMTime, to output: URL) -> Task<Void, Never> {
+        saveSnapshot(of: asset, snapshotFrame(at: time), to: output)
+    }
+}
