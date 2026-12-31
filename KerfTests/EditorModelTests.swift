@@ -1751,6 +1751,88 @@ final class EditorModelTests {
         #expect(name == "10/12 clip-00.00.01.000.png")
     }
 
+    /// Opens a video in which the system can't decode the frames just before a keyframe on their own: like those from
+    /// x265, it doesn't say what kind of keyframe comes after them. Returns when its frames start, and which of them
+    /// are concerned.
+    private func openVideoWithHiddenKeyframeKinds(withDisabledTrack: Bool = false, in folder: URL)
+        async throws -> (url: URL, times: [CMTime], leading: [Int]) {
+        // At a variable frame rate.
+        let times: [Int64] = (0..<30).flatMap { [$0 * 32, $0 * 32 + 8] }
+        let video = try await TestVideo.make(seconds: 2, frameTimes: times, withOpenGOPs: true, codec: .hevc)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let url = folder.appendingPathComponent("video.mov")
+        if withDisabledTrack {
+            try await TestVideo.combine([(video, .video), (source, .video)], to: url) { i, track in
+                track.isEnabled = i == 0
+            }
+        } else {
+            try FileManager.default.copyItem(at: video, to: url)
+        }
+        try TestVideo.hideKeyframeKinds(in: url)
+        try #require(await model.load(url))
+        let starts = times.prefix(45).map { CMTime(value: $0, timescale: 600) }
+        var leading: [Int] = []
+        for (i, time) in starts.enumerated() where (try? await TestVideo.grayLevel(of: url, at: time)) == nil {
+            leading.append(i)
+        }
+        try #require(!leading.isEmpty, "The video has no such frames")
+        return (url, starts, leading)
+    }
+
+    @Test(arguments: [false, true])
+    func snapshotsJustBeforeAKeyframeOfAnOpenGOPShowTheirFrame(withDisabledTrack: Bool) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = try await openVideoWithHiddenKeyframeKinds(withDisabledTrack: withDisabledTrack, in: folder)
+        let asset = try #require(model.asset)
+
+        for (i, start) in video.times.enumerated().dropLast() {
+            // Playback can also be paused right before the next frame.
+            let end = video.times[i + 1] - CMTime(value: 1, timescale: 2000)
+            for time in [start, end] {
+                let output = folder.appendingPathComponent("frame.png")
+                await model.saveSnapshot(of: asset, at: time, to: output).value
+                try #require(model.errorMessage == nil, "\(i)")
+                let image = try #require(NSBitmapImageRep(data: Data(contentsOf: output)))
+                #expect(image.pixelsWide == 64 && image.pixelsHigh == 64)
+                // Each frame is lighter than the one before.
+                let level = (try #require(image.colorAt(x: 32, y: 32)).redComponent * 255).rounded()
+                #expect(abs(level - Double(i * 4)) < 2, "\(i) at \(time.seconds): \(level)")
+            }
+        }
+    }
+
+    /// Rather than another frame.
+    @Test func aSnapshotOfADamagedFrameBeforeAKeyframeFails() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = try await openVideoWithHiddenKeyframeKinds(in: folder)
+        let damaged = try #require(video.leading.last)
+        let time = video.times[damaged]
+        try await TestVideo.damage(video.url, time.seconds + 0.009..<time.seconds + 0.011, with: 0xFF)
+        try #require(await model.load(video.url))
+
+        let output = folder.appendingPathComponent("frame.png")
+        await model.saveSnapshot(of: try #require(model.asset), at: time, to: output).value
+        #expect(model.errorMessage != nil)
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+    }
+
+    /// The panel for the name may still be open then.
+    @Test func aSnapshotStaysThatOfItsVideoWhenAnotherOneIsOpened() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = try await openVideoWithHiddenKeyframeKinds(in: folder)
+        let asset = try #require(model.asset)
+        let frame = model.snapshotFrame(at: video.times[video.leading[0]])
+        try #require(await model.load(source))
+
+        let output = folder.appendingPathComponent("frame.png")
+        await model.saveSnapshot(of: asset, frame, to: output).value
+        #expect(model.errorMessage == nil)
+        #expect(FileManager.default.fileExists(atPath: output.path))
+    }
+
     @Test func aSnapshotThatCannotBeSavedIsReported() async throws {
         let output = URL(fileURLWithPath: "/missing-\(UUID().uuidString)/frame.png")
         await model.saveSnapshot(of: try #require(model.asset), at: .zero, to: output).value
