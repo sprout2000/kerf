@@ -42,14 +42,13 @@ enum SnapshotReader {
         let composition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset)
         // With several video tracks, the pictures would come at a constant rate otherwise.
         composition.sourceTrackIDForFrameTiming = track.trackID
-        nonisolated(unsafe) let videoComposition = composition
 
         return try await BlockingIO.run { isCancelled in
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderVideoCompositionOutput(
                 videoTracks: [track],
                 videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-            output.videoComposition = videoComposition
+            output.videoComposition = composition
             guard reader.canAdd(output) else { return nil }
             reader.add(output)
             reader.timeRange = CMTimeRange(start: decodingStart, end: start + KeyframeScanner.roundingGap)
