@@ -1966,8 +1966,51 @@ final class EditorModelTests {
         try #require(unreadable > 0, "The system can read all frames")
     }
 
-    /// As in the other frames of the video: upright, only the first track, and with all its shades.
-    @Test func snapshotsJustBeforeAKeyframeLookLikeTheOthers() async throws {
+    @Test func snapshotsOfFramesThatTheSystemMisreadsAreRight() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try TestVideo.makeWithMisreadFrames(in: folder)
+        try #require(await model.load(url))
+        let asset = try #require(model.asset)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        /// How much the pictures differ, on average.
+        func difference(_ a: CGImage, _ b: CGImage) throws -> Double {
+            let (a, b) = (NSBitmapImageRep(cgImage: a), NSBitmapImageRep(cgImage: b))
+            let places = (0..<16 * 16).map { ($0 % 16 * 4 + 1, $0 / 16 * 4 + 1) }
+            return try places.map { x, y in
+                let (one, other) = (try #require(a.colorAt(x: x, y: y)), try #require(b.colorAt(x: x, y: y)))
+                return abs(one.greenComponent - other.greenComponent)
+            }.reduce(0, +) / Double(places.count)
+        }
+        var misread = 0
+        for frame in 1..<30 {
+            let time = CMTime(value: CMTimeValue(frame), timescale: 30)
+            let expected = try #require(try await SnapshotReader.image(of: asset, ofFrameAt: time, readingFrom: .zero))
+            if try await difference(generator.image(at: time).image, expected) > 0.008 { misread += 1 }
+            let image = try await SnapshotReader.image(of: asset, model.snapshotFrame(at: time))
+            #expect(try difference(image, expected) < 0.002, "\(frame)")
+        }
+        try #require(misread > 0, "The system reads all frames")
+    }
+
+    /// Setting the size of the picture to zero would crash the app.
+    @Test func snapshotsOfVideosWithoutASizeDoNotCrash() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try TestVideo.makeWithOpenKeyframes(in: folder)
+        try TestVideo.removeSize(of: url)
+        let asset = AVURLAsset(url: url)
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        try #require(try await track.load(.naturalSize) == .zero)
+        #expect(try await SnapshotReader.image(of: asset, ofFrameAt: CMTime(value: 15, timescale: 30), readingFrom: .zero) == nil)
+    }
+
+    /// As in the other frames of the video: upright, only the first track, and with all its shades. Also if reading takes
+    /// long, as from a slow disk.
+    @Test(arguments: [Duration.seconds(3), .zero])
+    func snapshotsJustBeforeAKeyframeLookLikeTheOthers(patience: Duration) async throws {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let times: [Int64] = (0..<60).map { $0 * 20 }
@@ -1988,7 +2031,7 @@ final class EditorModelTests {
         var failed = 0
         for time in times.prefix(45).map({ CMTime(value: $0, timescale: 600) }) {
             if (try? await TestVideo.grayLevel(of: url, at: time)) == nil { failed += 1 }
-            let image = try await SnapshotReader.image(of: asset, model.snapshotFrame(at: time))
+            let image = try await SnapshotReader.image(of: asset, model.snapshotFrame(at: time), patience: patience)
             #expect(image.width == 64 && image.height == 128 && image.bitsPerComponent == 16, "\(time.seconds): \(image)")
             // The last frames are light, so a part without the picture would be seen.
             if time.seconds > 1 {

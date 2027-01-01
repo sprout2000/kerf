@@ -59,6 +59,46 @@ extension TestVideo {
         return url
     }
 
+    /// The same by x264 with `bluray-compat`, with a keyframe every 20 frames. The system gets some of the frames just before
+    /// the second one wrong, without an error.
+    static func makeWithMisreadFrames(in folder: URL) throws -> URL {
+        let url = folder.appendingPathComponent("misread.mp4")
+        let compressed = try #require(NSData(base64Encoded: misreadFrames, options: .ignoreUnknownCharacters))
+        try (compressed.decompressed(using: .zlib) as Data).write(to: url)
+        return url
+    }
+
+    private static let misreadFrames = """
+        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
+        """
+
     private static let openKeyframes = """
         AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAACOJtZGF0AAACqwYF//+n3EXpvebZSLeWLNgg2SPu73gyNjQgLSBj
         b3JlIDE2NSByMzIyMiBiMzU2MDVhIC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyNSAtIGh0dHA6Ly93d3cu
