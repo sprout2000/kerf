@@ -2,6 +2,8 @@ import AVFoundation
 import Testing
 @testable import Kerf
 
+/// Only some Macs have a decoder for AV1. The virtual ones of GitHub Actions don't, but say that they do.
+@Suite(.enabled("This Mac can't play AV1") { try await canDecodeAV1() })
 struct LostReferencesTests {
     /// The keyframes are at 0 and 2 s.
     @Test(arguments: [false, true])
@@ -9,7 +11,6 @@ struct LostReferencesTests {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let asset = AVURLAsset(url: try TestVideo.makeAV1(in: folder))
-        try #require(try await asset.load(.isPlayable), "This Mac can't play AV1")
         let output = folder.appendingPathComponent("cut.mp4")
         func export(from start: Double) async throws {
             if isMerge {
@@ -35,7 +36,6 @@ struct LostReferencesTests {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let asset = AVURLAsset(url: try TestVideo.makeAV1(saysWhichFramesAreNeeded: false, in: folder))
-        try #require(try await asset.load(.isPlayable), "This Mac can't play AV1")
         for start in [1, 1.05, 2, 3] {
             let output = folder.appendingPathComponent("cut-\(start).mp4")
             try await Exporter.export(asset: asset, timeRange: range(start, start + 1), to: output,
@@ -80,7 +80,6 @@ struct LostReferencesTests {
         try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
 
         let asset = AVURLAsset(url: video)
-        try #require(try await asset.load(.isPlayable), "This Mac can't play AV1")
         var saved: [Double] = []
         for start in [0, 1.2, 1.35, 2.85, 3] {
             let output = folder.appendingPathComponent("\(start).mov")
@@ -100,4 +99,17 @@ struct LostReferencesTests {
         // Only the first one starts at a keyframe.
         #expect(saysWhichFramesAreNeeded ? saved == [0] : saved.contains(0) && saved.contains(3), "\(saved)")
     }
+}
+
+private func canDecodeAV1() async throws -> Bool {
+    let folder = try TestVideo.makeTemporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let asset = AVURLAsset(url: try TestVideo.makeAV1(in: folder))
+    let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(
+        track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+    reader.add(output)
+    defer { reader.cancelReading() }
+    return reader.startReading() && output.copyNextSampleBuffer()?.imageBuffer != nil
 }
