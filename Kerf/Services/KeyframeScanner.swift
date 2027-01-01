@@ -188,7 +188,7 @@ enum KeyframeScanner {
             // Only streams lose whole frames without a trace: other files list them all.
             var stream = isStream ? StreamFrames() : nil
             var hasKeyframes = false
-            var open = OpenKeyframes()
+            var open = OpenKeyframes(edits: edits)
             // The reader often stops at missing frames without an error, but only marks the real end with
             // `permanentEmptyMedia`, and never in some formats, such as AVI. With several edits, the times
             // can't tell: an earlier one, or its hidden frames, may reach the last frame.
@@ -253,13 +253,13 @@ enum KeyframeScanner {
                 // The missing frames have arrived since the limit was found.
                 if limit != nil { return (Result(keyframes: []), []) }
                 // After damage in a transport stream, the reader can stop early even though the file is there.
-                // It does so at the same frame each time, unlike when the file can't be read for a moment.
+                // It does so at the same frame each time, or at one of a few, unlike when the file can't be read for a moment.
                 if reader.status == .completed, !isAtEnd, hasKeyframes, edits.count == 1, end.isNumeric,
                    isStream, file.canRead,
-                   try lastFrameRead(of: track, asset: asset, isCancelled: isCancelled) == lastRead {
+                   let end = try earliestStop(of: track, asset: asset, after: (lastRead, end), isCancelled: isCancelled) {
                     let rest = CMTimeRange(start: end, end: max(end, edits[0].source.end))
                     let later = keyframes.filter { $0.start >= end }.flatMap { shown($0, edits: edits) }
-                    return (Result(keyframes: (times + later).sorted(),
+                    return (Result(keyframes: (times.filter { $0 < end } + later).sorted(),
                                    damaged: merged(damaged + shown([rest], edits: edits)),
                                    openKeyframes: openKeyframes), [])
                 }
@@ -299,20 +299,37 @@ enum KeyframeScanner {
         return (reader, output)
     }
 
-    /// When the last frame that a reader gets to is decoded.
+    private typealias Stop = (decoded: CMTime, end: CMTime)
+
+    /// Reads the track again until the reader stops at the same frame as in one of the other reads. Returns the earliest
+    /// end of what they got to, or nil if they all stop elsewhere.
+    private static func earliestStop(of track: AVAssetTrack, asset: AVAsset, after first: Stop,
+                                     isCancelled: () -> Bool) throws -> CMTime? {
+        var stops = [first]
+        for _ in 0..<3 {
+            guard let stop = try lastFrameRead(of: track, asset: asset, isCancelled: isCancelled) else { return nil }
+            let isKnown = stops.contains { $0.decoded == stop.decoded }
+            stops.append(stop)
+            if isKnown { return stops.map(\.end).min() }
+        }
+        return nil
+    }
+
+    /// When the last frame that a reader gets to is decoded, and the end of the frames up to there. Nil if it fails.
     private static func lastFrameRead(of track: AVAssetTrack, asset: AVAsset,
-                                      isCancelled: () -> Bool) throws -> CMTime {
+                                      isCancelled: () -> Bool) throws -> Stop? {
         let (reader, output) = try makeReader(of: track, asset: asset)
-        var last = CMTime.negativeInfinity
-        guard reader.startReading() else { return last }
+        var last: Stop = (.negativeInfinity, .negativeInfinity)
+        guard reader.startReading() else { return nil }
         while let sample = output.copyNextSampleBuffer() {
             if isCancelled() {
                 reader.cancelReading()
                 throw CancellationError()
             }
-            if CMSampleBufferGetNumSamples(sample) > 0 { last = decodeTime(of: sample) }
+            guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
+            last = (decodeTime(of: sample), max(last.end, sample.presentationTimeStamp + sample.duration))
         }
-        return last
+        return reader.status == .completed && last.end.isNumeric ? last : nil
     }
 
     private static func decodeTime(of sample: CMSampleBuffer) -> CMTime {
@@ -344,6 +361,8 @@ enum KeyframeScanner {
         private(set) var isReordered = false
         private var latestStart = CMTime.negativeInfinity
         private var lastDecoded = CMTime.negativeInfinity
+        /// When the next frame is decoded, unless another edit starts. Not known in streams, which have no edits.
+        private var nextDecoded: CMTime?
         /// The last frame can have no duration. It's shown for a while anyway.
         private var lastDuration = typicalDuration
 
@@ -352,14 +371,20 @@ enum KeyframeScanner {
         mutating func add(_ sample: CMSampleBuffer) {
             let start = sample.presentationTimeStamp
             if sample.duration != .zero { lastDuration = sample.duration }
-            // Another edit can start with earlier frames, or show the same ones again.
+            // Another edit can start with earlier frames, or show the same ones again. Or it can leave some out.
             let decoded = decodeTime(of: sample)
-            if decoded < lastDecoded { latestStart = .negativeInfinity }
-            lastDecoded = decoded
-            if start < latestStart { isReordered = true }
-            latestStart = max(latestStart, start)
             let attachments = sample.sampleAttachments.first
             let isSync = isKeyframe(attachments)
+            if decoded < lastDecoded { latestStart = .negativeInfinity }
+            if isSync, decoded < lastDecoded || nextDecoded.map({ decoded > $0 + roundingGap }) == true {
+                // It doesn't build on the frames before.
+                isOngoing = false
+                end = nil
+            }
+            lastDecoded = decoded
+            nextDecoded = !isStream && sample.duration > .zero ? decoded + sample.duration : nil
+            if start < latestStart { isReordered = true }
+            latestStart = max(latestStart, start)
             if isSync { keyframe = start }
             // Until the next keyframe, it makes no difference whether more are damaged.
             let isDamaged = (isSync || !isOngoing) && FrameChecker.isDamaged(sample, inStream: isStream)
@@ -426,6 +451,7 @@ enum KeyframeScanner {
 
     /// Notices open keyframes among the frames of a track, in decoding order; see `Result.openKeyframes`.
     private struct OpenKeyframes {
+        let edits: [CMTimeMapping]
         private(set) var times: [CMTime] = []
         /// When the keyframes known to be open or not are shown. Another edit can show the same ones again.
         private(set) var known: Set<CMTime> = []
@@ -436,12 +462,28 @@ enum KeyframeScanner {
             let shown = sample.presentationTimeStamp
             if isSync {
                 let output = sample.outputPresentationTimeStamp
+                candidate = nil
+                // The next edit may show another one at that time.
+                guard !isAfterItsEdit(sample) else { return }
                 known.insert(output)
                 candidate = FrameChecker.isH264WithoutIDR(sample) ? (shown, decodeTime, output) : nil
             } else if let open = candidate, shown < open.shown {
                 if open.output.isNumeric { times.append(open.output) }
                 candidate = nil
             }
+        }
+
+        /// Whether an edit only needs this frame for those stored after it and shown before. The output time is where the
+        /// edit would show it. One before the start of its edit counts, as the player has to start there.
+        private func isAfterItsEdit(_ sample: CMSampleBuffer) -> Bool {
+            guard sample.sampleAttachments.first?[.doNotDisplay] as? Bool == true else { return false }
+            let time = sample.presentationTimeStamp, output = sample.outputPresentationTimeStamp
+            let own = edits.filter { edit in
+                guard edit.source.duration > .zero else { return false }
+                let place = CMTimeMapTimeFromRangeToRange(time, fromRange: edit.source, toRange: edit.target)
+                return CMTimeAbsoluteValue(place - output) <= roundingGap
+            }
+            return !own.isEmpty && own.allSatisfy { time >= $0.source.end - roundingGap }
         }
 
         /// If the last keyframe was also the last frame read, it isn't known whether it's open.

@@ -642,9 +642,17 @@ final class KeyframeScannerTests: Sendable {
         let video = try copyOfSource()
         try await TestVideo.damage(video, 0.7..<0.8)
         var frames = try await TestVideo.samples(of: video, .video)
-        frames[27].sampleAttachments[0][.notSync] = true
-        frames[27].sampleAttachments[0][.partialSync] = true
         frames.swapAt(26, 27)
+        for index in frames.indices {
+            let frame = frames[index]
+            let timing = CMSampleTimingInfo(duration: frame.duration, presentationTimeStamp: frame.presentationTimeStamp,
+                                            decodeTimeStamp: CMTime(value: CMTimeValue(index), timescale: 30))
+            let isSync = !(frame.sampleAttachments[0][.notSync] as? Bool ?? false)
+            frames[index] = try CMSampleBuffer(copying: frame, withNewTiming: [timing])
+            frames[index].sampleAttachments[0][.notSync] = !isSync
+        }
+        frames[26].sampleAttachments[0][.notSync] = true
+        frames[26].sampleAttachments[0][.partialSync] = true
         var damage = KeyframeScanner.Damage()
         frames.forEach { damage.add($0) }
         let parts = KeyframeScanner.merged(damage.parts)
@@ -788,6 +796,29 @@ final class KeyframeScannerTests: Sendable {
         try #require(all.count == 2, "\(all)")
         try TestVideo.moveFramesPastTheEnd(of: video) { _ in missingGroup }
         expect(shown(try await incompleteVideo(video).found), toMatch: all)
+    }
+
+    /// The frames just before the second keyframe are stored after it, so the first edit needs it without showing it.
+    @Test func aHiddenKeyframeDoesNotMakeTheNextOneOpen() async throws {
+        let original = try TestVideo.makeWithOpenKeyframes(in: folder)
+        let video = folder.appendingPathComponent("edits.mov")
+        try await TestVideo.write(TestVideo.samples(of: original, .video), to: video)
+        try TestVideo.setEdits(of: video, [range(0, 0.33334), range(0, 0.5)])
+        let found = try await result(video)
+        expect(found.keyframes.map(\.seconds), toMatch: [0, 1.0 / 3, 2.0 / 3])
+        expect(found.openKeyframes.map(\.seconds), toMatch: [2.0 / 3])
+    }
+
+    /// The second edit needs the frames just before its keyframe without showing them, and the third shows them.
+    @Test func damageDoesNotGoOnInTheNextEdit() async throws {
+        let original = try TestVideo.makeWithOpenKeyframes(in: folder)
+        let video = folder.appendingPathComponent("edits.mov")
+        try await TestVideo.write(TestVideo.samples(of: original, .video), to: video)
+        try await TestVideo.damage(video, 0.1..<0.14)
+        try TestVideo.setEdits(of: video, [range(0, 0.2), range(0.66667, 1), range(0.4, 0.66667)])
+        let damaged = try await result(video).damaged
+        #expect(damaged.count == 1, "\(damaged)")
+        #expect(try #require(damaged.last).end.seconds < 0.201, "\(damaged)")
     }
 
     @Test func openPartialSyncFramesAfterAMissingPartAreFound() async throws {
