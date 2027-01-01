@@ -195,6 +195,7 @@ struct FrameStepper {
                 else { return nil }
                 if !FrameChecker.isH264WithoutIDR(sample) {
                     // A reader that starts later, where the edit does, never returns.
+                    // One that starts in an earlier edit sometimes doesn't, either.
                     guard cursor.presentationTimeStamp >= edit.source.start else { return nil }
                     return timelineTime(cursor.presentationTimeStamp, in: edit)
                 }

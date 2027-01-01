@@ -417,7 +417,7 @@ enum KeyframeScanner {
             let shown = sample.presentationTimeStamp
             guard decodeTime.isNumeric, shown.isNumeric else { return }
             add(decoded: decodeTime.seconds, shown: shown.seconds, isSync: isSync,
-                followsLoss: numbers.followsLoss(sample))
+                followsLoss: numbers.followsLoss(sample, isSync: isSync))
         }
 
         mutating func add(decoded: Double, shown: Double, isSync: Bool, followsLoss: Bool?) {

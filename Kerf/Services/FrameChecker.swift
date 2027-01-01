@@ -96,10 +96,12 @@ enum FrameChecker {
             let type = isHEVC ? header >> 1 & 0x3F : header & 0x1F
             let isPicture = isHEVC ? type < 32 : (1...5).contains(type)
             if isPicture { hasPicture = true }
-            // A gap may have begun before the header: H.264 has no units of type 0.
+            // A gap may have begun before the header: H.264 has no units of type 0, and in HEVC, the second byte
+            // is never 0.
+            let hasHeader = rest.prefix(min(length, 2)).contains { $0 != 0 }
             if isPicture || header == 0,
                hasGap(UnsafeRawBufferPointer(rebasing: rest.prefix(length)),
-                      allowsLongPadding: isStream && isPicture) { return true }
+                      allowsLongPadding: isStream && isPicture && hasHeader) { return true }
             rest = rest.dropFirst(length)
             padding = 0
         }
@@ -140,11 +142,18 @@ struct H264FrameNumbers {
     private var length: Int?
     /// That of the last frame that others may build on.
     private var last: Int?
+    /// Whether another video, such as the next recording, has begun without a frame that could be read so far.
+    private var startsVideo = false
 
     /// Whether frames before this one, in decoding order, are gone. Nil if the frame doesn't tell.
-    mutating func followsLoss(_ frame: CMSampleBuffer) -> Bool? {
+    mutating func followsLoss(_ frame: CMSampleBuffer, isSync: Bool) -> Bool? {
         guard let newFormat = frame.formatDescription else { return nil }
         if format.map({ !CFEqual($0, newFormat) }) ?? true {
+            if let format, Self.sequences(in: format) != Self.sequences(in: newFormat) {
+                // It has numbers of its own.
+                startsVideo = true
+                last = nil
+            }
             format = newFormat
             length = Self.numberLength(in: newFormat.parameterSets.map { Array($0) })
         }
@@ -152,6 +161,11 @@ struct H264FrameNumbers {
               let number = Self.number(in: start, length: length) else { return nil }
         let isIDR = start[0] & 0x1F == 5, isReference = start[0] & 0x60 != 0
         defer { if isReference { last = number } }
+        // The video before can't have the frames that this one needs.
+        if startsVideo {
+            startsVideo = false
+            return !isSync
+        }
         guard !isIDR, let last else { return false }
         return number != last && number != (last + 1) % (1 << length)
     }
@@ -164,9 +178,15 @@ struct H264FrameNumbers {
 
     /// From all parameter sets. Nil if they differ: that is rare, so this doesn't find out which one a frame uses.
     static func numberLength(in sets: [[UInt8]]) -> Int? {
-        let lengths = Set(sets.filter { $0.first.map { $0 & 0x1F } == 7 }.map { numberLength(in: $0) })
+        let lengths = Set(sets.filter(isSequence).map { numberLength(in: $0) })
         return lengths.count == 1 ? lengths.first! : nil
     }
+
+    private static func sequences(in format: CMFormatDescription) -> Set<[UInt8]> {
+        Set(format.parameterSets.map { Array($0) }.filter(isSequence))
+    }
+
+    private static func isSequence(_ set: [UInt8]) -> Bool { set.first.map { $0 & 0x1F } == 7 }
 
     /// From a sequence parameter set. Nil if it's damaged, or has separate color planes, which hardly any video does.
     /// Also nil if the numbers may skip some that were never there.

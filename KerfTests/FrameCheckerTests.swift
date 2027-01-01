@@ -1,3 +1,4 @@
+import AVFoundation
 import Testing
 @testable import Kerf
 
@@ -71,6 +72,35 @@ struct FrameCheckerTests {
         #expect(isDamaged(unit(picture + zeros(184)), isStream: true))
         #expect(isDamaged(unit(zeros(200), header: 0), isStream: true), "No picture")
         #expect(isDamaged(unit(picture + zeros(100) + picture), isStream: true))
+    }
+
+    /// The first byte of some intact pictures is 0 in HEVC, but not the second.
+    @Test func onlyZerosInHEVCStreamsAreDamage() {
+        let gap = [UInt8](repeating: 0, count: 200)
+        #expect(isDamaged(unit(gap, header: 0), isHEVC: true, isStream: true))
+        #expect(!isDamaged(unit([1] + picture + gap, header: 0), isHEVC: true, isStream: true))
+    }
+
+    /// Each recording in a stream counts from the start.
+    @Test func frameNumbersAreNotComparedWithThoseOfAnotherVideo() async throws {
+        let first = try await TestVideo.make(seconds: 1)
+        defer { try? FileManager.default.removeItem(at: first) }
+        let second = try await TestVideo.make(seconds: 1, width: 128)
+        defer { try? FileManager.default.removeItem(at: second) }
+        var numbers = H264FrameNumbers()
+        let (old, new) = (try await TestVideo.samples(of: first, .video), try await TestVideo.samples(of: second, .video))
+        for (i, sample) in old.prefix(3).enumerated() {
+            #expect(numbers.followsLoss(sample, isSync: i == 0) == false)
+        }
+        var same = numbers, started = numbers
+        #expect(same.followsLoss(old[6], isSync: false) == true, "The frames in between are gone")
+        #expect(started.followsLoss(new[6], isSync: true) == false)
+        #expect(started.followsLoss(new[7], isSync: false) == false)
+        // Too short for its length.
+        let broken = try CMSampleBuffer(dataBuffer: CMBlockBuffer(length: 8), formatDescription: new[5].formatDescription,
+                                        numSamples: 1, sampleTimings: [], sampleSizes: [8])
+        #expect(numbers.followsLoss(broken, isSync: false) == nil)
+        #expect(numbers.followsLoss(new[6], isSync: false) == true, "Its keyframe is gone")
     }
 
     /// Each of them can have a few zeros after it.
