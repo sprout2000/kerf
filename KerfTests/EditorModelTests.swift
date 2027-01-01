@@ -1409,6 +1409,23 @@ final class EditorModelTests {
         lateModel.segments = [Segment(start: 0.7, end: 1.5, colorIndex: 0)]
         #expect(lateModel.playbackOnMac(mode: .separate, cutMode: .precise) == .mayNotPlay)
 
+        // At a changed speed, the times of keyframes are rounded.
+        let slow = folder.appendingPathComponent("slow.mov")
+        try FileManager.default.copyItem(at: video, to: slow)
+        let movie = AVMutableMovie(url: slow)
+        movie.scale(CMTimeRange(start: .zero, duration: try await movie.load(.duration)),
+                    toDuration: CMTime(value: 1020, timescale: 600))
+        try movie.writeHeader(to: slow, fileType: .mov, options: .addMovieHeaderToDestination)
+        for file in [video, slow] {
+            try #require(await model.load(file))
+            try await waitForKeyframes()
+            try #require(model.keyframeTimes.count == 3)
+            let keyframe = model.keyframeTimes[1].seconds
+            expect(0.1, keyframe, mayNotPlay: false)
+            // Its frame is already in the export.
+            expect(0.1, keyframe + 0.0009, mayNotPlay: true)
+        }
+
         // So that the note can go if a later system can play them.
         let output = folder.appendingPathComponent("cut.mov")
         try await Exporter.export(asset: AVURLAsset(url: video), timeRange: range(0.5, 1), to: output, fileType: .mov) { _ in }
