@@ -1388,7 +1388,9 @@ final class EditorModel: ObservableObject {
             let firstShown = max(range.start, frameStepper?.firstFrame ?? .zero)
             let start = closedKeyframes.last { $0 <= firstShown + tolerance }
             if let start, firstShown <= start + tolerance { return false }
-            return openKeyframes.contains { $0 > (start ?? .negativeInfinity) && $0 < range.end }
+            // Its time can be rounded differently from the end, but only a little: one tick later, its frame is in the export.
+            let end = range.end - CMTime(value: 1, timescale: timescale)
+            return openKeyframes.contains { $0 > (start ?? .negativeInfinity) && $0 < end }
         }
         return mayNotPlay ? .mayNotPlay : .plays
     }
