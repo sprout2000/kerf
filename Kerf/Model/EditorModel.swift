@@ -305,8 +305,8 @@ final class EditorModel: ObservableObject {
     @Published private var isConfirmingDiscard = false
     /// While the question whether to quit is open. No other video is opened behind it.
     @Published var isAskingToQuit = false
-    /// While the panel for opening a video is shown.
-    var isChoosingVideo = false
+    /// While a panel for choosing a video or a folder is shown.
+    var isChoosingFile = false
     /// Nothing new can be started then, as quitting wouldn't wait for it.
     @Published private(set) var isQuitting = false
     let exportProgress = ExportProgress()
@@ -423,8 +423,8 @@ final class EditorModel: ObservableObject {
         panel.allowedContentTypes = [.movie] + Self.camcorderExtensions.compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        isChoosingVideo = true
-        defer { isChoosingVideo = false }
+        isChoosingFile = true
+        defer { isChoosingFile = false }
         if panel.runModal() == .OK, let url = panel.url {
             open(url)
         }
@@ -598,8 +598,8 @@ final class EditorModel: ObservableObject {
             }
             let chapterLocales = (try? await asset.load(.availableChapterLocales)) ?? []
             // It may also ask about the segments, and would replace the video that the other question is about.
-            // Behind the panel for opening a video, it would prevent the chosen one from being opened.
-            while isAskingToQuit || isChoosingVideo { try? await Task.sleep(for: .milliseconds(50)) }
+            // Behind a panel, it would prevent the chosen video from being opened, or the folder from being used.
+            while isAskingToQuit || isChoosingFile { try? await Task.sleep(for: .milliseconds(50)) }
             guard generation == loadGeneration else { return false }
             loadingURL = nil
 
@@ -1344,6 +1344,16 @@ final class EditorModel: ObservableObject {
             }
         }
         return merge
+    }
+
+    /// The most that plays before the marked start of a segment after a keyframe cut, but not after a precise
+    /// one, in seconds. In a merge, only before the first segment; `keptBetweenSegments` has the rest.
+    func longestLeadIn(mode: ExportMode) -> Double {
+        let segments = mode == .merge ? Array(enabledSegments.prefix(1)) : enabledSegments
+        let leadIns = segments.map {
+            exportRange(for: $0, cutMode: .precise).start - exportRange(for: $0, cutMode: .keyframe).start
+        }
+        return max(0, leadIns.map(\.seconds).max() ?? 0)
     }
 
     /// Why an export with these options would leave out the video's timecode, or nil if it has none

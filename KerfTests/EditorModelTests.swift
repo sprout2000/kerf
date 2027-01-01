@@ -1434,6 +1434,26 @@ final class EditorModelTests {
 
     // MARK: Merge ranges
 
+    /// A few frames before the marked start that play after a precise cut too aren't blamed on the keyframe cut.
+    @Test func onlyWhatAPreciseCutHidesIsALeadIn() async throws {
+        let video = try await TestVideo.make(seconds: 2, frameTimes: (0..<60).map { $0 * 20 },
+                                             withOpenGOPs: true, codec: .hevc)
+        defer { try? FileManager.default.removeItem(at: video) }
+        try TestVideo.hideKeyframeKinds(in: video)
+        let model = EditorModel()
+        model.scanForKeyframes = { _, _ in throw CocoaError(.fileReadCorruptFile) }
+        try #require(await model.load(video))
+        try await wait(for: "the scan") { model.areKeyframesUnavailable }
+        let segments = (1..<45).map { Segment(start: Double($0) / 30, end: 5.0 / 3, colorIndex: 0) }
+        model.segments = try [#require(segments.first {
+            model.segments = [$0]
+            return model.startsSomeEarlier(mode: .separate, cutMode: .keyframe)
+        })]
+        for mode in [ExportMode.separate, .merge] {
+            #expect(model.longestLeadIn(mode: mode) == 0)
+        }
+    }
+
     /// The frames just before a keyframe need the GOP before, which the system leaves out of an export.
     @Test func cutsJustBeforeAKeyframeOfAnOpenGOPStartWithAPicture() async throws {
         let source = try await TestVideo.make(seconds: 2, frameTimes: (0..<60).map { $0 * 20 },
@@ -3828,15 +3848,31 @@ final class EditorModelTests {
         model.splitSelectedSegment()
         var asked: [URL] = []
         model.confirmDiscardingSegments = { asked.append($0); return true }
-        model.isChoosingVideo = true
+        model.isChoosingFile = true
         let loading = Task { await model.load(slow) }
         try await Task.sleep(for: .milliseconds(500))
         #expect(asked.isEmpty)
         #expect(model.open(chosen))
-        model.isChoosingVideo = false
+        model.isChoosingFile = false
         #expect(await !loading.value)
         try await wait(for: "the chosen video") { model.url == chosen }
         #expect(asked == [chosen])
+    }
+
+    /// Otherwise the options would be closed, and the folder would be ignored.
+    @Test func aVideoThatIsLoadingWaitsForTheFolderPanel() async throws {
+        let slow = try await TestVideo.make(seconds: 1)
+        defer { try? FileManager.default.removeItem(at: slow) }
+        let model = EditorModel()
+        await model.load(source)
+        model.isExportSheetPresented = true
+        model.isChoosingFile = true
+        let loading = Task { await model.load(slow) }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(model.isExportSheetPresented)
+        model.isChoosingFile = false
+        #expect(await loading.value)
+        #expect(!model.isExportSheetPresented)
     }
 
     /// Close All closes it before the question. SwiftUI may also have made a new window during the export.

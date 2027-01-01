@@ -5,11 +5,12 @@ import Testing
 
 @MainActor
 struct ExportSheetTests {
-    /// All texts of the options for this cut mode.
-    private func texts(of model: EditorModel, cutMode: CutMode) throws -> String {
+    /// All texts of the options for these modes.
+    private func texts(of model: EditorModel, mode: ExportMode = .separate, cutMode: CutMode) throws -> String {
         let suite = "kerf-test-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        defaults.set(mode.rawValue, forKey: "exportMode")
         defaults.set(cutMode.rawValue, forKey: "exportCutMode")
         let (window, view) = makeWindow(showing: ExportSheet().environmentObject(model).defaultAppStorage(defaults),
                                         width: 520, height: 700)
@@ -38,6 +39,36 @@ struct ExportSheetTests {
         texts = try self.texts(of: model, cutMode: .keyframe)
         #expect(texts.contains(noPromise) && texts.contains(warning), "\(texts)")
         #expect(!texts.contains(promise) && !texts.contains(unknown))
+    }
+
+    /// Keyframes are half a second apart.
+    @Test func theOptionsSayHowMuchPlaysBeforeTheMarkedStart() async throws {
+        let video = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let model = EditorModel()
+        try #require(await model.load(video))
+        try await wait(for: "keyframes") { !model.isScanningKeyframes }
+        func note(_ seconds: Double) -> String {
+            String(localized: "Extra video before a marked start: up to \(TimeFormat.spoken(seconds)). A precise cut hides it.")
+        }
+        // Whole frames from a keyframe, and the longest isn't the first.
+        model.segments = [Segment(start: 0.6, end: 0.8, colorIndex: 0), Segment(start: 1.4, end: 2, colorIndex: 1)]
+        #expect(isApproximately(model.longestLeadIn(mode: .separate), 0.4, tolerance: 0.001))
+        #expect(isApproximately(model.longestLeadIn(mode: .merge), 0.1, tolerance: 0.001))
+        var texts = try texts(of: model, cutMode: .keyframe)
+        #expect(texts.contains(note(0.4)), "\(texts)")
+        #expect(try !self.texts(of: model, cutMode: .precise).contains(note(0.4)))
+        // Later segments of a merge have a text of their own.
+        texts = try self.texts(of: model, mode: .merge, cutMode: .keyframe)
+        let first = String(localized: "Extra video before the first segment: \(TimeFormat.spoken(0.1)). A precise cut hides it.")
+        let between = String(localized: "A keyframe cut can't leave out everything between the segments: \(TimeFormat.spoken(0.4)) in total will still play. A precise cut hides it.")
+        #expect(texts.contains(first) && texts.contains(between), "\(texts)")
+        #expect(!texts.contains(note(0.1)))
+
+        model.segments = [Segment(start: 0.5, end: 1, colorIndex: 0)]
+        #expect(model.longestLeadIn(mode: .separate) < TimeFormat.shortestSpoken)
+        texts = try self.texts(of: model, cutMode: .keyframe)
+        #expect(!texts.contains(note(0)), "\(texts)")
     }
 
     @Test func theOptionsSayIfSoundIsLeftOut() async throws {
@@ -76,7 +107,8 @@ struct ExportSheetTests {
             for cutMode in [CutMode.keyframe, .precise] {
                 let texts = try texts(of: model, cutMode: cutMode)
                 #expect(texts.contains(unknown) == isUnknown, "\(state), \(cutMode): \(texts)")
-                #expect(texts.contains(promise) == (!isUnknown && cutMode == .keyframe))
+                // They are cut precisely then, which not all players support.
+                #expect(!texts.contains(promise))
             }
         }
     }
