@@ -166,7 +166,8 @@ struct LoadingView: View {
             do {
                 try await Task.sleep(for: .milliseconds(400))
                 isShown = true
-                try await Task.sleep(for: patience)
+                // The time that the Mac sleeps doesn't count.
+                try await Task.sleep(for: patience, clock: .suspending)
                 isSlow = true
             } catch {}
         }

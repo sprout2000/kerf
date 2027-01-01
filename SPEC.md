@@ -172,7 +172,7 @@ Missing and damaged parts are hatched on the timeline, with lines in opposite di
 | --- | --- | --- |
 | Starts at | The last keyframe before the marked start | Exactly the marked start |
 | Advantage | Plays the same everywhere | Doesn't play anything extra, except as described below |
-| Drawback | May begin slightly earlier than marked | The hidden frames stay in the file and appear in software that ignores edit lists |
+| Drawback | May begin earlier than marked; the options show by how much | The hidden frames stay in the file and appear in software that ignores edit lists |
 
 Both end where marked. A keyframe cut also starts exactly where marked in these cases:
 

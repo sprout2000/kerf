@@ -54,6 +54,33 @@ struct SegmentListViewTests {
         try await wait(for: "scroll to the moved row") { isVisible(moved) }
     }
 
+    /// The list keeps the focus, such as during an export. Afterwards, Delete would remove another segment.
+    @Test(arguments: [false, true]) func arrowsDoNotSelectBehindAMessage(showsMessage: Bool) async throws {
+        let source = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let model = EditorModel()
+        await model.load(source)
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        model.selectSegment(model.segments[0].id, seek: true)
+        let (window, table) = try showList(of: model)
+        defer { window.close() }
+        try await wait(for: "the selection") { table.selectedRow == 0 }
+        if showsMessage { model.exportResult = .finished([source]) }
+        window.makeFirstResponder(table)
+        let down = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{F701}",
+            charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125))
+        table.keyDown(with: down)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.selectedIndex == (showsMessage ? 0 : 1))
+        #expect((model.currentTime == 0) == showsMessage)
+        // What the list shows is right again, too.
+        model.exportResult = nil
+        try await wait(for: "the list") { table.selectedRow == model.selectedIndex }
+    }
+
     /// Everywhere but on the checkbox, even if the segment is selected already.
     @Test(.timeLimit(.minutes(1))) func clickingARowMovesToTheStart() async throws {
         let source = try await TestVideo.make(seconds: 2)

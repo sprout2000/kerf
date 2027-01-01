@@ -44,6 +44,7 @@ struct ExportSheet: View {
                     let playback = model.playbackOnMac(mode: mode, cutMode: cutMode)
                     VStack(alignment: .leading, spacing: 6) {
                         footnote(cutModeDescription(playsEverywhere: playback == .plays))
+                        if let leadInNote { footnote(leadInNote) }
                         if model.startsSomeEarlier(mode: mode, cutMode: cutMode) {
                             footnote(String(localized: "Some segments will start a few frames earlier, because macOS can't export their first frames otherwise."))
                         }
@@ -131,6 +132,17 @@ struct ExportSheet: View {
         model.hasUnreadableSound ? String(localized: "Some of this video's sound will be left out, because macOS can't read it.") : nil
     }
 
+    /// Keyframes can be many seconds apart.
+    private var leadInNote: String? {
+        guard cutMode == .keyframe else { return nil }
+        let leadIn = model.longestLeadIn(mode: mode)
+        guard leadIn > TimeFormat.shortestSpoken else { return nil }
+        // `keptPartsWarning` is about the other segments of a merge.
+        return mode == .merge
+            ? String(localized: "Extra video before the first segment: \(TimeFormat.spoken(leadIn)). A precise cut hides it.")
+            : String(localized: "Extra video before a marked start: up to \(TimeFormat.spoken(leadIn)). A precise cut hides it.")
+    }
+
     private var keptPartsWarning: String? {
         guard let kept = merge?.keptBetweenSegments, kept > TimeFormat.shortestSpoken else { return nil }
         return String(localized: "A keyframe cut can't leave out everything between the segments: \(TimeFormat.spoken(kept)) in total will still play. A precise cut hides it.")
@@ -143,20 +155,22 @@ struct ExportSheet: View {
     private func cutModeDescription(playsEverywhere: Bool) -> String {
         switch cutMode {
         case .keyframe:
-            var text = playsEverywhere
-                ? String(localized: "Each segment starts at the nearest keyframe before the cut start. Plays everywhere, but may begin slightly earlier than marked.")
-                : String(localized: "Each segment starts at the nearest keyframe before the cut start, so it may begin slightly earlier than marked.")
+            var preciseCuts: [String] = []
             if model.isScanningKeyframes {
-                text += " " + String(localized: "Keyframes are still being scanned. Until the scan finishes, segments will start exactly where marked, as in a precise cut.")
+                preciseCuts.append(String(localized: "Keyframes are still being scanned. Until the scan finishes, segments will start exactly where marked, as in a precise cut."))
             } else if model.areKeyframesUnavailable {
-                text += " " + String(localized: "The keyframes of this video couldn't be read, so segments will start exactly where marked, as in a precise cut.")
+                preciseCuts.append(String(localized: "The keyframes of this video couldn't be read, so segments will start exactly where marked, as in a precise cut."))
             } else if model.hasSegmentsWithoutKeyframe {
-                text += " " + String(localized: "Segments with no keyframe before them will start exactly where marked, as in a precise cut.")
+                preciseCuts.append(String(localized: "Segments with no keyframe before them will start exactly where marked, as in a precise cut."))
             }
             if merge?.startsSomeWhereMarked == true {
-                text += " " + String(localized: "Some segments will start exactly where marked, as in a precise cut, so that no frames are repeated.")
+                preciseCuts.append(String(localized: "Some segments will start exactly where marked, as in a precise cut, so that no frames are repeated."))
             }
-            return text
+            // Not all players support precise cuts.
+            let text = playsEverywhere && preciseCuts.isEmpty
+                ? String(localized: "Each segment starts at the nearest keyframe before the cut start. Plays everywhere, but may begin slightly earlier than marked.")
+                : String(localized: "Each segment starts at the nearest keyframe before the cut start, so it may begin slightly earlier than marked.")
+            return ([text] + preciseCuts).joined(separator: " ")
         case .precise:
             return String(localized: "Each segment starts exactly where marked. Frames before the cut are kept in the file but hidden with an edit list, which some players and editors ignore.")
         }
@@ -169,7 +183,10 @@ struct ExportSheet: View {
         panel.canCreateDirectories = true
         panel.prompt = String(localized: "Choose")
         panel.directoryURL = model.exportFolder
-        // Another video may have been loaded while the panel was open.
+        // Another video waits until the panel is closed.
+        model.isChoosingFile = true
+        defer { model.isChoosingFile = false }
+        // The options may still have been closed in the meantime.
         if panel.runModal() == .OK, let url = panel.url, model.isExportSheetPresented {
             model.chosenExportFolder = url
         }

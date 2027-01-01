@@ -5,7 +5,11 @@ struct SegmentListView: View {
 
     private var selection: Binding<Segment.ID?> {
         Binding(get: { model.selectedSegmentID },
-                set: { model.selectSegment($0, seek: true) })
+                set: {
+                    // The list keeps the focus behind the progress of an export, and so gets the arrows.
+                    guard model.canEdit else { return }
+                    model.selectSegment($0, seek: true)
+                })
     }
 
     var body: some View {

@@ -2050,6 +2050,86 @@
         }
       }
     },
+    "Extra video before a marked start: up to %@. A precise cut hides it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zusätzliches Video vor einem markierten Anfang: bis zu %@. Ein genauer Schnitt blendet es aus."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vídeo adicional antes de un inicio marcado: hasta %@. Un corte preciso lo oculta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vidéo supplémentaire avant un début marqué : jusqu’à %@. Une coupe précise la masque."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "指定した開始位置より前の映像が、最大で%@含まれます。正確なカットなら再生されません。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vídeo extra antes de um início marcado: até %@. Um corte preciso o oculta."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "标记的起点之前最多会多出%@的视频。精确剪切则会将其隐藏。"
+          }
+        }
+      }
+    },
+    "Extra video before the first segment: %@. A precise cut hides it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zusätzliches Video vor dem ersten Segment: %@. Ein genauer Schnitt blendet es aus."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vídeo adicional antes del primer segmento: %@. Un corte preciso lo oculta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vidéo supplémentaire avant le premier segment : %@. Une coupe précise la masque."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "最初のセグメントの前の映像が、%@含まれます。正確なカットなら再生されません。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vídeo extra antes do primeiro segmento: %@. Um corte preciso o oculta."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "第一个片段之前会多出%@的视频。精确剪切则会将其隐藏。"
+          }
+        }
+      }
+    },
     "Format" : {
       "localizations" : {
         "de" : {
