@@ -124,13 +124,19 @@ extension TestVideo {
         """
 
     /// An AV1 video of 4 s by SVT-AV1 and FFmpeg, with 40 frames and a keyframe every 20. Its `sdtp` box says of frames
-    /// that others need that they don't. Without it, the file is the same but exports are complete.
-    static func makeAV1(saysWhichFramesAreNeeded: Bool = true, in folder: URL) throws -> URL {
+    /// that others need that they don't. Without it, the file is the same but exports are complete. If it does so
+    /// `correctly`, only those that just show an earlier frame aren't needed: every second one after a keyframe.
+    static func makeAV1(saysWhichFramesAreNeeded: Bool = true, correctly: Bool = false, in folder: URL) throws -> URL {
         let url = folder.appendingPathComponent("av1.mp4")
         let compressed = try #require(NSData(base64Encoded: av1, options: .ignoreUnknownCharacters))
         var data = try compressed.decompressed(using: .zlib) as Data
         if !saysWhichFramesAreNeeded {
             data.replaceSubrange(try #require(data.range(of: Data("sdtp".utf8))), with: Data("free".utf8))
+        }
+        if correctly {
+            // A byte for each frame follows the version and flags.
+            let frames = try #require(data.range(of: Data("sdtp".utf8))).upperBound + 4
+            for i in 0..<40 where i % 20 > 0 { data[frames + i] = i % 2 == 0 ? 0x18 : 0x14 }
         }
         try data.write(to: url)
         return url

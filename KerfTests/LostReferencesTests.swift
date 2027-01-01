@@ -72,14 +72,7 @@ struct LostReferencesTests {
         let folder = try TestVideo.makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = try TestVideo.makeAV1(saysWhichFramesAreNeeded: saysWhichFramesAreNeeded, in: folder)
-        let movie = AVMutableMovie(url: source)
-        let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
-        track.scaleTimeRange(range(1.2, 3.1), toDuration: CMTime(value: 3, timescale: 2))
-        let video = folder.appendingPathComponent("speed.mov")
-        try FileManager.default.copyItem(at: source, to: video)
-        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
-
-        let asset = AVURLAsset(url: video)
+        let asset = AVURLAsset(url: try await withChangedSpeed(source, for: CMTime(value: 3, timescale: 2), in: folder))
         var saved: [Double] = []
         for start in [0, 1.2, 1.35, 2.85, 3] {
             let output = folder.appendingPathComponent("\(start).mov")
@@ -98,6 +91,51 @@ struct LostReferencesTests {
         }
         // Only the first one starts at a keyframe.
         #expect(saysWhichFramesAreNeeded ? saved == [0] : saved.contains(0) && saved.contains(3), "\(saved)")
+    }
+
+    /// The part from 1.2 to 3.1 s lasts for this long.
+    private func withChangedSpeed(_ source: URL, for duration: CMTime, in folder: URL) async throws -> URL {
+        let movie = AVMutableMovie(url: source)
+        let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        track.scaleTimeRange(range(1.2, 3.1), toDuration: duration)
+        let video = folder.appendingPathComponent("speed.mov")
+        try FileManager.default.copyItem(at: source, to: video)
+        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
+        return video
+    }
+
+    /// The first frame is then shown for less than the differences that are ignored.
+    @Test func exportsThatStartRightBeforeAFrameEndsAreSaved() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let asset = AVURLAsset(url: try TestVideo.makeAV1(correctly: true, in: folder))
+        for (i, start) in [1.0995, 1.0999, 1.1, 1.1995, 1.2995].enumerated() {
+            let output = folder.appendingPathComponent("\(i).mov")
+            let part = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 90_000), end: CMTime(value: 2, timescale: 1))
+            await #expect(throws: Never.self, "from \(start) s") {
+                try await Exporter.export(asset: asset, timeRange: part, to: output, fileType: .mov) { _ in }
+            }
+        }
+    }
+
+    /// Frames there start a little later than on the timeline, so the range ends just after the next one starts.
+    @Test func mergesWithAPartThatEndsAtAChangedSpeedAreSaved() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = try TestVideo.makeAV1(correctly: true, in: folder)
+        let asset = AVURLAsset(url: try await withChangedSpeed(source, for: CMTime(value: 11, timescale: 10), in: folder))
+        let shown = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let frames = try await FrameStepper.Source(shown, duration: asset.load(.duration)).frames()
+        var end = CMTime(value: 13, timescale: 10)
+        for i in 0..<6 {
+            end = frames.time(from: end, by: 1)
+            let output = folder.appendingPathComponent("\(i).mov")
+            await #expect(throws: Never.self, "up to \(end.seconds) s") {
+                try await Exporter.exportMerged(
+                    asset: asset, ranges: [CMTimeRange(start: CMTime(value: 7, timescale: 10), end: end), range(2.5, 3)],
+                    to: output, fileType: .mov) { _ in }
+            }
+        }
     }
 }
 

@@ -22,18 +22,24 @@ enum LostReferences {
                   saved.count < original.count else { return false }
             // They may really not have been needed, so only the pictures tell.
             let end = min(source.nextKeyframe(after: start) ?? part.source.end, part.source.end)
-            let shown = CMTimeRange(start: source.frameRange(at: start).start, end: end)
-            return !showsSamePictures(exported, from: savedStart, as: source, in: shown,
+            let first = source.frameRange(at: start)
+            let last = end - KeyframeScanner.roundingGap
+            let shown = CMTimeRange(start: first.start, end: last > start ? last : end)
+            // Rounding can move both ends a little, to where a merge shows the range before or after this one. But not
+            // past the first frame, or all of a very short part.
+            let shortest = min(first.end - start, shown.duration)
+            let margin = min(KeyframeScanner.roundingGap, CMTimeMultiplyByRatio(shortest, multiplier: 1, divisor: 2))
+            let place = CMTimeRange(start: savedStart + margin, end: savedStart + shown.duration)
+            return !showsSamePictures(exported, in: place, as: source, in: shown,
                                       keyframe: original.keyframe, isCancelled: isCancelled)
         }
     }
 
-    private static func showsSamePictures(_ exported: FrameStepper, from start: CMTime, as source: FrameStepper,
+    private static func showsSamePictures(_ exported: FrameStepper, in place: CMTimeRange, as source: FrameStepper,
                                           in range: CMTimeRange, keyframe: CMTime, isCancelled: () -> Bool) -> Bool {
         // From the keyframe on, as the system leaves out the same frames when it starts to read later.
         guard let originals = Pictures(of: source.track, in: CMTimeRange(start: keyframe, end: range.end)),
-              let saved = Pictures(of: exported.track, in: CMTimeRange(start: start, duration: range.end - range.start))
-        else { return true }
+              let saved = Pictures(of: exported.track, in: place) else { return true }
         defer {
             originals.stop()
             saved.stop()
