@@ -1063,9 +1063,13 @@ final class ExporterExportTests {
         try await Exporter.export(asset: AVURLAsset(url: first), timeRange: range(0, 1), to: second, fileType: .mov) { _ in }
         for file in [first, second] {
             let metadata = try await AVURLAsset(url: file).load(.metadata)
-            #expect(metadata.contains { $0.identifier == .iTunesMetadataReleaseDate })
-            #expect(metadata.allSatisfy { $0.commonKey != .commonKeyCreationDate })
+            #expect(metadata.filter { $0.identifier == .iTunesMetadataReleaseDate }.count == 1)
+            // Elsewhere, the system would take the time of the export for the date otherwise.
+            let dates = metadata.filter { $0.commonKey == .commonKeyCreationDate }
+            #expect(dates.count == (file == first ? 0 : 1))
         }
+        let date = try await AVURLAsset(url: second).load(.creationDate)?.load(.dateValue)
+        #expect(date == ISO8601DateFormatter().date(from: "2020-01-02T03:04:05+09:00"))
     }
 
     /// The system can't read a month, and takes a year for a time of today.

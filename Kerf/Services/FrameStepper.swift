@@ -180,6 +180,30 @@ struct FrameStepper {
         return false
     }
 
+    /// When the last IDR frame up to the one shown at `time` is shown. Unlike at other keyframes of H.264 videos, decoding
+    /// can always start there. Nil in other videos, or if there's none for a long time or the edit doesn't show it.
+    /// Reads from the file.
+    func lastIDRFrame(upTo time: CMTime) -> CMTime? {
+        guard let (edit, cursor) = shownFrame(at: time + tolerance), let asset = track.asset,
+              cursor.copyCurrentSampleFormatDescription().mediaSubType == .h264 else { return nil }
+        let generator = AVSampleBufferGenerator(asset: asset, timebase: nil)
+        // Decoding everything since then shouldn't take forever.
+        let earliest = cursor.presentationTimeStamp - CMTime(value: 600, timescale: 1)
+        while cursor.presentationTimeStamp >= earliest {
+            if cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue {
+                guard let sample = try? generator.makeSampleBuffer(for: AVSampleBufferRequest(start: cursor))
+                else { return nil }
+                if !FrameChecker.isH264WithoutIDR(sample) {
+                    // A reader that starts later, where the edit does, never returns.
+                    guard cursor.presentationTimeStamp >= edit.source.start else { return nil }
+                    return timelineTime(cursor.presentationTimeStamp, in: edit)
+                }
+            }
+            guard cursor.stepInDecodeOrder(byCount: -1) == -1 else { return nil }
+        }
+        return nil
+    }
+
     /// How many frames are stored from the last keyframe up to the one shown at `time`, and when that keyframe is shown.
     /// Nil if there's no frame, or if it has no keyframe.
     func framesSinceKeyframe(at time: CMTime) -> (count: Int, keyframe: CMTime)? {

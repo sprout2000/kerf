@@ -305,6 +305,8 @@ final class EditorModel: ObservableObject {
     @Published private var isConfirmingDiscard = false
     /// While the question whether to quit is open. No other video is opened behind it.
     @Published var isAskingToQuit = false
+    /// While the panel for opening a video is shown.
+    var isChoosingVideo = false
     /// Nothing new can be started then, as quitting wouldn't wait for it.
     @Published private(set) var isQuitting = false
     let exportProgress = ExportProgress()
@@ -413,11 +415,16 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Opening
 
+    /// Of videos that macOS can play, although it doesn't know these names.
+    private static let camcorderExtensions = ["m2t", "mod"]
+
     func presentOpenPanel() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie]
+        panel.allowedContentTypes = [.movie] + Self.camcorderExtensions.compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
+        isChoosingVideo = true
+        defer { isChoosingVideo = false }
         if panel.runModal() == .OK, let url = panel.url {
             open(url)
         }
@@ -431,12 +438,15 @@ final class EditorModel: ObservableObject {
         func isMovie(_ url: URL) -> Bool { contentType(url)?.conforms(to: .movie) == true }
         // Some movies can't be played, such as WebM. The list has audio types too.
         let playableTypes = AVURLAsset.audiovisualTypes().compactMap { UTType($0.rawValue) }.filter { $0.conforms(to: .movie) }
-        func isVideo(_ url: URL) -> Bool { contentType(url).map(playableTypes.contains) ?? false }
+        func isVideo(_ url: URL) -> Bool {
+            Self.camcorderExtensions.contains(url.pathExtension.lowercased())
+                || contentType(url).map(playableTypes.contains) ?? false
+        }
         // Aliases have no usable extension: what the Finder adds to the name follows it, in some languages
         // without a space, as in “movのエイリアス”. The system doesn't know MKV, just like subtitles.
         func mayBeVideo(_ url: URL) -> Bool {
             let ext = url.pathExtension
-            return isMovie(url) || contentType(url) == nil || ext.lowercased() == "mkv" || !ext.allSatisfy(\.isASCII)
+            return isVideo(url) || isMovie(url) || contentType(url) == nil || ext.lowercased() == "mkv" || !ext.allSatisfy(\.isASCII)
         }
         let files = urls.filter { $0.isFileURL && !$0.hasDirectoryPath }
         // A movie that can't be played is still what the error should name, rather than a file without an extension.
@@ -450,6 +460,8 @@ final class EditorModel: ObservableObject {
     func open(_ url: URL, ignoringOthers: Bool = false) -> Bool {
         // A link dragged from a browser is a URL too.
         guard canOpen, url.isFileURL else { beep(); return false }
+        // One that is still loading must not ask about the segments anymore.
+        loadGeneration += 1
         restoreWindows()
         Task {
             // Otherwise an error or a newer video is shown instead.
@@ -585,7 +597,8 @@ final class EditorModel: ObservableObject {
             }
             let chapterLocales = (try? await asset.load(.availableChapterLocales)) ?? []
             // It may also ask about the segments, and would replace the video that the other question is about.
-            while isAskingToQuit { try? await Task.sleep(for: .milliseconds(50)) }
+            // Behind the panel for opening a video, it would prevent the chosen one from being opened.
+            while isAskingToQuit || isChoosingVideo { try? await Task.sleep(for: .milliseconds(50)) }
             guard generation == loadGeneration else { return false }
             loadingURL = nil
 
@@ -1168,6 +1181,8 @@ final class EditorModel: ObservableObject {
         unsavedSnapshots += 1
         let task = Task {
             await saveSnapshot(of: asset, frame, to: output, after: previous)
+            // Even if this one failed, as the next one only waits for this task.
+            await previous?.value
             unsavedSnapshots -= 1
             if !isSavingSnapshots { snapshotTasks = [:] }
         }

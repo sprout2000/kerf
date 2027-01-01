@@ -7,6 +7,7 @@ import IOKit.pwr_mgt
 import os
 import Testing
 import UniformTypeIdentifiers
+import VideoToolbox
 @testable import Kerf
 
 @MainActor
@@ -325,6 +326,22 @@ final class EditorModelTests {
         try await wait(for: "message") { model.errorMessage != nil }
         #expect(model.errorMessage?.contains(subtitles.lastPathComponent) == true)
         #expect(model.url == video)
+    }
+
+    /// The system can play them, but doesn't know their names.
+    @Test(arguments: ["clip.m2t", "CLIP.MOD"])
+    func camcorderVideosAreRecognizedByName(name: String) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clip = folder.appendingPathComponent(name)
+        let stream = try await TestVideo.makeTransportStream(from: source, in: folder)
+        try FileManager.default.moveItem(at: stream, to: clip)
+        #expect(model.open([folder.appendingPathComponent("notes.txt"), clip]))
+        try await wait(for: "the video") { model.url == clip }
+        #expect(model.errorMessage == nil)
+        #expect(model.open([source, clip]))
+        try await wait(for: "the message") { model.errorMessage != nil }
+        #expect(model.url == source)
     }
 
     @Test(arguments: ["other.mkv", "other.webm", "other.wmv", "other.mov alias", "other.movのエイリアス", "other"])
@@ -1880,6 +1897,88 @@ final class EditorModelTests {
         volume.release()
         let same = await iterator.next()
         #expect(same?.file == "same.png" && same?.isAfterFirst == true)
+    }
+
+    /// One that can't be read doesn't wait for those before it, but the next one still has to.
+    @Test func aFailedSnapshotDoesNotLetTheNextOneOvertake() async throws {
+        let asset = try #require(model.asset)
+        let volume = StuckVolume()
+        defer { volume.release() }
+        let (writes, write) = AsyncStream.makeStream(of: Bool.self)
+        model.writeSnapshot = { _, _ in
+            if volume.wasAsked { write.yield(volume.hasAnswered) } else { volume.block() }
+        }
+        let output = URL(fileURLWithPath: "/same.png")
+        model.saveSnapshot(of: asset, at: .zero, to: output)
+        try await wait(for: "first write") { volume.wasAsked }
+        model.saveSnapshot(of: AVURLAsset(url: URL(fileURLWithPath: "/missing.mov")), at: .zero, to: output)
+        try await wait(for: "the error") { model.errorMessage != nil }
+        model.saveSnapshot(of: asset, at: .zero, to: output)
+        // Time to overtake the first.
+        try await Task.sleep(for: .milliseconds(300))
+        volume.release()
+        var iterator = writes.makeAsyncIterator()
+        #expect(await iterator.next() == true)
+    }
+
+    /// Only the first keyframe can be decoded on its own, and the others don't say so. Without the first part of the video,
+    /// some frames can't be read, which has to be reported rather than tried forever.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func snapshotsOfH264VideosWithOpenGOPsShowTheirFrame(isTrimmed: Bool) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try TestVideo.makeWithOpenKeyframes(in: folder)
+        let movie = AVMutableMovie(url: url)
+        if isTrimmed { movie.removeTimeRange(CMTimeRange(start: .zero, end: CMTime(value: 1, timescale: 2))) }
+        let edited = folder.appendingPathComponent("edited.mov")
+        try FileManager.default.copyItem(at: url, to: edited)
+        try movie.writeHeader(to: edited, fileType: .mov, options: .addMovieHeaderToDestination)
+        try #require(await model.load(edited))
+        let asset = try #require(model.asset)
+        var unreadable = 0
+        for frame in 0..<(isTrimmed ? 15 : 30) {
+            let time = CMTime(value: CMTimeValue(frame), timescale: 30)
+            if (try? await TestVideo.grayLevel(of: edited, at: time)) == nil { unreadable += 1 }
+            do {
+                _ = try await SnapshotReader.image(of: asset, model.snapshotFrame(at: time))
+            } catch {
+                #expect(isTrimmed, "\(frame): \(error)")
+            }
+        }
+        try #require(unreadable > 0, "The system can read all frames")
+    }
+
+    /// As in the other frames of the video: upright, only the first track, and with all its shades.
+    @Test func snapshotsJustBeforeAKeyframeLookLikeTheOthers() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let times: [Int64] = (0..<60).map { $0 * 20 }
+        let deep = try await TestVideo.make(seconds: 2, frameTimes: times, withOpenGOPs: true, codec: .hevc,
+                                            profile: kVTProfileLevel_HEVC_Main10_AutoLevel as String, width: 128)
+        defer { try? FileManager.default.removeItem(at: deep) }
+        let url = folder.appendingPathComponent("two.mov")
+        try await TestVideo.combine([(deep, .video), (source, .video)], to: url) { i, track in
+            track.isEnabled = true
+            track.preferredTransform = i == 0
+                ? CGAffineTransform(rotationAngle: .pi / 2).concatenating(CGAffineTransform(translationX: 64, y: 0))
+                // Would make the picture larger.
+                : CGAffineTransform(scaleX: 3, y: 3)
+        }
+        try TestVideo.hideKeyframeKinds(in: url)
+        try #require(await model.load(url))
+        let asset = try #require(model.asset)
+        var failed = 0
+        for time in times.prefix(45).map({ CMTime(value: $0, timescale: 600) }) {
+            if (try? await TestVideo.grayLevel(of: url, at: time)) == nil { failed += 1 }
+            let image = try await SnapshotReader.image(of: asset, model.snapshotFrame(at: time))
+            #expect(image.width == 64 && image.height == 128 && image.bitsPerComponent == 16, "\(time.seconds): \(image)")
+            // The last frames are light, so a part without the picture would be seen.
+            if time.seconds > 1 {
+                let bitmap = NSBitmapImageRep(cgImage: image)
+                for y in [4, 124] { #expect(try #require(bitmap.colorAt(x: 32, y: y)).redComponent > 0.3, "\(time.seconds), \(y)") }
+            }
+        }
+        try #require(failed > 0, "The video has no such frames")
     }
 
     @Test func snapshotsAfterTheLastFrameShowThatFrame() async throws {
@@ -3633,6 +3732,28 @@ final class EditorModelTests {
         #expect(await loading.value)
         #expect(asked == 1)
         #expect(model.url == other)
+    }
+
+    /// Otherwise its question would open behind the panel, and the video chosen there would be refused.
+    @Test func aVideoThatIsLoadingMakesWayForTheOneChosenInThePanel() async throws {
+        let slow = try await TestVideo.make(seconds: 1)
+        let chosen = try await TestVideo.make(seconds: 1)
+        defer { [slow, chosen].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let model = EditorModel()
+        await model.load(source)
+        model.seek(to: 1)
+        model.splitSelectedSegment()
+        var asked: [URL] = []
+        model.confirmDiscardingSegments = { asked.append($0); return true }
+        model.isChoosingVideo = true
+        let loading = Task { await model.load(slow) }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(asked.isEmpty)
+        #expect(model.open(chosen))
+        model.isChoosingVideo = false
+        #expect(await !loading.value)
+        try await wait(for: "the chosen video") { model.url == chosen }
+        #expect(asked == [chosen])
     }
 
     /// Close All closes it before the question. SwiftUI may also have made a new window during the export.
