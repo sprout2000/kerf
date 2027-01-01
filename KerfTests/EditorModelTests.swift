@@ -4226,6 +4226,20 @@ final class EditorModelTests {
         }
     }
 
+    /// The same keys type letters in this Latin layout.
+    @Test(arguments: ["Greek", "Hebrew", "2SetHangul"])
+    func bracketsWithoutShiftStayBrackets(name: String) throws {
+        let layout = try #require(KeyboardLayout.layout(named: name))
+        let turkish = try #require(KeyboardLayout.layout(named: "Turkish-Standard"))
+        let events = (UInt16(0)..<128).compactMap { keyEvent(in: layout, keyCode: $0, keyboard: 40) }
+            .filter { ["[", "]"].contains($0.charactersIgnoringModifiers) }
+        try #require(events.count == 2)
+        for event in events {
+            let found = KeyboardLayout.shortcutCharacters(for: event, latin: turkish, selected: layout, keyboard: 40)
+            #expect(["[", "]"].contains(found), "\(event.keyCode): \(found ?? "")")
+        }
+    }
+
     /// Some keys for brackets are others than in the US layout, but the brackets aren't the other way round.
     @Test(arguments: [("InuttitutNunavik", 40), ("InuttitutNunavik", 41), ("Greek", 42), ("Hebrew", 42)] as [(String, UInt32)])
     func bracketsOfOtherLayoutsStayWhatTheyAre(name: String, keyboard: UInt32) throws {
@@ -4237,6 +4251,38 @@ final class EditorModelTests {
         for event in events {
             #expect(KeyboardLayout.shortcutCharacters(for: event, latin: us, selected: layout, keyboard: keyboard)
                     == event.charactersIgnoringModifiers, "\(event.keyCode)")
+        }
+    }
+
+    /// In some non-Latin layouts, letters and brackets need Shift, and are on other keys than in the Latin one.
+    @Test(arguments: [("Arabic", "o", "O"), ("Persian", "o", "O"), ("Macedonian", "y", "Y"),
+                      // Only letters and brackets are looked up: "+" is a shortcut, too.
+                      ("Bulgarian", "-", nil), ("Bulgarian", "=", nil)] as [(String, String, String?)])
+    func keysMeanTheSameWithShiftInNonLatinLayouts(name: String, key: String, expected: String?) throws {
+        let layout = try #require(KeyboardLayout.layout(named: name))
+        let us = try #require(KeyboardLayout.us)
+        // A US keyboard: others have some of these signs elsewhere.
+        let event = try #require(keyEvent(in: layout, keyCode: keyCode(for: key, in: us, keyboard: 40), modifiers: .shift,
+                                          keyboard: 40))
+        try #require(event.charactersIgnoringModifiers != expected)
+        #expect(KeyboardLayout.shortcutCharacters(for: event, latin: us, selected: layout, keyboard: 40) == expected)
+    }
+
+    /// The system doesn't count these as such.
+    @Test(arguments: ["JulevSami", "Kabyle-QWERTY", "SouthernSami", "SkoltSami", "Lushootseed"],
+          [[], .shift] as [NSEvent.ModifierFlags])
+    func lettersOfOtherLatinLayoutsStayWhatTheyAre(name: String, modifiers: NSEvent.ModifierFlags) throws {
+        let layout = try #require(KeyboardLayout.layout(named: name))
+        let dvorak = try #require(KeyboardLayout.layout(named: "Dvorak"))
+        // Not all have each letter.
+        let keys = (UInt16(0)..<128).filter {
+            ["i", "o", "n", "s", "e"].contains(KeyboardLayout.characters(in: layout, keyCode: $0))
+        }
+        try #require(!keys.isEmpty)
+        for key in keys {
+            let event = try #require(keyEvent(in: layout, keyCode: key, modifiers: modifiers))
+            #expect(KeyboardLayout.shortcutCharacters(for: event, latin: dvorak, selected: layout)
+                    == event.charactersIgnoringModifiers, "\(key)")
         }
     }
 

@@ -32,7 +32,7 @@ enum KeyboardLayout {
                             deadKeysTypeNothing: deadKeysTypeNothing, keyboard: keyboard)
         }
         func bracket(in layout: TISInputSource?) -> String? {
-            characters(in: layout, modifiers: shift).flatMap { ["[", "]"].contains($0) ? $0 : nil }
+            characters(in: layout, modifiers: shift).flatMap { isBracket($0) ? $0 : nil }
         }
         /// In Turkish, "İ" is the capital of "i", and "I" that of "ı", which is another key.
         func smallTurkishI(for capital: String?) -> String? {
@@ -41,9 +41,18 @@ enum KeyboardLayout {
             return small
         }
         if let small = smallTurkishI(for: typed) { return small }
+        // Non-Latin layouts may type letters and brackets with Shift or Caps Lock, on keys that mean something else.
+        // Those that are typed without them stay, also as the system doesn't count some Latin layouts as such.
+        let character = characters(in: latin, modifiers: shift)
+        if isLetterOrBracket(typed), let character, isLetter(typed) || isLetter(character) {
+            let selected = selected()
+            if !canTypeASCII(selected), characters(in: selected, modifiers: []).map(isLetterOrBracket) != true {
+                return smallTurkishI(for: character) ?? (isLetterOrBracket(character) ? character : nil)
+            }
+        }
         // Many layouts for scripts written from right to left have both the other way round. Like the system's
         // shortcuts, they go by the Latin layout.
-        if ["[", "]"].contains(typed), let reference = [latin, us].first(where: { bracket(in: $0) != nil }),
+        if isBracket(typed), let reference = [latin, us].first(where: { bracket(in: $0) != nil }),
            let latinBracket = bracket(in: reference), latinBracket != typed {
             func types(_ character: String, _ layout: TISInputSource?, _ key: UInt16) -> Bool {
                 self.characters(in: layout, keyCode: key, modifiers: shift, keyboard: keyboard) == character
@@ -56,7 +65,6 @@ enum KeyboardLayout {
         if isLetterOrBracket(typed) { return typed }
         // Only letters and brackets. Others, such as the plus sign on the German key beside Ü,
         // would come as a surprise.
-        let character = characters(in: latin, modifiers: shift)
         if let small = smallTurkishI(for: character) { return small }
         if let character, isLetterOrBracket(character) { return character }
         // Dead keys that type nothing are the same in all layouts.
@@ -71,9 +79,20 @@ enum KeyboardLayout {
         return bracket(in: us) ?? typed
     }
 
-    private static func isLetterOrBracket(_ characters: String) -> Bool {
-        characters.range(of: "^[A-Za-z\\[\\]]$", options: .regularExpression) != nil
+    private static func isBracket(_ characters: String) -> Bool { ["[", "]"].contains(characters) }
+
+    private static func isLetter(_ characters: String) -> Bool {
+        characters.range(of: "^[A-Za-z]$", options: .regularExpression) != nil
     }
+
+    /// Whether the system counts the layout as a Latin one. Also if that isn't known.
+    private static func canTypeASCII(_ layout: TISInputSource?) -> Bool {
+        guard let layout, let property = TISGetInputSourceProperty(layout, kTISPropertyInputSourceIsASCIICapable)
+        else { return true }
+        return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(property).takeUnretainedValue())
+    }
+
+    private static func isLetterOrBracket(_ characters: String) -> Bool { isLetter(characters) || isBracket(characters) }
 
     private static func id(of layout: TISInputSource?) -> String? {
         guard let layout, let property = TISGetInputSourceProperty(layout, kTISPropertyInputSourceID) else { return nil }

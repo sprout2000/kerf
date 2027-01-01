@@ -35,6 +35,76 @@ struct MediaSummaryTests {
         }
     }
 
+    /// The system shows them like other pictures if their track is turned on.
+    @Test func picturesOfChaptersAreLeftOut() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let pictures = try await TestVideo.make(seconds: 1, frameDuration: CMTime(value: 1, timescale: 10))
+        let video = try await TestVideo.make(seconds: 1)
+        defer { [folder, pictures, video].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let both = folder.appendingPathComponent("both.mov")
+        try await TestVideo.combine([(video, .video), (pictures, .video)], to: both) { _, _ in }
+        try await TestVideo.makeChapterPictures(in: both)
+        let loaded = try await AVURLAsset(url: both).loadTracks(withMediaType: .video)
+        for track in loaded { try #require(try await track.load(.isEnabled)) }
+        let summary = await MediaSummary.describe(AVURLAsset(url: both))
+        #expect(summary == "H.264 64×64 30 fps", "\(summary)")
+    }
+
+    /// The app uses the first track that is turned on, whatever it is.
+    @Test(arguments: [(false, "H.264 64×64 10 fps"), (true, "H.264 64×64 10 fps · H.264 64×64 30 fps")])
+    func picturesOfChaptersAreListedIfTheyComeFirst(isVideoEnabled: Bool, expected: String) async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        let pictures = try await TestVideo.make(seconds: 1, frameDuration: CMTime(value: 1, timescale: 10))
+        let video = try await TestVideo.make(seconds: 1)
+        defer { [folder, pictures, video].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let both = folder.appendingPathComponent("both.mov")
+        try await TestVideo.combine([(pictures, .video), (video, .video)], to: both) { i, track in
+            track.isEnabled = i == 0 || isVideoEnabled
+        }
+        let movie = AVMutableMovie(url: both)
+        let tracks = try await movie.loadTracks(withMediaType: .video)
+        tracks[1].addTrackAssociation(to: tracks[0], type: .chapterList)
+        try movie.writeHeader(to: both, fileType: .mov, options: .addMovieHeaderToDestination)
+        let asset = AVURLAsset(url: both)
+        try #require(try await !Exporter.chapterTrackIDs(of: asset).isEmpty)
+        let summary = await MediaSummary.describe(asset)
+        #expect(summary == expected, "\(summary)")
+    }
+
+    /// As in podcasts. The app shows them then.
+    @Test func picturesOfChaptersAreListedWithoutAnotherVideo() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let movie = try await TestVideo.makeWithSound(seconds: 1, compressed: true, in: folder)
+        let podcast = folder.appendingPathComponent("podcast.mov")
+        try await TestVideo.combine([(movie, .audio), (movie, .video)], to: podcast) { _, _ in }
+        try await TestVideo.makeChapterPictures(of: .audio, in: podcast)
+        let asset = AVURLAsset(url: podcast)
+        try #require(try await !Exporter.chapterTrackIDs(of: asset).isEmpty)
+        let summary = await MediaSummary.describe(asset)
+        #expect(summary.contains("H.264 64×64 30 fps"), "\(summary)")
+    }
+
+    @Test func aMissingSizeIsTakenFromThePictures() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try TestVideo.makeWithOpenKeyframes(in: folder)
+        let expected = await MediaSummary.describe(AVURLAsset(url: url))
+        try TestVideo.removeSize(of: url)
+        let asset = AVURLAsset(url: url)
+        try #require(try await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize) == .zero)
+        #expect(await MediaSummary.describe(asset) == expected)
+    }
+
+    @Test func commonCodecsHaveTheirNames() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let summary = await MediaSummary.describe(AVURLAsset(url: try TestVideo.makeAV1(in: folder)))
+        #expect(summary.hasPrefix("AV1 "), "\(summary)")
+        #expect(MediaSummary.codecName(kCMVideoCodecType_MPEG2Video) == "MPEG-2")
+        #expect(MediaSummary.codecName(kAudioFormatMPEG4AAC_ELD) == "AAC")
+    }
+
     /// The system tells the size without the shape of the pixels for transport streams only.
     @Test func sizesAreThoseOnScreenInAllFormats() async throws {
         let folder = try TestVideo.makeTemporaryFolder()
@@ -73,7 +143,8 @@ struct MediaSummaryTests {
     /// Some old codecs have codes with control characters.
     @Test func unknownCodecsHaveReadableNames() {
         #expect(MediaSummary.codecName(kAudioFormatDVIIntelIMA) == "?")
-        #expect(MediaSummary.codecName(kAudioFormatMPEGLayer3) == ".mp3")
+        #expect(MediaSummary.codecName(kAudioFormatMPEGLayer3) == "MP3")
+        #expect(MediaSummary.codecName(0x2E6F_6C64) == ".old")
         #expect(MediaSummary.codecName(kAudioFormatQUALCOMM) == "Qclp")
     }
 }

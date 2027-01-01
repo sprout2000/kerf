@@ -360,11 +360,7 @@ final class ExporterExportTests {
         try await TestVideo.combine([(still, .video), (images, .video)], to: video) { i, track in
             track.isEnabled = i == 0
         }
-        let movie = AVMutableMovie(url: video)
-        let tracks = try await movie.loadTracks(withMediaType: .video)
-        try #require(tracks.count == 2)
-        tracks[0].addTrackAssociation(to: tracks[1], type: .chapterList)
-        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
+        try await TestVideo.makeChapterPictures(in: video)
 
         let output = folder.appendingPathComponent("merged.\(ext)")
         #expect(try await exportWithGap(video, to: output, type, placements: [.unchanged, .frameEnd]) == 2)

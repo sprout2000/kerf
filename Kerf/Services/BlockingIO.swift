@@ -62,7 +62,8 @@ enum BlockingIO {
         } onCancel: {
             if cancelsAtOnce { task.cancel() }
             Task {
-                try? await Task.sleep(for: limit)
+                // The time that the Mac sleeps doesn't count: nothing is cleaned up then.
+                try? await Task.sleep(for: limit, clock: .suspending)
                 // First, so that the result of a task that was stopped doesn't count.
                 wait.cancel()
                 task.cancel()
