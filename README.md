@@ -1,4 +1,4 @@
-# 🎬 Kerf
+# <img alt="" src="./Kerf/Assets.xcassets/AppIcon.appiconset/icon_128x128.png" width="40" height="40" align="center"> Kerf
 
 A lossless video cutter for macOS, built with SwiftUI and AVFoundation.
 Inspired by [LosslessCut](https://github.com/mifi/lossless-cut).
