@@ -346,6 +346,16 @@ enum TestVideo {
         try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
     }
 
+    /// Makes the second video track of a MOV file the pictures of the chapters of the first track with this type.
+    static func makeChapterPictures(of type: AVMediaType = .video, in video: URL) async throws {
+        let movie = AVMutableMovie(url: video)
+        let first = try #require(try await movie.loadTracks(withMediaType: type).first)
+        let pictures = try #require(try await movie.loadTracks(withMediaType: .video).last)
+        try #require(first != pictures)
+        first.addTrackAssociation(to: pictures, type: .chapterList)
+        try movie.writeHeader(to: video, fileType: .mov, options: .addMovieHeaderToDestination)
+    }
+
     /// Writes a movie with the first track of the given type from each source.
     static func combine(_ sources: [(url: URL, type: AVMediaType)], to output: URL,
                         configure: @Sendable (Int, AVMutableCompositionTrack) -> Void) async throws {

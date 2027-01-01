@@ -7,7 +7,10 @@ enum MediaSummary {
     static func describe(_ asset: AVAsset) async -> String {
         let tracks = (try? await asset.load(.tracks)) ?? []
         var parts: [String] = []
-        let shownVideo = (try? await shownVideoTracks(in: tracks)) ?? tracks
+        let allShownVideo = (try? await shownVideoTracks(in: tracks)) ?? tracks.filter { $0.mediaType == .video }
+        // Without pictures of chapters, unless they come first: that's the track that the app uses.
+        let chapters = (try? await Exporter.chapterTrackIDs(of: asset)) ?? []
+        let shownVideo = allShownVideo.filter { $0 == allShownVideo.first || !chapters.contains($0.trackID) }
         for track in tracks where track.mediaType != .video || shownVideo.contains(track) {
             guard let loaded = try? await track.load(.formatDescriptions, .naturalSize, .preferredTransform),
                   let format = loaded.0.first
@@ -18,7 +21,9 @@ enum MediaSummary {
                 .joined(separator: "/")
             switch track.mediaType {
             case .video:
-                let size = await shownSize(of: track, loaded.1, format)
+                // Some files don't say how large the track is.
+                let size = loaded.1 == .zero ? format.presentationDimensions()
+                    : await shownSize(of: track, loaded.1, format)
                 let rect = CGRect(origin: .zero, size: size).applying(loaded.2)
                 parts.append(picture(codec: codec, size: rect.size, fps: try? await FrameStepper.frameRate(of: track)))
             case .audio:
@@ -61,7 +66,16 @@ enum MediaSummary {
         case kCMVideoCodecType_AppleProRes422, kCMVideoCodecType_AppleProRes422HQ,
              kCMVideoCodecType_AppleProRes422LT, kCMVideoCodecType_AppleProRes422Proxy,
              kCMVideoCodecType_AppleProRes4444, kCMVideoCodecType_AppleProRes4444XQ: return "ProRes"
-        case kAudioFormatMPEG4AAC: return "AAC"
+        case kCMVideoCodecType_AV1: return "AV1"
+        case kCMVideoCodecType_VP9: return "VP9"
+        case kCMVideoCodecType_MPEG2Video: return "MPEG-2"
+        case kCMVideoCodecType_MPEG4Video: return "MPEG-4"
+        case kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_LD, kAudioFormatMPEG4AAC_ELD, kAudioFormatMPEG4AAC_HE,
+             kAudioFormatMPEG4AAC_HE_V2: return "AAC"
+        case kAudioFormatMPEGLayer2: return "MP2"
+        case kAudioFormatMPEGLayer3: return "MP3"
+        case kAudioFormatOpus: return "Opus"
+        case kAudioFormatFLAC: return "FLAC"
         case kAudioFormatLinearPCM: return "PCM"
         case kAudioFormatAppleLossless: return "ALAC"
         case kAudioFormatAC3: return "AC-3"

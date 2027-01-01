@@ -1600,8 +1600,9 @@ final class EditorModel: ObservableObject {
         // Its Export button would still start one.
         isExportSheetPresented = false
         cancelExport()
-        let deadline = ContinuousClock.now + limit
-        while isExporting || isSavingSnapshots, ContinuousClock.now < deadline {
+        // The time that the Mac sleeps doesn't count.
+        let deadline = SuspendingClock.now + limit
+        while isExporting || isSavingSnapshots, SuspendingClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
     }

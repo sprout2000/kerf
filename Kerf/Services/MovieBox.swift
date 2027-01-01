@@ -49,7 +49,10 @@ struct MovieHeaderBackup {
                 throw CocoaError(.fileReadCorruptFile)
             }
             try handle.seek(toOffset: offset)
-            parts.append((offset, try handle.read(upToCount: Int(box.type == "mdat" ? min(box.size, 16) : box.size)) ?? Data()))
+            let length = Int(box.type == "mdat" ? min(box.size, 16) : box.size)
+            let data = try handle.read(upToCount: length) ?? Data()
+            guard data.count == length else { throw CocoaError(.fileReadCorruptFile) }
+            parts.append((offset, data))
             offset += box.size
         }
     }
@@ -62,5 +65,7 @@ struct MovieHeaderBackup {
             try handle.write(contentsOf: part.data)
         }
         try handle.truncate(atOffset: fileSize)
+        // Network drives may only tell now that writing failed.
+        try handle.close()
     }
 }
