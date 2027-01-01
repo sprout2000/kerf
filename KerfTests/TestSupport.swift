@@ -455,6 +455,16 @@ enum TestVideo {
         try data.write(to: video)
     }
 
+    /// Makes the file say that its track has no width and height.
+    static func removeSize(of video: URL) throws {
+        var data = try Data(contentsOf: video)
+        let header = try #require(data.range(of: Data("tkhd".utf8))).lowerBound - 4
+        // They are the last fields.
+        let end = header + Int(data.number(at: header))
+        data.replaceSubrange(end - 8..<end, with: Data(count: 8))
+        try data.write(to: video)
+    }
+
     /// Makes the last frame last for no time, although the video goes on. It must have had another length than the
     /// one before it.
     static func removeLastDuration(of video: URL) throws {

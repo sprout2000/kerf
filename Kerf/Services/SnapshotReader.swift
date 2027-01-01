@@ -17,22 +17,32 @@ enum SnapshotReader {
         }
     }
 
-    static func image(of asset: AVAsset, _ frame: Frame) async throws -> CGImage {
+    /// `patience` is how long to wait for the way that is right more often before trying the other one.
+    static func image(of asset: AVAsset, _ frame: Frame, patience: Duration = .seconds(3)) async throws -> CGImage {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
+        @Sendable func picture(from decodingStart: CMTime?) async -> CGImage? {
+            guard let start = frame.start, let decodingStart, decodingStart < start else { return nil }
+            return try? await image(of: asset, ofFrameAt: start, readingFrom: decodingStart)
+        }
+        // The generator starts to decode at the keyframe that some frames of videos with open GOPs are stored after.
+        // But they also need the GOP before. In some H.264 videos, the result is a broken picture, not an error.
+        // These are only a few frames. But without an IDR frame before them, the reader may never return.
+        let reading = Task { await picture(from: frame.decodingStart) }
+        let limit = Task {
+            try await Task.sleep(for: patience)
+            reading.cancel()
+        }
+        defer { limit.cancel() }
+        if let image = await reading.value { return image }
         do {
             return try await generator.image(at: frame.time).image
         } catch {
-            // The generator starts to decode at the keyframe that some frames of HEVC videos with open GOPs are
-            // stored after. But they also need the GOP before.
             guard let start = frame.start else { throw error }
-            func picture(from decodingStart: CMTime?) async -> CGImage? {
-                guard let decodingStart, decodingStart < start else { return nil }
-                return try? await image(of: asset, ofFrameAt: start, readingFrom: decodingStart)
-            }
-            if let image = await picture(from: frame.decodingStart) { return image }
+            // It may only have been slow. Now there's no other way.
+            if reading.isCancelled, let image = await picture(from: frame.decodingStart) { return image }
             // In H.264 videos with open GOPs, it often can't decode any other frame of the GOP either.
             if let image = await picture(from: try? await lastIDRFrame(of: asset, upTo: start)) { return image }
             throw error
@@ -67,7 +77,9 @@ enum SnapshotReader {
         composition.sourceTrackIDForFrameTiming = track.trackID
         // Unlike that of a file, the size of a composition doesn't take the rotation into account.
         let rotated = CGRect(origin: .zero, size: shownSize).applying(transform)
-        composition.renderSize = CGSize(width: abs(rotated.width), height: abs(rotated.height))
+        // The reader would raise an exception. Some files don't say how large the track is.
+        guard rotated.width > 0, rotated.height > 0 else { return nil }
+        composition.renderSize = rotated.size
         // As exact as what the generator returns.
         let hasDeepColor = formats.contains { ($0.extensions[.bitsPerComponent]?.propertyListRepresentation as? Int ?? 8) > 8 }
         let pixelFormat = hasDeepColor ? kCVPixelFormatType_64RGBALE : kCVPixelFormatType_32BGRA
@@ -83,6 +95,7 @@ enum SnapshotReader {
             reader.timeRange = CMTimeRange(start: decodingStart, end: start + KeyframeScanner.roundingGap)
             guard reader.startReading() else { return nil }
             defer { reader.cancelReading() }
+            func distance(_ sample: CMSampleBuffer) -> CMTime { CMTimeAbsoluteValue(sample.presentationTimeStamp - start) }
             var last: CMSampleBuffer?
             var isAtEnd = false
             while !isCancelled(), !isAtEnd {
@@ -90,12 +103,15 @@ enum SnapshotReader {
                 autoreleasepool {
                     let sample = output.copyNextSampleBuffer()
                     isAtEnd = sample == nil
-                    if sample?.imageBuffer != nil { last = sample }
+                    guard let sample, sample.imageBuffer != nil else { return }
+                    // The next one may start right after it.
+                    if let last, distance(last) <= distance(sample) { return }
+                    last = sample
                 }
             }
             // The reader leaves out damaged frames without an error.
             guard reader.status == .completed, let last, let picture = last.imageBuffer,
-                  CMTimeAbsoluteValue(last.presentationTimeStamp - start) <= KeyframeScanner.roundingGap
+                  distance(last) <= KeyframeScanner.roundingGap
             else { return nil }
             var image: CGImage?
             VTCreateCGImageFromCVPixelBuffer(picture, options: nil, imageOut: &image)
