@@ -642,17 +642,9 @@ final class KeyframeScannerTests: Sendable {
         let video = try copyOfSource()
         try await TestVideo.damage(video, 0.7..<0.8)
         var frames = try await TestVideo.samples(of: video, .video)
+        frames[27].sampleAttachments[0][.notSync] = true
+        frames[27].sampleAttachments[0][.partialSync] = true
         frames.swapAt(26, 27)
-        for index in frames.indices {
-            let frame = frames[index]
-            let timing = CMSampleTimingInfo(duration: frame.duration, presentationTimeStamp: frame.presentationTimeStamp,
-                                            decodeTimeStamp: CMTime(value: CMTimeValue(index), timescale: 30))
-            let isSync = !(frame.sampleAttachments[0][.notSync] as? Bool ?? false)
-            frames[index] = try CMSampleBuffer(copying: frame, withNewTiming: [timing])
-            frames[index].sampleAttachments[0][.notSync] = !isSync
-        }
-        frames[26].sampleAttachments[0][.notSync] = true
-        frames[26].sampleAttachments[0][.partialSync] = true
         var damage = KeyframeScanner.Damage()
         frames.forEach { damage.add($0) }
         let parts = KeyframeScanner.merged(damage.parts)
