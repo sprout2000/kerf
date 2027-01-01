@@ -858,6 +858,29 @@ final class ExporterExportTests {
         await #expect(throws: Exporter.WrongFrames.self) { try await check(acceptsEarlyFrames: false) }
     }
 
+    /// As in most videos.
+    @Test(arguments: [(count: 1, kept: 0.25, isRight: true), (6, 0.25, false), (8, 0.6, true)])
+    func anEarlyFrameThatCutsAVeryShortOneShorterIsAccepted(count: Int, kept: Double, isRight: Bool) async throws {
+        // The size of a keyframe differs from that of the one before, which the single frame is. Or all are keyframes.
+        let (interval, first) = count == 1 ? (15, 74.0) : (1, 60.0)
+        let video = try await TestVideo.make(seconds: 4, keyframeInterval: interval, keepsFrameOrder: true)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let asset = AVURLAsset(url: video)
+        func frames(_ start: Double, _ end: Double) -> CMTimeRange { range(start / 30, end / 30) }
+        let expected = try await Exporter.makeComposition(
+            asset: asset, ranges: [range(0, 1), frames(first - 2, 90)], placement: .unchanged)
+        // The next frame already comes after this part of each.
+        let end = first + Double(count)
+        let early = try await Exporter.makeComposition(
+            asset: asset, ranges: [range(0, 1), frames(first - 2, first + kept), frames(first + 1, end + 1 - kept), frames(end, 90)],
+            placement: .unchanged)
+        let output = folder.appendingPathComponent("early.mov")
+        try await Exporter.export(asset: early, timeRange: nil, to: output, fileType: .mov) { _ in }
+        try await expectFrames(in: output, of: expected, from: asset, toBeRight: isRight, acceptsEarlyFrames: true)
+        // Only the middle counts here.
+        try await expectFrames(in: output, of: expected, from: asset, toBeRight: kept > 0.5)
+    }
+
     /// One is hard to notice, but not many in a row.
     @Test func manyShortFramesInARowMustNotBeEarly() async throws {
         // Each frame is shown for 60 ms, and is a keyframe.
@@ -1084,6 +1107,61 @@ final class ExporterExportTests {
         let dates = try await AVURLAsset(url: output).load(.metadata).filter { $0.commonKey == .commonKeyCreationDate }
         #expect(dates.count == 1)
         #expect(try await dates.first?.load(.stringValue) == incomplete)
+    }
+
+    /// The system ignores these, so the one in the header has to do.
+    @Test(arguments: ["20200503", "2020/05/03", "2020-05", "2020"])
+    func theHeaderDateIsKeptDespiteATagInAnotherForm(tag: String) async throws {
+        let made = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: made) }
+        let video = try await Exporter.export(asset: AVURLAsset(url: made), timeRange: nil,
+                                              metadata: [TestVideo.metadataItem(.iTunesMetadataReleaseDate, tag)],
+                                              to: FollowedItem(folder), name: "tagged.mp4", fileType: .mp4) { _ in }
+        let date = Date(timeIntervalSince1970: 1_546_398_245)
+        try TestVideo.setHeaderDate(of: video, to: date)
+        let asset = AVURLAsset(url: video)
+        try #require(try await asset.load(.metadata).contains { $0.identifier == .iTunesMetadataReleaseDate })
+        for fileType in [AVFileType.mov, .mp4] {
+            let output = folder.appendingPathComponent("dated.\(fileType == .mov ? "mov" : "mp4")")
+            try await Exporter.export(asset: asset, timeRange: range(0.5, 1.5), to: output, fileType: fileType) { _ in }
+            let exported = try await AVURLAsset(url: output).load(.creationDate)?.load(.dateValue)
+            #expect(exported == date, "\(fileType.rawValue)")
+        }
+    }
+
+    /// The date in the header of an M4V file is that of the export.
+    @Test(arguments: [("m4v", AVFileType.mov), ("mp4", .m4v)])
+    func aReleaseDateInAnotherFormStaysTheOnlyDateOfAnM4VFile(source: String, fileType: AVFileType) async throws {
+        let made = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: made) }
+        let video = try await Exporter.export(asset: AVURLAsset(url: made), timeRange: nil,
+                                              metadata: [TestVideo.metadataItem(.iTunesMetadataReleaseDate, "2010-05")],
+                                              to: FollowedItem(folder), name: "tagged.\(source)",
+                                              fileType: source == "m4v" ? .m4v : .mp4) { _ in }
+        let output = folder.appendingPathComponent("output.\(fileType == .m4v ? "m4v" : "mov")")
+        try await Exporter.export(asset: AVURLAsset(url: video), timeRange: range(0.5, 1.5), to: output, fileType: fileType) { _ in }
+        let metadata = try await AVURLAsset(url: output).load(.metadata)
+        let dates = metadata.filter { $0.identifier == .iTunesMetadataReleaseDate }
+        #expect(dates.count == 1)
+        #expect(try await dates.first?.load(.stringValue) == "2010-05")
+        #expect(!metadata.contains { $0.commonKey == .commonKeyCreationDate })
+    }
+
+    /// A year after it doesn't replace the date.
+    @Test func theCompleteOneOfSeveralReleaseDatesIsKept() async throws {
+        let made = try await TestVideo.make(seconds: 2)
+        defer { try? FileManager.default.removeItem(at: made) }
+        let video = try await Exporter.export(
+            asset: AVURLAsset(url: made), timeRange: nil,
+            metadata: ["2020-05-03", "2020"].map { TestVideo.metadataItem(.iTunesMetadataReleaseDate, $0) },
+            to: FollowedItem(folder), name: "tagged.mp4", fileType: .mp4) { _ in }
+        let asset = AVURLAsset(url: video)
+        try #require(try await asset.load(.metadata).filter { $0.identifier == .iTunesMetadataReleaseDate }.count == 2)
+        let output = folder.appendingPathComponent("output.mov")
+        try await Exporter.export(asset: asset, timeRange: range(0.5, 1.5), to: output, fileType: .mov) { _ in }
+        let dates = try await AVURLAsset(url: output).load(.metadata).filter { $0.commonKey == .commonKeyCreationDate }
+        #expect(dates.count == 1)
+        #expect(try await dates.first?.load(.stringValue)?.hasPrefix("2020-05-03") == true)
     }
 
     /// Only one date, with its time zone, although the header has one as well.

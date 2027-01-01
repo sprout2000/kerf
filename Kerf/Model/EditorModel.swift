@@ -438,19 +438,20 @@ final class EditorModel: ObservableObject {
         func isMovie(_ url: URL) -> Bool { contentType(url)?.conforms(to: .movie) == true }
         // Some movies can't be played, such as WebM. The list has audio types too.
         let playableTypes = AVURLAsset.audiovisualTypes().compactMap { UTType($0.rawValue) }.filter { $0.conforms(to: .movie) }
+        func isCamcorderVideo(_ url: URL) -> Bool { Self.camcorderExtensions.contains(url.pathExtension.lowercased()) }
         func isVideo(_ url: URL) -> Bool {
-            Self.camcorderExtensions.contains(url.pathExtension.lowercased())
-                || contentType(url).map(playableTypes.contains) ?? false
+            // Other files end in `.mod` too, such as music.
+            contentType(url).map(playableTypes.contains) ?? false || isCamcorderVideo(url) && url.pathExtension.lowercased() != "mod"
         }
         // Aliases have no usable extension: what the Finder adds to the name follows it, in some languages
         // without a space, as in “movのエイリアス”. The system doesn't know MKV, just like subtitles.
         func mayBeVideo(_ url: URL) -> Bool {
             let ext = url.pathExtension
-            return isVideo(url) || isMovie(url) || contentType(url) == nil || ext.lowercased() == "mkv" || !ext.allSatisfy(\.isASCII)
+            return isMovie(url) || isCamcorderVideo(url) || contentType(url) == nil || ext.lowercased() == "mkv" || !ext.allSatisfy(\.isASCII)
         }
         let files = urls.filter { $0.isFileURL && !$0.hasDirectoryPath }
         // A movie that can't be played is still what the error should name, rather than a file without an extension.
-        guard let url = files.first(where: isVideo) ?? files.first(where: isMovie) ?? files.first(where: mayBeVideo)
+        guard let url = files.first(where: isVideo) ?? files.first(where: isCamcorderVideo) ?? files.first(where: isMovie) ?? files.first(where: mayBeVideo)
                 ?? files.first ?? urls.first else { return false }
         return open(url, ignoringOthers: files.filter(mayBeVideo).count > 1)
     }

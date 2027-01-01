@@ -46,8 +46,8 @@ enum SnapshotReader {
     }
 
     /// Decodes everything from `decodingStart` up to the frame that appears at `start`. Nil if that one has no picture.
-    private static func image(of asset: AVAsset, ofFrameAt start: CMTime,
-                              readingFrom decodingStart: CMTime) async throws -> CGImage? {
+    static func image(of asset: AVAsset, ofFrameAt start: CMTime,
+                      readingFrom decodingStart: CMTime) async throws -> CGImage? {
         guard let track = try await MediaSummary.shownVideoTracks(in: asset.load(.tracks)).first else { return nil }
         // The generator only shows the first track, too. With the others, the picture could be larger, and the reader
         // would need them all.
@@ -56,13 +56,17 @@ enum SnapshotReader {
         let (timeRange, size, transform, formats) = try await track.load(
             .timeRange, .naturalSize, .preferredTransform, .formatDescriptions)
         try only.insertTimeRange(timeRange, of: track, at: timeRange.start)
-        only.preferredTransform = transform
+        // Streams need the shape of the pixels as well.
+        let shownSize = await MediaSummary.shownSize(of: track, size, formats.first)
+        let scale = size.width > 0 && size.height > 0
+            ? CGAffineTransform(scaleX: shownSize.width / size.width, y: shownSize.height / size.height) : .identity
+        only.preferredTransform = scale.concatenating(transform)
         // Rotates the picture and applies the shape of the pixels, like the generator.
         let composition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: shown)
         // With several video tracks, the pictures would come at a constant rate otherwise.
         composition.sourceTrackIDForFrameTiming = track.trackID
         // Unlike that of a file, the size of a composition doesn't take the rotation into account.
-        let rotated = CGRect(origin: .zero, size: size).applying(transform)
+        let rotated = CGRect(origin: .zero, size: shownSize).applying(transform)
         composition.renderSize = CGSize(width: abs(rotated.width), height: abs(rotated.height))
         // As exact as what the generator returns.
         let hasDeepColor = formats.contains { ($0.extensions[.bitsPerComponent]?.propertyListRepresentation as? Int ?? 8) > 8 }
