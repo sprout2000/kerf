@@ -14,8 +14,12 @@ struct UnreadableSoundTests {
                 box("minf", box("stbl", box(sizes, Data(count: 8) + Data(bigEndian: samples))))))
     }
 
-    private func fragment(_ ids: [UInt8]) -> Data {
-        box("moof", Data(ids.map { box("traf", box("tfhd", Data(count: 7) + [$0])) }.joined())) + box("mdat", Data(count: 9))
+    /// `empty` are tracks that it names, but has no samples of.
+    private func fragment(_ ids: [UInt8], empty: [UInt8] = []) -> Data {
+        let parts = (ids + empty).map { id in
+            box("traf", box("tfhd", Data(count: 7) + [id]), box("trun", Data(count: 7) + [ids.contains(id) ? 1 : 0]))
+        }
+        return box("moof", Data(parts.joined())) + box("mdat", Data(count: 9))
     }
 
     /// Of a file with video and sound.
@@ -81,6 +85,19 @@ struct UnreadableSoundTests {
         try (fragmentedHeader + fragment([1]) + fragment(hasSound ? [1, 2] : [1])).write(to: file)
         #expect(UnreadableSound.exists(in: file, besides: [1]) == hasSound)
         #expect(!UnreadableSound.exists(in: file, besides: [1, 2]))
+        try (fragmentedHeader + fragment([1], empty: [2]) + fragment(hasSound ? [1, 2] : [1], empty: hasSound ? [] : [2]))
+            .write(to: file)
+        #expect(UnreadableSound.exists(in: file, besides: [1]) == hasSound)
+    }
+
+    /// Only so many are read, so it isn't clear whether any comes later. Better a warning too many.
+    @Test func soundOfLongFragmentedFilesMayStartLate() throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("fragmented.mp4")
+        let empty = Data(repeatElement(fragment([1], empty: [2]), count: 150).joined())
+        try (fragmentedHeader + empty + fragment([1, 2])).write(to: file)
+        #expect(UnreadableSound.exists(in: file, besides: [1]))
     }
 
     /// The sizes of the samples can also be in a compact box, or left out if there are none.
@@ -166,7 +183,7 @@ struct UnreadableSoundTests {
         }
     }
 
-    /// Only these tell what is in private data.
+    /// These tell what is in private data.
     @Test(arguments: [
         ([0x7F, 2, 0x15, 0], true),  // AC-4 in European broadcasts
         ([0x7F, 2, 0x0E, 0], true),  // DTS-HD
@@ -184,11 +201,22 @@ struct UnreadableSoundTests {
         #expect(try hasUnreadableSound(stream, besides: [0x101]) == isSound)
     }
 
+    /// FFmpeg lists MPEG sound in M2TS files like this. Only the stream IDs of its packets tell.
+    @Test(arguments: [(UInt8(0xC0), true), (0xDF, true), (0xBD, false), (0xE0, false)])
+    func mpegSoundListedAsPrivateDataIsRecognized(streamID: UInt8, isSound: Bool) throws {
+        let table = programTable([(0x1B, 1, []), (0x06, 2, [])])
+        let stream = stream(tables: [packet(0x20, [0] + table)], sound: []) + packet(0x102, [0, 0, 1, streamID])
+        #expect(try hasUnreadableSound(stream, besides: [0x101]) == isSound)
+        #expect(try !hasUnreadableSound(stream, besides: [0x101, 0x102]))
+    }
+
     /// As from a recording that starts with something else, or that lost a part.
     @Test func soundIsFoundIfThePacketsAreMoved() throws {
         let table = programTable([(0x1B, 1, []), (0x82, 2, [])])
         let stream = stream(tables: [packet(0x20, [0] + table)], sound: [0x102])
         #expect(try hasUnreadableSound(Data(count: 700) + stream, besides: [0x101]))
+        // Such as the answer of a server.
+        #expect(try hasUnreadableSound(Data(repeating: 0x41, count: 1200) + stream, besides: [0x101]))
         // The first packets are fine, so that the stream is recognized.
         let start = Data((0..<5).map { _ in packet(0x1FFF, []) }.joined())
         for lost in [50, 187] {
