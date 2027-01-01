@@ -23,6 +23,10 @@ func wait(for what: Comment, until condition: () -> Bool) async throws {
 /// A window with a SwiftUI view, not on screen yet. Close it at the end of the test.
 @MainActor
 func makeWindow(showing view: some View, width: CGFloat, height: CGFloat) -> (window: NSWindow, view: NSView) {
+    // SwiftUI only makes its accessibility elements if something uses them, and on GitHub Actions nothing does.
+    // VoiceOver sets this attribute, too. The method is deprecated, but nothing replaces it.
+    NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true as NSNumber,
+                  with: "AXEnhancedUserInterface" as NSString)
     let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: height),
                           styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
