@@ -26,6 +26,8 @@ enum UnreadableSound {
     private struct Program: Hashable {
         var all: Set<CMPersistentTrackID> = []
         var sound: Set<CMPersistentTrackID> = []
+        /// What the table of a stream doesn't tell the kind of.
+        var unknown: Set<CMPersistentTrackID> = []
     }
 
     // MARK: - Movies
@@ -92,22 +94,40 @@ enum UnreadableSound {
         }
         guard !withoutData.isEmpty else { return program }
 
+        func hasSamples(_ part: MovieBox) throws -> Bool {
+            var found = false
+            try forEachBox(in: part.content) { run in
+                // After the version and flags.
+                if run.type == "trun" {
+                    found = try MovieBox.number(read(8, at: run.content.lowerBound, of: file).suffix(4)) > 0
+                }
+                return !found
+            }
+            return found
+        }
         var found: Set<CMPersistentTrackID> = []
+        // Some fragments only say that a track has nothing for a while.
+        var empty: Set<CMPersistentTrackID> = []
         var fragments = 0
         try forEachBox(in: whole) { fragment in
             guard fragment.type == "moof" else { return true }
             try forEachBox(in: fragment.content) { part in
                 if part.type == "traf", let header = try content("tfhd", in: part.content) {
                     // After the version and flags.
-                    let id = try MovieBox.number(read(8, at: header.lowerBound, of: file).suffix(4))
-                    found.insert(CMPersistentTrackID(truncatingIfNeeded: id))
+                    let number = try MovieBox.number(read(8, at: header.lowerBound, of: file).suffix(4))
+                    let id = CMPersistentTrackID(truncatingIfNeeded: number)
+                    if withoutData.contains(id), !found.contains(id) {
+                        if try hasSamples(part) { found.insert(id) } else { empty.insert(id) }
+                    }
                 }
                 return true
             }
             fragments += 1
-            return fragments < fragmentsToRead && !withoutData.isSubset(of: found)
+            // The sound may still start later.
+            if fragments == fragmentsToRead { found.formUnion(empty) }
+            return fragments < fragmentsToRead && found != withoutData
         }
-        program.sound.formUnion(withoutData.intersection(found))
+        program.sound.formUnion(found)
         return program
     }
 
@@ -162,6 +182,9 @@ enum UnreadableSound {
     /// Enough for the tables and some sound at any usual data rate.
     private static let lengthToRead = 8 << 20
 
+    /// The types of the boxes that movies start with.
+    private static let movieStarts: Set = ["ftyp", "styp", "moov", "moof", "mdat", "wide", "free", "skip", "pnot", "uuid"]
+
     /// The programs of a transport stream, with the sound that is found at its start. Nil for other files.
     private static func streamPrograms(in file: some SeekableFile, startingWith beginning: [UInt8]) throws -> [Program]? {
         func packets(in beginning: [UInt8]) -> (start: Int, length: Int)? {
@@ -172,8 +195,8 @@ enum UnreadableSound {
             }
             return nil
         }
-        // Movies start with a box, whose type has letters. In streams, there may be more data before the first packet.
-        let isMovie = beginning.count >= 8 && beginning[4..<8].allSatisfy { (0x20...0x7E).contains($0) }
+        // In streams, there may be more data before the first packet, even text.
+        let isMovie = beginning.count >= 8 && movieStarts.contains(String(decoding: beginning[4..<8], as: UTF8.self))
         guard let found = try packets(in: beginning) ?? (isMovie ? nil : packets(in: read(1 << 16, at: 0, of: file)))
         else { return nil }
         return try programs(in: read(lengthToRead, at: 0, of: file), from: found.start, packetLength: found.length)
@@ -195,6 +218,8 @@ enum UnreadableSound {
         // Several can share an ID, and their tables may change.
         var programs: Set<Program> = []
         var heard: Set<CMPersistentTrackID> = []
+        // Only MPEG sound has these stream IDs. FFmpeg lists it as private data in M2TS files.
+        var heardAsMPEG: Set<CMPersistentTrackID> = []
         /// Reads those that are complete. One may follow right after another.
         func readTables(_ id: Int) {
             guard var rest = tables[id]?[...] else { return }
@@ -248,12 +273,16 @@ enum UnreadableSound {
             } else if isStart, payload.count >= 4 {
                 // Other data, such as marks for ads, may have the same types as sound.
                 let first = Array(payload.prefix(4))
-                if first[..<3] == [0, 0, 1], (0xC0...0xDF).contains(first[3]) || [0xBD, 0xFD].contains(first[3]) {
+                let isMPEG = (0xC0...0xDF).contains(first[3])
+                if first[..<3] == [0, 0, 1], isMPEG || [0xBD, 0xFD].contains(first[3]) {
                     heard.insert(CMPersistentTrackID(id))
+                    if isMPEG { heardAsMPEG.insert(CMPersistentTrackID(id)) }
                 }
             }
         }
-        return programs.map { Program(all: $0.all, sound: $0.sound.intersection(heard)) }
+        return programs.map {
+            Program(all: $0.all, sound: $0.sound.intersection(heard).union($0.unknown.intersection(heardAsMPEG)))
+        }
     }
 
     /// The streams that the table of a program lists.
@@ -266,7 +295,11 @@ enum UnreadableSound {
             let end = offset + 5 + number(at: offset + 3, of: table, bits: 12)
             guard end <= table.endIndex else { break }
             program.all.insert(id)
-            if isSound(type: table[offset], descriptors: table[offset + 5..<end]) { program.sound.insert(id) }
+            if isSound(type: table[offset], descriptors: table[offset + 5..<end]) {
+                program.sound.insert(id)
+            } else if table[offset] == 0x06 {
+                program.unknown.insert(id)
+            }
             offset = end
         }
         return program
@@ -276,7 +309,7 @@ enum UnreadableSound {
         switch type {
         // MPEG, AAC, and what discs and broadcasts use for PCM, AC-3, DTS, and others. The last two are for commentaries.
         case 0x03, 0x04, 0x0F, 0x11, 0x1C, 0x2D, 0x80...0x8A, 0xA1, 0xA2: return true
-        // Any private data: only the descriptors tell.
+        // Any private data: the descriptors tell, or else the stream IDs of the packets.
         case 0x06: break
         default: return false
         }
