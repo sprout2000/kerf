@@ -18,10 +18,7 @@ enum MediaSummary {
                 .joined(separator: "/")
             switch track.mediaType {
             case .video:
-                var size = loaded.1
-                // The system leaves out the shape of the pixels only for transport streams.
-                let shown = format.presentationDimensions()
-                if shown != size, (try? await TransportStream.isStream(track)) == true { size = shown }
+                let size = await shownSize(of: track, loaded.1, format)
                 let rect = CGRect(origin: .zero, size: size).applying(loaded.2)
                 parts.append(picture(codec: codec, size: rect.size, fps: try? await FrameStepper.frameRate(of: track)))
             case .audio:
@@ -31,6 +28,14 @@ enum MediaSummary {
             }
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// The size with square pixels, before any rotation. `natural` is what the system says, which leaves out the shape of
+    /// the pixels only for transport streams.
+    static func shownSize(of track: AVAssetTrack, _ natural: CGSize, _ format: CMFormatDescription?) async -> CGSize {
+        guard let shown = format?.presentationDimensions(), shown != natural,
+              (try? await TransportStream.isStream(track)) == true else { return natural }
+        return shown
     }
 
     /// Without disabled ones, such as those with pictures of chapters. If all are disabled, the first one is shown.

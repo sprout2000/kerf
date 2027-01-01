@@ -227,7 +227,7 @@ macOS plays the AC-3 sound of a merged file about 6 milliseconds too early after
 - Sound that macOS can't read, such as MP3 in MP4 files or DTS, can't be played and is left out. The sidebar and the options say so.
 - **Timecode** is kept only in MOV files, and not if merged ranges have gaps or overlap.
 - **Chapters** are kept in MOV and M4V files, but not in MP4. The additional list of chapters that FFmpeg writes is kept with the right times.
-- **The recording date** is kept, even if it's only in the header of the file. If the file has a tag with an incomplete date, such as a year, only the tag is kept.
+- **The recording date** is kept, even if it's only in the header of the file. If the file has a recording date that is incomplete, such as a year, only that one is kept. A release date, as in M4V files, counts as well if it's complete.
 - The options say so if timecode or chapters will be left out.
 
 ### H.264 videos with open GOPs

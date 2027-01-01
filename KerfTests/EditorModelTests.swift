@@ -339,9 +339,10 @@ final class EditorModelTests {
         #expect(model.open([folder.appendingPathComponent("notes.txt"), clip]))
         try await wait(for: "the video") { model.url == clip }
         #expect(model.errorMessage == nil)
-        #expect(model.open([source, clip]))
+        #expect(model.open([clip, source]))
         try await wait(for: "the message") { model.errorMessage != nil }
-        #expect(model.url == source)
+        // Music and other files can end in `.mod`, too.
+        #expect(model.url == (name == "clip.m2t" ? clip : source))
     }
 
     @Test(arguments: ["other.mkv", "other.webm", "other.wmv", "other.mov alias", "other.movのエイリアス", "other"])
@@ -1979,6 +1980,28 @@ final class EditorModelTests {
             }
         }
         try #require(failed > 0, "The video has no such frames")
+    }
+
+    /// The system leaves it out of the size.
+    @Test func snapshotsOfStreamsKeepTheShapeOfTheirPixels() async throws {
+        let folder = try TestVideo.makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try #require(await model.load(try TestVideo.makeTransportStreamWithWidePixels(in: folder)))
+        let asset = try #require(model.asset)
+        let first = try #require(model.snapshotFrame(at: .zero).start)
+        let frame = model.snapshotFrame(at: CMTime(seconds: model.duration / 2, preferredTimescale: 600))
+        let time = try #require(frame.start)
+        try #require(time > first)
+        let usual = try await SnapshotReader.image(of: asset, frame)
+        let image = try #require(try await SnapshotReader.image(of: asset, ofFrameAt: time, readingFrom: first))
+        try #require(usual.width != usual.height)
+        #expect(image.width == usual.width && image.height == usual.height)
+        // All of the picture is there, rather than a part of it or black next to it.
+        let (bitmap, expected) = (NSBitmapImageRep(cgImage: image), NSBitmapImageRep(cgImage: usual))
+        for x in [1, usual.width / 2, usual.width - 2] {
+            let (shown, wanted) = (try #require(bitmap.colorAt(x: x, y: 4)), try #require(expected.colorAt(x: x, y: 4)))
+            #expect(abs(shown.redComponent - wanted.redComponent) < 0.1, "\(x)")
+        }
     }
 
     @Test func snapshotsAfterTheLastFrameShowThatFrame() async throws {

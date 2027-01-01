@@ -540,7 +540,7 @@ enum Exporter {
             let isRight = try await BlockingIO.run { isCancelled in
                 let early = !acceptsEarlyFrames ? []
                     : earlyFrames(in: exported.frames(), segments: shown, of: original.frames(),
-                                  longerThan: shortestComparedAtEnds.seconds, isCancelled: isCancelled)
+                                  isCancelled: isCancelled)
                         .filter { !overlap(changed, $0.segments) }
                 return showsSameFrames(exported.frames(), shown: shown, of: original.frames(),
                                        early: early, isCancelled: isCancelled)
@@ -573,7 +573,10 @@ enum Exporter {
                 guard next > time else { break }
                 // An early frame only cuts this one short.
                 let place = CMTimeRange(start: time + offset, end: next + offset)
-                let earlyFrame = early.first { $0.cutShort.start == time && place.containsTime($0.time) }
+                var earlyFrame = early.first { $0.cutShort.start == time && place.containsTime($0.time) }
+                // After the middle of a short one, it makes no difference.
+                if let start = earlyFrame?.time, next - time <= shortestComparedAtEnds,
+                   start - place.start > place.end - start { earlyFrame = nil }
                 let end = earlyFrame.map { $0.time - offset } ?? next
                 // Halfway, and near both ends of longer frames, as another one may be shown for only a part of the
                 // time. Not right at the ends, as rounding can move them.
@@ -647,9 +650,9 @@ enum Exporter {
             let (exported, original, segments) = try await framesToCompare(of: track, in: output, source: source)
             let early = try await BlockingIO.run { isCancelled in
                 earlyFrames(in: exported.frames(), segments: segments, of: original.frames(),
-                            longerThan: longestIgnoredGap, isCancelled: isCancelled)
+                            isCancelled: isCancelled)
             }
-            if let first = early.first { times.append(first.time) }
+            if let first = early.first(where: { $0.cutShort.duration.seconds > longestIgnoredGap }) { times.append(first.time) }
         }
         return times.min()
     }
@@ -698,12 +701,9 @@ enum Exporter {
         var segments: [CMTimeRange]
     }
 
-    /// Only looks at frames of the source that are shown for longer than `shortest` seconds.
     private static func earlyFrames(in exported: FrameStepper, segments: [CMTimeMapping], of source: FrameStepper,
-                                    longerThan shortest: Double, isCancelled: () -> Bool) -> [EarlyFrame] {
+                                    isCancelled: () -> Bool) -> [EarlyFrame] {
         var found: [EarlyFrame] = []
-        // How far from the start and end of a frame to look. Shorter mistakes are hard to notice.
-        let margin = CMTime(value: 20, timescale: 1000)
         // How much the start of a frame may differ due to rounding. A wrong one can start just 10 ms later.
         let tolerance = CMTime(value: 3, timescale: 1000)
         // Until when a frame written for an earlier segment may appear. It keeps its distance from the end
@@ -717,19 +717,20 @@ enum Exporter {
             while time + offset < limit, !isCancelled() {
                 let next = min(source.time(from: time, by: 1), segment.source.end)
                 guard next > time else { break }
-                if (next - time).seconds > shortest {
-                    func isEarly(at time: CMTime) -> Bool {
-                        guard let age = source.age(ofFrameAt: time),
-                              let exportedAge = exported.age(ofFrameAt: time + offset) else { return false }
-                        return exportedAge < age - tolerance
-                    }
-                    // Another frame may have come at any time until then, or even before the segment.
-                    if isEarly(at: next - margin) {
-                        let start = isEarly(at: time + margin) ? time + offset
-                            : exported.time(from: time + offset + margin, by: 1)
-                        found.append(EarlyFrame(time: start, cutShort: CMTimeRange(start: time, end: next),
-                                                segments: earlier.map(\.source) + [segment.source]))
-                    }
+                // How far from the start and end of the frame to look. Shorter mistakes are hard to notice.
+                let margin = next - time > shortestComparedAtEnds ? CMTime(value: 20, timescale: 1000)
+                    : CMTimeMultiplyByRatio(next - time, multiplier: 1, divisor: 4)
+                func isEarly(at time: CMTime) -> Bool {
+                    guard let age = source.age(ofFrameAt: time),
+                          let exportedAge = exported.age(ofFrameAt: time + offset) else { return false }
+                    return exportedAge < age - tolerance
+                }
+                // Another frame may have come at any time until then, or even before the segment.
+                if isEarly(at: next - margin) {
+                    let start = isEarly(at: time + margin) ? time + offset
+                        : exported.time(from: time + offset + margin, by: 1)
+                    found.append(EarlyFrame(time: start, cutShort: CMTimeRange(start: time, end: next),
+                                            segments: earlier.map(\.source) + [segment.source]))
                 }
                 time = next
             }
@@ -892,6 +893,7 @@ enum Exporter {
         var metadata: [AVMetadataItem] = []
         var hasDate = false
         var releaseDate: String?
+        var hasOtherReleaseDate = false
         var hasChapterList = false
         for item in try await asset.load(.metadata) {
             if chapterLists.contains(item.identifier) {
@@ -909,20 +911,26 @@ enum Exporter {
             metadata.append(item)
             // Even if it's just a year: the system takes that for a time of today, which must not be added below.
             if item.commonKey == .commonKeyCreationDate { hasDate = true }
-            // M4V files have the date here. It can also be just a year, which the system ignores.
-            if item.identifier == .iTunesMetadataReleaseDate,
-               let date = try? await item.load(.stringValue), date.count > 4 { releaseDate = date }
+            // M4V files have the date here. It can also be just a year or in another form, which the system ignores.
+            if item.identifier == .iTunesMetadataReleaseDate, let date = try? await item.load(.stringValue) {
+                if date.prefixMatch(of: /\d{4}-\d{2}-\d{2}/) != nil {
+                    releaseDate = date
+                } else if date.count > 4 {
+                    hasOtherReleaseDate = true
+                }
+            }
         }
         guard !hasDate else { return metadata }
         if let releaseDate {
-            // In other files, the system takes the date of the export instead. It doesn't know incomplete ones.
-            if fileType != .m4v, releaseDate.prefixMatch(of: /\d{4}-\d{2}-\d{2}/) != nil {
-                metadata.append(textItem(.quickTimeMetadataCreationDate, releaseDate))
-            }
-        } else if let date = try? await asset.load(.creationDate) {
-            // The date may only be in the header of the file, which is new in an export.
-            metadata.append(date)
+            // In other files, the system takes the date of the export instead.
+            if fileType != .m4v { metadata.append(textItem(.quickTimeMetadataCreationDate, releaseDate)) }
+            return metadata
         }
+        // In an M4V file, the header only has the date of the export, and a date would end up in the same place as the other.
+        let isM4V = fileType == .m4v || (asset as? AVURLAsset)?.url.pathExtension.lowercased() == "m4v"
+        if hasOtherReleaseDate, isM4V { return metadata }
+        // The date may only be in the header of the file, which is new in an export.
+        if let date = try? await asset.load(.creationDate) { metadata.append(date) }
         return metadata
     }
 
