@@ -790,6 +790,29 @@ final class KeyframeScannerTests: Sendable {
         expect(shown(try await incompleteVideo(video).found), toMatch: all)
     }
 
+    /// The frames just before the second keyframe are stored after it, so the first edit needs it without showing it.
+    @Test func aHiddenKeyframeDoesNotMakeTheNextOneOpen() async throws {
+        let original = try TestVideo.makeWithOpenKeyframes(in: folder)
+        let video = folder.appendingPathComponent("edits.mov")
+        try await TestVideo.write(TestVideo.samples(of: original, .video), to: video)
+        try TestVideo.setEdits(of: video, [range(0, 0.33334), range(0, 0.5)])
+        let found = try await result(video)
+        expect(found.keyframes.map(\.seconds), toMatch: [0, 1.0 / 3, 2.0 / 3])
+        expect(found.openKeyframes.map(\.seconds), toMatch: [2.0 / 3])
+    }
+
+    /// The second edit needs the frames just before its keyframe without showing them, and the third shows them.
+    @Test func damageDoesNotGoOnInTheNextEdit() async throws {
+        let original = try TestVideo.makeWithOpenKeyframes(in: folder)
+        let video = folder.appendingPathComponent("edits.mov")
+        try await TestVideo.write(TestVideo.samples(of: original, .video), to: video)
+        try await TestVideo.damage(video, 0.1..<0.14)
+        try TestVideo.setEdits(of: video, [range(0, 0.2), range(0.66667, 1), range(0.4, 0.66667)])
+        let damaged = try await result(video).damaged
+        #expect(damaged.count == 1, "\(damaged)")
+        #expect(try #require(damaged.last).end.seconds < 0.201, "\(damaged)")
+    }
+
     @Test func openPartialSyncFramesAfterAMissingPartAreFound() async throws {
         let samples = try await TestVideo.samples(of: try TestVideo.makeWithOpenKeyframes(in: folder), .video)
         TestVideo.markKeyframesAsPartial(samples)
