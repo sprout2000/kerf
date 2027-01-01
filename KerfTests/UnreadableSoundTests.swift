@@ -184,6 +184,50 @@ struct UnreadableSoundTests {
         #expect(try hasUnreadableSound(stream, besides: [0x101]) == isSound)
     }
 
+    /// As from a recording that starts with something else, or that lost a part.
+    @Test func soundIsFoundIfThePacketsAreMoved() throws {
+        let table = programTable([(0x1B, 1, []), (0x82, 2, [])])
+        let stream = stream(tables: [packet(0x20, [0] + table)], sound: [0x102])
+        #expect(try hasUnreadableSound(Data(count: 700) + stream, besides: [0x101]))
+        // The first packets are fine, so that the stream is recognized.
+        let start = Data((0..<5).map { _ in packet(0x1FFF, []) }.joined())
+        for lost in [50, 187] {
+            #expect(try hasUnreadableSound(start + stream.prefix(188) + packet(0x1FFF, []).dropLast(lost) + stream.dropFirst(188),
+                                           besides: [0x101]), "\(lost)")
+        }
+    }
+
+    /// Commentaries on Blu-ray discs.
+    @Test(arguments: [UInt8(0xA1), 0xA2])
+    func secondarySoundIsRecognized(type: UInt8) throws {
+        let table = programTable([(0x1B, 1, []), (0x81, 2, []), (type, 3, [])])
+        let stream = stream(tables: [packet(0x20, [0] + table)], sound: [0x102, 0x103])
+        #expect(try hasUnreadableSound(stream, besides: [0x101, 0x102]))
+        #expect(try !hasUnreadableSound(stream, besides: [0x101, 0x102, 0x103]))
+    }
+
+    /// The system only leaves out DTS, which has the numbers from 0x88. The IDs are those it gives the tracks.
+    @Test func soundThatTheSystemLeavesOutIsFoundInProgramStreams() throws {
+        func part(_ type: UInt8, _ content: [UInt8]) -> Data {
+            Data([0, 0, 1, type, UInt8(content.count >> 8), UInt8(content.count & 0xFF)] + content)
+        }
+        func sound(_ number: UInt8) -> Data { part(0xBD, [0x80, 0x80, 2, 0xFF, 0xFF, number] + [UInt8](repeating: 1, count: 300)) }
+        // With two more bytes at the end.
+        let pack = Data([0, 0, 1, 0xBA, 0x44, 0, 4, 0, 4, 1, 0, 0, 3, 0xFA, 0xFF, 0xFF])
+        let video = part(0xE0, [UInt8](repeating: 1, count: 500))
+        #expect(try hasUnreadableSound(pack + video + sound(0x88), besides: [0xE0]))
+        #expect(try hasUnreadableSound(pack + video + sound(0x80) + pack + sound(0x88), besides: [0xE0, 0xBD80]))
+        #expect(try !hasUnreadableSound(pack + video + sound(0x80), besides: [0xE0, 0xBD80]))
+        #expect(try !hasUnreadableSound(pack + video + part(0xC0, [1, 2, 3]), besides: [0xE0, 0xC0]))
+        // Subtitles.
+        #expect(try !hasUnreadableSound(pack + video + sound(0x20), besides: [0xE0]))
+        // Any prefix, as after a download that stopped.
+        let whole = pack + video + sound(0x88)
+        for length in 0..<whole.count where length % 7 == 0 || length < 40 {
+            _ = try hasUnreadableSound(whole.prefix(length), besides: [0xE0])
+        }
+    }
+
     /// Checked whenever a video is opened, which may be long and on a slow network drive.
     @Test func littleIsReadOfMovies() throws {
         let folder = try TestVideo.makeTemporaryFolder()

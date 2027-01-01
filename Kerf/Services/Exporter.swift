@@ -642,15 +642,16 @@ enum Exporter {
     /// still shows the one before; see `CutPlacement`. Nil if it doesn't.
     static func earlyFrame(in output: AVAsset, composition: AVComposition,
                            source: AVAsset) async throws -> CMTime? {
+        var times: [CMTime] = []
         for track in try await visibleVideoTracks(of: output, composition: composition, source: source) {
             let (exported, original, segments) = try await framesToCompare(of: track, in: output, source: source)
             let early = try await BlockingIO.run { isCancelled in
                 earlyFrames(in: exported.frames(), segments: segments, of: original.frames(),
                             longerThan: longestIgnoredGap, isCancelled: isCancelled)
             }
-            if let first = early.first { return first.time }
+            if let first = early.first { times.append(first.time) }
         }
-        return nil
+        return times.min()
     }
 
     /// What is needed to compare the frames of an exported track with those it was made from; see `partsAsExported`.
@@ -782,6 +783,8 @@ enum Exporter {
             try Task.checkCancellation()
             return composition
         }
+        // A composition has none of its own. The video matters more.
+        let metadata = try? await metadata(of: asset, for: ranges, in: fileType)
         func exportOnce(_ attempt: (composition: AVMutableComposition, placement: CutPlacement),
                         acceptsEarlyFrame: Bool) async throws -> MergedExport {
             // Each attempt reads it again.
@@ -792,9 +795,8 @@ enum Exporter {
             // The video matters more than these, so it's exported even if they can't be read.
             let details = (try? await trackDetails(of: asset, in: composition, for: fileType)) ?? [:]
             var early: CMTime?
-            // A composition has no metadata of its own.
             let saved = try await export(asset: composition, source: source, timeRange: nil,
-                                         metadata: metadata(of: asset, for: ranges, in: fileType), to: folder, name: name, suffix: suffix,
+                                         metadata: metadata, to: folder, name: name, suffix: suffix,
                                          fileType: fileType, checkFolder: checkFolder,
                                          makeWorkFolder: makeWorkFolder,
                                          progress: { progress(start + share * $0) }) { file in
@@ -889,6 +891,7 @@ enum Exporter {
                                  in fileType: AVFileType) async throws -> [AVMetadataItem] {
         var metadata: [AVMetadataItem] = []
         var hasDate = false
+        var releaseDate: String?
         var hasChapterList = false
         for item in try await asset.load(.metadata) {
             if chapterLists.contains(item.identifier) {
@@ -908,11 +911,27 @@ enum Exporter {
             if item.commonKey == .commonKeyCreationDate { hasDate = true }
             // M4V files have the date here. It can also be just a year, which the system ignores.
             if item.identifier == .iTunesMetadataReleaseDate,
-               let date = try? await item.load(.stringValue), date.count > 4 { hasDate = true }
+               let date = try? await item.load(.stringValue), date.count > 4 { releaseDate = date }
         }
-        // The date may only be in the header of the file, which is new in an export.
-        if !hasDate, let date = try? await asset.load(.creationDate) { metadata.append(date) }
+        guard !hasDate else { return metadata }
+        if let releaseDate {
+            // In other files, the system takes the date of the export instead. It doesn't know incomplete ones.
+            if fileType != .m4v, releaseDate.prefixMatch(of: /\d{4}-\d{2}-\d{2}/) != nil {
+                metadata.append(textItem(.quickTimeMetadataCreationDate, releaseDate))
+            }
+        } else if let date = try? await asset.load(.creationDate) {
+            // The date may only be in the header of the file, which is new in an export.
+            metadata.append(date)
+        }
         return metadata
+    }
+
+    private static func textItem(_ identifier: AVMetadataIdentifier?, _ value: String) -> AVMetadataItem {
+        let item = AVMutableMetadataItem()
+        item.identifier = identifier
+        item.dataType = kCMMetadataBaseDataType_UTF8 as String
+        item.value = value as NSString
+        return item
     }
 
     private static let isoChapterList = AVMetadataIdentifier("uiso/chpl")
@@ -954,11 +973,7 @@ enum Exporter {
         let bytes = try await atom.load(.dataValue) ?? text?.data(using: .macOSRoman)
         let decoded = bytes.flatMap { String(data: $0, encoding: .utf8) } ?? text
         guard let name = decoded?.trimmingCharacters(in: .controlCharacters), !name.isEmpty else { return nil }
-        let item = AVMutableMetadataItem()
-        item.identifier = fileType == .mov ? .quickTimeUserDataTrackName : isoTitle
-        item.dataType = kCMMetadataBaseDataType_UTF8 as String
-        item.value = name as NSString
-        return item
+        return textItem(fileType == .mov ? .quickTimeUserDataTrackName : isoTitle, name)
     }
 
     /// The details of the source tracks used in `composition`, in the order of its tracks.
@@ -1133,8 +1148,9 @@ enum Exporter {
                 return (Handover(value: session), workFolder, WorkFolders().id(of: workFolder), FollowedItem(workFolder))
             }
             let session = newSession.value
-            // Such an export often needs another attempt. Leaves room for it, so that the progress never goes back.
             let changesSpeed = timeRange == nil ? false : await hasChangedSpeed(asset)
+            // Leaves room for another attempt, so that the progress never goes back. At a changed speed, it's often needed.
+            let share = timeRange == nil ? 1 : changesSpeed ? 0.5 : 0.9
             // It can be in the export folder, which may have been moved.
             @Sendable func removeWorkFolder(mayGetFile: Bool) {
                 WorkFolders().remove(workFolder, at: work.movedURL, id: workFolderID, mayGetFile: mayGetFile)
@@ -1150,7 +1166,7 @@ enum Exporter {
                     session.metadata = metadata
                 }
                 try await run(session, asset: asset, source: source, fileType: fileType,
-                              progress: { progress(changesSpeed ? $0 / 2 : $0) })
+                              progress: { progress(share * $0) })
                 try await check(name, in: work, for: folder) { file in
                     if let timeRange {
                         let output = AVURLAsset(url: file)
@@ -1190,7 +1206,7 @@ enum Exporter {
                 return try await exportMerged(asset: asset, source: source, ranges: [timeRange], to: folder,
                                               name: name, suffix: suffix, fileType: fileType,
                                               checkFolder: checkFolder, makeWorkFolder: makeWorkFolder,
-                                              progress: { progress(changesSpeed ? (1 + $0) / 2 : 1) }).url
+                                              progress: { progress(share + (1 - share) * $0) }).url
             }
         }
     }

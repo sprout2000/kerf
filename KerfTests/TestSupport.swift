@@ -183,7 +183,7 @@ enum TestVideo {
                               codec: codec)
     }
 
-    /// Writes a 64×64 QuickTime movie, H.264 by default, with a keyframe at least every
+    /// Writes a QuickTime movie, 64×64, H.264 by default, with a keyframe at least every
     /// `keyframeInterval` frames and returns its URL in the temporary directory.
     /// `frameTimes` gives each frame its own start, in units of 1/600 s, instead of a fixed rate. Such
     /// frames may be stored in another order unless `keepsFrameOrder`.
@@ -196,7 +196,9 @@ enum TestVideo {
                      withTimecode: Bool = false,
                      withChapters: Bool = false,
                      withSubtitles: Bool = false,
-                     codec: AVVideoCodecType = .h264) async throws -> URL {
+                     codec: AVVideoCodecType = .h264,
+                     profile: String? = nil,
+                     width: Int = 64) async throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("kerf-test-\(UUID().uuidString)")
             .appendingPathExtension("mov")
@@ -207,8 +209,9 @@ enum TestVideo {
             AVVideoExpectedSourceFrameRateKey: Int((1 / frameDuration.seconds).rounded()),
             AVVideoAllowFrameReorderingKey: frameTimes != nil && !keepsFrameOrder,
         ]
+        if let profile { compression[AVVideoProfileLevelKey] = profile }
         if withOpenGOPs { compression[kVTCompressionPropertyKey_AllowOpenGOP as String] = true }
-        var settings: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: 64, AVVideoHeightKey: 64]
+        var settings: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: width, AVVideoHeightKey: 64]
         // ProRes has only keyframes and refuses these settings.
         if [.h264, .hevc].contains(codec) { settings[AVVideoCompressionPropertiesKey] = compression }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
@@ -218,7 +221,7 @@ enum TestVideo {
             assetWriterInput: input,
             sourcePixelBufferAttributes: [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: 64,
+                kCVPixelBufferWidthKey as String: width,
                 kCVPixelBufferHeightKey as String: 64,
             ])
         writer.add(input)

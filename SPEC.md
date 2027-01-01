@@ -42,7 +42,7 @@ See [README.md](README.md) for how to build and test it.
 - **Open…** (⌘O), or **Open Video…** on the first screen
 - From the Finder
 
-Kerf opens videos that macOS can play, such as MOV, MP4, M4V, and TS files. A Finder alias opens its original.
+Kerf opens videos that macOS can play, such as MOV, MP4, M4V, and TS files, including those of camcorders that end in `.m2t` or `.mod`. A Finder alias opens its original.
 
 ### Behavior
 
@@ -259,6 +259,7 @@ In some H.264 videos, such as those made by x264 with `open-gop`, frames shown b
 
 - The current frame can be saved as PNG or JPEG (quality 0.95).
 - The suggested name is `name-time.png`, in the folder of the video.
+- In H.264 videos with open GOPs, macOS often can't read a frame on its own. Kerf then reads the video from the last keyframe that can be played from, if that is at most 10 minutes earlier. This can take a while.
 - In HEVC videos with open GOPs whose keyframes aren't marked as such (see [Cut modes](#cut-modes)), macOS can't show the few frames just before a keyframe after moving there. The picture of an earlier frame stays on screen, although the playhead is in the right place. If playback starts there, it goes on at the keyframe. Playback from an earlier frame shows them, and snapshots and exports contain the right pictures.
 
 ## 7. Protecting edits

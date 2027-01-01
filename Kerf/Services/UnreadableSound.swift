@@ -13,7 +13,10 @@ enum UnreadableSound {
 
     static func exists(in file: some SeekableFile, besides tracks: Set<CMPersistentTrackID>,
                        isCancelled: () -> Bool = { false }) -> Bool {
-        let programs = (try? streamPrograms(in: file) ?? [movieTracks(in: file, besides: tracks, isCancelled: isCancelled)]) ?? []
+        guard let beginning = try? read(1024, at: 0, of: file) else { return false }
+        let programs = (try? programStream(in: file, startingWith: beginning).map { [$0] }
+            ?? streamPrograms(in: file, startingWith: beginning)
+            ?? [movieTracks(in: file, besides: tracks, isCancelled: isCancelled)]) ?? []
         // The system only lists the tracks of one program of a stream. Its track IDs are those in the file.
         return programs.contains { program in
             !tracks.isEmpty && tracks.isSubset(of: program.all) && !program.sound.isSubset(of: tracks)
@@ -111,22 +114,74 @@ enum UnreadableSound {
     /// Sound usually has data in each. Long files have thousands.
     private static let fragmentsToRead = 100
 
+    // MARK: - Program streams
+
+    /// The video and sound at the start of a program stream, as in MPG and VOB files. Nil for other files.
+    private static func programStream(in file: some SeekableFile, startingWith beginning: [UInt8]) throws -> Program? {
+        guard beginning.starts(with: [0, 0, 1, 0xBA]) else { return nil }
+        let data = try read(lengthToRead, at: 0, of: file)
+        var program = Program()
+        func add(_ id: CMPersistentTrackID, isSound: Bool) {
+            program.all.insert(id)
+            if isSound { program.sound.insert(id) }
+        }
+        var offset = 0
+        while offset + 14 <= data.count {
+            guard data[offset] == 0, data[offset + 1] == 0, data[offset + 2] == 1, data[offset + 3] >= 0xBA else {
+                offset += 1
+                continue
+            }
+            let type = data[offset + 3]
+            if type == 0xBA {
+                // The header of a pack is shorter in MPEG-1.
+                offset += data[offset + 4] & 0xC0 == 0x40 ? 14 + Int(data[offset + 13] & 7) : 12
+                continue
+            }
+            switch type {
+            case 0xC0...0xEF: add(CMPersistentTrackID(type), isSound: type < 0xE0)
+            case 0xBD:
+                // Discs use this for several streams, which the first byte after the header tells apart.
+                let content = offset + 9 + Int(data[offset + 8])
+                guard content < data.count else { break }
+                switch data[content] {
+                // AC-3, DTS, and PCM. The system numbers them like this, too.
+                case 0x80...0x8F, 0xA0...0xA7:
+                    add(CMPersistentTrackID(type) << 8 | CMPersistentTrackID(data[content]), isSound: true)
+                // Such as subtitles.
+                default: break
+                }
+            default: break
+            }
+            offset += 6 + number(at: offset + 4, of: data[...], bits: 16)
+        }
+        return program
+    }
+
     // MARK: - Transport streams
 
     /// Enough for the tables and some sound at any usual data rate.
     private static let lengthToRead = 8 << 20
 
     /// The programs of a transport stream, with the sound that is found at its start. Nil for other files.
-    private static func streamPrograms(in file: some SeekableFile) throws -> [Program]? {
-        let beginning = try read(1024, at: 0, of: file)
-        // Camcorders and Blu-ray discs put four more bytes before each packet.
-        for length in [188, 192] {
-            let start = (0..<length).first { start in
-                (0..<5).allSatisfy { start + $0 * length < beginning.count && beginning[start + $0 * length] == 0x47 }
+    private static func streamPrograms(in file: some SeekableFile, startingWith beginning: [UInt8]) throws -> [Program]? {
+        func packets(in beginning: [UInt8]) -> (start: Int, length: Int)? {
+            // Camcorders and Blu-ray discs put four more bytes before each packet.
+            for length in [188, 192] {
+                let start = beginning.indices.first { hasPackets(5, at: $0, length: length, in: beginning) }
+                if let start { return (start, length) }
             }
-            if let start { return try programs(in: read(lengthToRead, at: 0, of: file), from: start, packetLength: length) }
+            return nil
         }
-        return nil
+        // Movies start with a box, whose type has letters. In streams, there may be more data before the first packet.
+        let isMovie = beginning.count >= 8 && beginning[4..<8].allSatisfy { (0x20...0x7E).contains($0) }
+        guard let found = try packets(in: beginning) ?? (isMovie ? nil : packets(in: read(1 << 16, at: 0, of: file)))
+        else { return nil }
+        return try programs(in: read(lengthToRead, at: 0, of: file), from: found.start, packetLength: found.length)
+    }
+
+    /// Whether this many packets in a row start here.
+    private static func hasPackets(_ count: Int, at offset: Int, length: Int, in data: [UInt8]) -> Bool {
+        (0..<count).allSatisfy { offset + $0 * length < data.count && data[offset + $0 * length] == 0x47 }
     }
 
     /// The last `bits` of the two bytes at `index`.
@@ -161,7 +216,17 @@ enum UnreadableSound {
             }
             tables[id] = rest.isEmpty || rest.first == 0xFF ? nil : Array(rest)
         }
-        for offset in stride(from: start, through: data.count - 188, by: packetLength) where data[offset] == 0x47 {
+        var offset = start
+        while offset + 188 <= data.count {
+            guard data[offset] == 0x47 else {
+                // Some bytes may be gone, so the next packets can be anywhere, even before the end of the last one.
+                let next = (max(start, offset - packetLength) + 1..<data.count)
+                    .first { hasPackets(3, at: $0, length: packetLength, in: data) }
+                guard let next else { break }
+                offset = next
+                continue
+            }
+            defer { offset += packetLength }
             let id = number(at: offset + 1, of: data[...], bits: 13)
             let isStart = data[offset + 1] & 0x40 != 0
             var content = offset + 4
@@ -209,8 +274,8 @@ enum UnreadableSound {
 
     private static func isSound(type: UInt8, descriptors: ArraySlice<UInt8>) -> Bool {
         switch type {
-        // MPEG, AAC, and what discs and broadcasts use for PCM, AC-3, DTS, and others.
-        case 0x03, 0x04, 0x0F, 0x11, 0x1C, 0x2D, 0x80...0x8A: return true
+        // MPEG, AAC, and what discs and broadcasts use for PCM, AC-3, DTS, and others. The last two are for commentaries.
+        case 0x03, 0x04, 0x0F, 0x11, 0x1C, 0x2D, 0x80...0x8A, 0xA1, 0xA2: return true
         // Any private data: only the descriptors tell.
         case 0x06: break
         default: return false
